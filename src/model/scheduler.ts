@@ -1,4 +1,4 @@
-import { createEmptyCard, fsrs, type Card, type Grade, Rating, State } from "ts-fsrs";
+import { createEmptyCard, fsrs, type Card, Rating, State } from "ts-fsrs";
 
 // FSRS card state as stored in the `cards` table (times in epoch ms).
 export interface SchedState {
@@ -36,7 +36,7 @@ function toCard(s: SchedState): Card {
     learning_steps: s.learning_steps,
     reps: s.reps,
     lapses: s.lapses,
-    state: s.state as State,
+    state: s.state,
     last_review: s.last_review == null ? undefined : new Date(s.last_review),
   };
 }
@@ -62,7 +62,7 @@ export function emptyState(createdAt: number): SchedState {
 
 /** Apply one review on top of the current state. */
 export function applyReview(s: SchedState, rating: number, at: number): SchedState {
-  return fromCard(scheduler.next(toCard(s), new Date(at), rating as Grade).card);
+  return fromCard(scheduler.next(toCard(s), new Date(at), rating).card);
 }
 
 /**
@@ -100,6 +100,8 @@ export interface ScheduleInput {
   lapses?: number;
 }
 
+/** SchedState.state is a plain number; this avoids comparing it to the enum directly. */
+const STATE_NEW: number = State.New;
 const STATE_BY_NAME: Record<string, number> = { new: State.New, learning: State.Learning, review: State.Review, relearning: State.Relearning };
 
 /**
@@ -111,7 +113,7 @@ export function importedState(s: ScheduleInput, now: number): SchedState {
   const state = s.state == null ? State.Review : typeof s.state === "number" ? s.state : STATE_BY_NAME[String(s.state).toLowerCase()];
   if (state == null || ![0, 1, 2, 3].includes(state)) throw new Error(`unknown state "${s.state}" (new|learning|review|relearning)`);
   if (!Number.isFinite(s.due)) throw new Error("due is required (ISO time)");
-  if (state === State.New) return { ...emptyState(now), due: s.due };
+  if (state === STATE_NEW) return { ...emptyState(now), due: s.due };
   const last = s.last_review ?? Math.min(now, s.stability != null ? s.due - s.stability * 86_400_000 : s.due);
   if (!Number.isFinite(last)) throw new Error("bad last_review");
   if (last > now + 5 * 60_000) throw new Error("last_review is in the future");
@@ -136,6 +138,6 @@ export function importedState(s: ScheduleInput, now: number): SchedState {
 
 /** Probability of recall right now (0..1), or null for a never-reviewed card. */
 export function retrievability(s: SchedState, now: number): number | null {
-  if (s.state === State.New || s.last_review == null) return null;
+  if (s.state === STATE_NEW || s.last_review == null) return null;
   return scheduler.get_retrievability(toCard(s), new Date(now), false);
 }

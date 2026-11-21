@@ -58,7 +58,7 @@ describe("web ui", () => {
     const prompt = due.items[0].prompts[0];
     expect(due.items[0].faces.kanji).toBe("犬");
     const answers = prompt.ask.map((a: any) => ({ card_id: a.card_id, answer: a.face === "kana" ? "イヌ" : "cat" }));
-    const checked = (await (await api("/check", { method: "POST", body: JSON.stringify({ answers }) })).json()) as any[];
+    const checked = (await (await api("/check", { method: "POST", body: JSON.stringify({ answers }) })).json<any[]>());
     expect(checked.map((c) => [c.face, c.correct])).toEqual(
       prompt.ask.map((a: any) => [a.face, a.face === "kana"]),
     );
@@ -72,9 +72,9 @@ describe("web ui", () => {
   });
 
   it("an unverified (IME kanji) answer is stored as verified: false", async () => {
-    const notes = (await (await api("/notes?query=" + encodeURIComponent("犬"))).json()) as any[];
+    const notes = (await (await api("/notes?query=" + encodeURIComponent("犬"))).json<any[]>());
     const card = notes[0].cards.find((c: any) => c.direction === "kanji>kana").card_id;
-    const checked = (await (await api("/check", { method: "POST", body: JSON.stringify({ answers: [{ card_id: card, answer: "犬" }] }) })).json()) as any[];
+    const checked = (await (await api("/check", { method: "POST", body: JSON.stringify({ answers: [{ card_id: card, answer: "犬" }] }) })).json<any[]>());
     expect(checked[0]).toMatchObject({ correct: true, verified: false });
     await api("/rate", { method: "POST", body: JSON.stringify({ reviews: [{ card_id: card, rating: "good", answer: "犬", verified: false }] }) });
     const row = await env.DB.prepare(`SELECT verified FROM review_log WHERE card_id = ? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1`).bind(card).first<{ verified: number }>();
@@ -82,13 +82,13 @@ describe("web ui", () => {
   });
 
   it("browse and edit notes, tags", async () => {
-    const notes = (await (await api("/notes?query=" + encodeURIComponent("犬"))).json()) as any[];
+    const notes = (await (await api("/notes?query=" + encodeURIComponent("犬"))).json<any[]>());
     expect(notes).toHaveLength(1);
     const id = notes[0].note_id;
     const patched = (await (await api(`/notes/${id}`, { method: "PATCH", body: JSON.stringify({ meaning: "dog, hound", tags: ["animals"] }) })).json()) as any;
     expect(patched.meaning).toBe("dog, hound");
     expect(patched.tags).toEqual(["animals"]);
-    const tags = (await (await api("/tags")).json()) as any[];
+    const tags = (await (await api("/tags")).json<any[]>());
     expect(tags).toEqual([{ tag: "animals", notes: 1 }]);
     const detail = (await (await api(`/notes/${id}`)).json()) as any;
     expect(detail.history.length).toBe(3);

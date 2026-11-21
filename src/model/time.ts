@@ -37,7 +37,7 @@ function parts(ms: number, tz: string) {
 }
 
 /** Offset of `tz` from UTC at instant `ms`, in ms (Paris in winter: +3600000). */
-export function tzOffset(ms: number, tz: string): number {
+function tzOffset(ms: number, tz: string): number {
   const p = parts(ms, tz);
   return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - Math.floor(ms / 1000) * 1000;
 }

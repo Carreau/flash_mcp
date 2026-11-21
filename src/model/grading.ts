@@ -7,7 +7,7 @@ import { isRomaji, kanaToRomaji, romajiToHiragana } from "./romaji";
 const PUNCT = /[\s、。・，．,.!?！？「」『』()（）［］[\]"'“”‘’…〜~]/g;
 
 /** Katakana → hiragana (ー and other marks are kept). */
-export function toHiragana(s: string): string {
+function toHiragana(s: string): string {
   return s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 }
 
@@ -17,7 +17,7 @@ export function normalizeJa(s: string): string {
 
 const stripParens = (s: string) => s.replace(/\([^)]*\)|（[^）]*）/g, " ");
 
-export function normalizeMeaning(s: string): string {
+function normalizeMeaning(s: string): string {
   return stripParens(s.normalize("NFKC").toLowerCase())
     .replace(/[.!?"'“”‘’…]/g, "")
     .replace(/^\s*(to|a|an|the)\s+/, "")
