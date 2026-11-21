@@ -24,17 +24,37 @@ import {
   STATE_NAMES,
   type SchedState,
   type ScheduleInput,
-  applyReview,
   emptyState,
-  importedState,
-  replay,
   retrievability,
 } from "../model/scheduler";
-import { FALLBACK_TZ, isValidTz, parseTime } from "../model/time";
-import { type NoteFieldUpdate, type NoteInsert, Writes } from "./writes";
+import { FALLBACK_TZ } from "../model/time";
+import {
+  type CoreCardRow,
+  type DeckInfo as CoreDeckInfo,
+  FIELD_MAX,
+  type ReviewSource,
+  type ScheduleArg,
+  StoreCore,
+  UserError,
+  clean,
+  dedupe,
+  groupBy,
+  intervalDays,
+  iso,
+  parseJson,
+  round2,
+  uniqueMessage as coreUniqueMessage,
+} from "./core";
+import { JA_SCHEMA } from "./schema";
+import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from "./writes";
 
-export type ReviewSource = "chat" | "lesson" | "self" | "ui";
+// The Japanese store: the language-neutral StoreCore (src/db/core.ts) on the ja tables,
+// plus the Japanese note model (kanji/kana/meaning faces, directions, furigana, content
+// matching, prompts). See docs/store-core.md.
+
+export { FIELD_MAX, UserError, type ReviewInput, type ReviewSource, type ScheduleArg } from "./core";
 export type OnConflict = "skip" | "update" | "merge";
+type Writes = CoreWrites<NoteInsert, NoteFieldUpdate>;
 
 /** Per-user settings (user_settings table). */
 export interface Settings {
@@ -56,30 +76,6 @@ export interface FuriganaProblem {
 const MARKUP_FIELDS = ["front", "back", "notes", "trap"] as const;
 const MARKUP_EXTRA = ["example", "alt_backs", "alt_fronts"] as const;
 
-export class UserError extends Error {}
-
-/**
- * HAVING clause for "hardest notes" (grouped by n.id, cards c): only notes that are
- * actually struggling, so the list may be short or empty. Takes one positional
- * parameter (the window start) for the again/hard check.
- */
-const STRUGGLING = `(SUM(c.lapses) > 0
-  OR SUM(c.reps >= 2 AND c.stability < 1) > 0
-  OR EXISTS (SELECT 1 FROM review_log hr JOIN cards hc ON hc.id = hr.card_id
-             WHERE hc.note_id = n.id AND hr.rating <= 2 AND hr.reviewed_at >= ?))`;
-
-/** SQL condition on cards `c`: no answer waiting for grading (such cards are not asked or counted as due). */
-const NOT_PENDING = `NOT EXISTS (SELECT 1 FROM pending_answers pa WHERE pa.card_id = c.id AND pa.graded_at IS NULL)`;
-
-/** Max characters for one text field (meaning, notes, trap, front, back...). */
-export const FIELD_MAX = 2000;
-
-const DAY = 86_400_000;
-const HOUR = 3_600_000;
-const DEFAULT_SIBLING_GAP = 6 * HOUR;
-/** Sessions without session_end older than this are auto-closed by session_start. */
-const OPEN_SESSION_MAX = 12 * HOUR;
-
 interface NoteRow {
   id: string;
   deck_id: string;
@@ -99,21 +95,8 @@ interface NoteRow {
 }
 type NoteWithDeck = NoteRow & { deck_name: string };
 
-interface CardRow extends SchedState {
-  id: string;
-  note_id: string;
-  direction: Direction;
-  suspended: number;
-  created_at: number;
-  /** JSON SchedState imported from another tool; replays start from it. */
-  initial_state?: string | null;
-}
-
-interface DeckInfo {
-  id: string;
-  name: string;
-  default_directions: Direction[] | null;
-}
+type CardRow = CoreCardRow<Direction>;
+type DeckInfo = CoreDeckInfo<Direction>;
 
 export interface WordInput {
   kanji?: string | null;
@@ -162,21 +145,6 @@ export interface NoteUpdate {
   remove_tags?: string[];
 }
 
-export interface ReviewInput {
-  card_id: string;
-  rating: RatingName;
-  reviewed_at?: string | number;
-  source?: ReviewSource;
-  answer?: string | null;
-  session_id?: string | null;
-  /** false: correct but unverifiable (e.g. IME produced the kanji). Default true. */
-  verified?: boolean;
-  /** true: volunteered answer for a card that wasn't asked; kept in history, schedule unchanged. */
-  early?: boolean;
-  /** Teacher feedback shown to the learner in the UI. */
-  feedback?: string | null;
-}
-
 /** A session_end review: by card_id, or by content (word kanji?/kana, basic front). */
 export interface SessionReviewInput {
   card_id?: string;
@@ -199,17 +167,6 @@ export interface SessionReviewInput {
   feedback?: string | null;
 }
 
-/** Imported schedule as given over the API (times as ISO / local strings). */
-export interface ScheduleArg {
-  state?: string | number;
-  due: string | number;
-  stability?: number;
-  difficulty?: number;
-  last_review?: string | number;
-  reps?: number;
-  lapses?: number;
-}
-
 export interface BulkRow {
   deck?: string;
   kanji?: string | null;
@@ -228,15 +185,8 @@ export interface BulkRow {
   schedule?: ScheduleArg | string | null;
 }
 
-const clean = (v: string | null | undefined) => {
-  if (v == null) return null;
-  const t = String(v).trim();
-  return t === "" ? null : t;
-};
 /** kanji/kana are stored NFKC-normalised (half-width kana, compatibility kanji). */
 const cleanJa = (v: string | null | undefined) => clean(v)?.normalize("NFKC") ?? null;
-const parseJson = <T>(v: string | null, fallback: T): T => (v ? (JSON.parse(v) as T) : fallback);
-const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
 const wordKey = (kanji: string | null | undefined, kana: string | null | undefined) => `${normJa(kanji)}\t${normJa(kana)}`;
 /** Basic notes compare without furigana markup: {今日|きょう}は == 今日は. */
 const basicKey = (front: string | null | undefined, back: string | null | undefined) =>
@@ -248,41 +198,14 @@ function brief(n: { id: string; type: NoteType; kanji: string | null; kana: stri
     : { note_id: n.id, front: n.front, back: n.back ?? null, deck: n.deck_name };
 }
 
-/** Every query goes through here and is scoped to one user. */
-export class Store {
-  constructor(
-    private db: D1Database,
-    readonly userId: string,
-    private clock: () => number = Date.now,
-    readonly defaultTz: string = FALLBACK_TZ,
-  ) {}
-
-  private id() {
-    return crypto.randomUUID();
-  }
-
-  private tz(tz?: string | null) {
-    const t = tz || this.defaultTz;
-    if (!isValidTz(t)) throw new UserError(`Unknown time zone "${t}" (use an IANA name like Europe/Paris)`);
-    return t;
-  }
-
-  private writes(now = this.clock()) {
-    return new Writes(this.db, this.userId, now, emptyState(now));
-  }
-
-  /** Run all collected writes in one atomic batch; returns the statement count. */
-  private async commit(w: Writes) {
-    const stmts = w.statements();
-    if (!stmts.length) return 0;
-    try {
-      await this.db.batch(stmts);
-    } catch (e) {
-      const msg = String(e);
-      if (msg.includes("UNIQUE")) throw new UserError(uniqueMessage(msg));
-      throw e;
-    }
-    return stmts.length;
+/**
+ * The Japanese store. Every query goes through here and is scoped to one user.
+ * Language-neutral tools (rate, gradeLater, setSchedule, markFeedbackSeen, listDecks,
+ * stats) are inherited from StoreCore.
+ */
+export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
+  constructor(db: D1Database, userId: string, clock: () => number = Date.now, defaultTz: string = FALLBACK_TZ) {
+    super(db, userId, clock, defaultTz, JA_SCHEMA);
   }
 
   // ---------- settings ----------
@@ -416,27 +339,6 @@ export class Store {
 
   // ---------- decks ----------
 
-  async listDecks() {
-    const now = this.clock();
-    const { results } = await this.db
-      .prepare(
-        `SELECT d.id, d.name, d.description, d.default_directions,
-           (SELECT COUNT(*) FROM notes n WHERE n.deck_id = d.id) AS notes,
-           (SELECT COUNT(*) FROM cards c JOIN notes n ON n.id = c.note_id
-              WHERE n.deck_id = d.id AND c.suspended = 0) AS cards,
-           (SELECT COUNT(*) FROM cards c JOIN notes n ON n.id = c.note_id
-              WHERE n.deck_id = d.id AND c.suspended = 0 AND c.state != 0 AND c.due <= ? AND ${NOT_PENDING}) AS due_reviews,
-           (SELECT COUNT(*) FROM cards c JOIN notes n ON n.id = c.note_id
-              WHERE n.deck_id = d.id AND c.suspended = 0 AND c.state = 0 AND ${NOT_PENDING}) AS new_cards,
-           (SELECT COUNT(*) FROM pending_answers p JOIN cards c ON c.id = p.card_id JOIN notes n ON n.id = c.note_id
-              WHERE n.deck_id = d.id AND p.graded_at IS NULL) AS pending_grading
-         FROM decks d WHERE d.user_id = ? ORDER BY d.name`,
-      )
-      .bind(now, this.userId)
-      .all<{ id: string; name: string; description: string | null; default_directions: string | null }>();
-    return results.map((d) => ({ ...d, default_directions: parseJson(d.default_directions, null) }));
-  }
-
   async createDeck(name: string, description?: string | null, defaultDirections?: Direction[] | null) {
     name = name.trim();
     if (!name) throw new UserError("Deck name is empty");
@@ -512,40 +414,6 @@ export class Store {
     return { ...out, applied_to_existing: applied };
   }
 
-  private async getDeck(name: string) {
-    const d = await this.db
-      .prepare(`SELECT id, name, default_directions FROM decks WHERE user_id = ? AND name = ?`)
-      .bind(this.userId, name.trim())
-      .first<{ id: string; name: string; default_directions: string | null }>();
-    if (!d) return null;
-    return { ...d, default_directions: parseJson<Direction[] | null>(d.default_directions, null) };
-  }
-
-  private async loadDecks() {
-    const { results } = await this.db
-      .prepare(`SELECT id, name, default_directions FROM decks WHERE user_id = ?`)
-      .bind(this.userId)
-      .all<{ id: string; name: string; default_directions: string | null }>();
-    return new Map<string, DeckInfo>(
-      results.map((d) => [d.name, { ...d, default_directions: parseJson<Direction[] | null>(d.default_directions, null) }]),
-    );
-  }
-
-  /** Decks are created on first use (inside the same batch), so "add to deck X" just works. */
-  private deckResolver(w: Writes, decks: Map<string, DeckInfo>) {
-    return (name: string): DeckInfo => {
-      const n = name.trim();
-      if (!n) throw new UserError("Deck name is empty");
-      let d = decks.get(n);
-      if (!d) {
-        d = { id: this.id(), name: n, default_directions: null };
-        decks.set(n, d);
-        w.decks.push({ id: d.id, name: n, description: null, default_directions: null });
-      }
-      return d;
-    };
-  }
-
   private checkDirection(d: string): asserts d is Direction {
     if (!(ALL_DIRECTIONS as readonly string[]).includes(d)) {
       throw new UserError(`Unknown direction "${d}". Valid: ${ALL_DIRECTIONS.join(", ")}`);
@@ -592,22 +460,6 @@ export class Store {
     if (w.directions) this.wordDirections(w.directions);
     const schedule = tz && w.schedule ? this.parseSchedule(w.schedule as unknown as ScheduleArg, tz) : null;
     return { input: w, kana, meaning, kanji, key: wordKey(kanji, kana), schedule };
-  }
-
-  /** Validate an imported schedule (times in ISO or local "YYYY-MM-DD HH:mm" in tz). */
-  private parseSchedule(s: ScheduleArg, tz: string, what = "schedule"): SchedState {
-    const time = (v: string | number | undefined, name: string) => {
-      if (v == null || v === "") return undefined;
-      const t = typeof v === "number" ? v : parseTime(v, tz);
-      if (Number.isNaN(t)) throw new UserError(`${what}: bad ${name} "${v}" (ISO 8601 or 'YYYY-MM-DD HH:mm')`);
-      return t;
-    };
-    try {
-      return importedState({ ...s, due: time(s.due, "due")!, last_review: time(s.last_review, "last_review") } as ScheduleInput, this.clock());
-    } catch (e) {
-      if (e instanceof UserError) throw e;
-      throw new UserError(`${what}: ${(e as Error).message}`);
-    }
   }
 
   /** Existing word notes for these (kanji, kana) pairs, keyed by normalised wordKey. */
@@ -852,14 +704,6 @@ export class Store {
     return n;
   }
 
-  private async cardsOf(noteId: string) {
-    const { results } = await this.db
-      .prepare(`SELECT * FROM cards WHERE note_id = ? AND user_id = ?`)
-      .bind(noteId, this.userId)
-      .all<CardRow>();
-    return results;
-  }
-
   private async notesByIds(ids: readonly string[]) {
     if (!ids.length) return [];
     const { results } = await this.db
@@ -870,15 +714,6 @@ export class Store {
       .bind(this.userId, JSON.stringify(ids))
       .all<NoteWithDeck>();
     return results;
-  }
-
-  private async cardsOfNotes(ids: readonly string[]) {
-    if (!ids.length) return new Map<string, CardRow[]>();
-    const { results } = await this.db
-      .prepare(`SELECT * FROM cards WHERE user_id = ? AND note_id IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(ids))
-      .all<CardRow>();
-    return groupBy(results, (c) => c.note_id);
   }
 
   /** Create/suspend/reactivate cards so they match the note's faces and enabled directions. */
@@ -1132,32 +967,7 @@ export class Store {
       )
       .bind(this.userId, JSON.stringify(keys))
       .all<NoteWithDeck>();
-    const cards = new Map<string, Record<string, unknown>[]>();
-    if (results.length) {
-      const { results: rows } = await this.db
-        .prepare(
-          `SELECT c.note_id, c.direction, c.state, c.due, c.lapses, c.reps, c.suspended, c.last_review,
-             (SELECT r.rating FROM review_log r WHERE r.card_id = c.id ORDER BY r.reviewed_at DESC, r.rowid DESC LIMIT 1) AS last_rating
-           FROM cards c WHERE c.user_id = ? AND c.note_id IN (SELECT value FROM json_each(?))
-           ORDER BY c.note_id, c.direction`,
-        )
-        .bind(this.userId, JSON.stringify(results.map((r) => r.id)))
-        .all<{ note_id: string; direction: Direction; state: number; due: number; lapses: number; reps: number; suspended: number; last_review: number | null; last_rating: number | null }>();
-      for (const c of rows) {
-        const list = cards.get(c.note_id) ?? [];
-        list.push({
-          direction: c.direction,
-          state: STATE_NAMES[c.state],
-          suspended: !!c.suspended,
-          last_rating: c.last_rating == null ? null : RATING_NAMES[c.last_rating],
-          last_review: iso(c.last_review),
-          next_due: iso(c.due),
-          reps: c.reps,
-          lapses: c.lapses,
-        });
-        cards.set(c.note_id, list);
-      }
-    }
+    const cards = await this.cardSummaries(results.map((r) => r.id));
     // deck_only: only notes in that deck can match; otherwise matching is global and the deck
     // only flags deck_mismatch.
     const index = new NoteIndex(opts.deck_only && opts.deck ? results.filter((n) => n.deck_name === opts.deck) : results);
@@ -1310,61 +1120,10 @@ export class Store {
     include_not_due?: boolean;
   }) {
     const now = this.clock();
-    const gap = opts.sibling_gap_hours != null ? opts.sibling_gap_hours * HOUR : DEFAULT_SIBLING_GAP;
     const mode = opts.ask_mode ?? "grouped";
-    const ahead = !!opts.include_not_due;
-    // Cards with an answer waiting for grading are neither asked nor counted.
-    const where = ["c.user_id = ?", "c.suspended = 0", NOT_PENDING];
-    const vals: unknown[] = [this.userId];
-    if (!ahead) where.push("c.due <= ?"), vals.push(now);
-    if (opts.deck) where.push("d.name = ?"), vals.push(opts.deck);
-    if (opts.decks) where.push("d.name IN (SELECT value FROM json_each(?))"), vals.push(JSON.stringify(opts.decks));
-    if (opts.tag) where.push(`EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?)`), vals.push(opts.tag);
-    if (opts.directions?.length) {
-      where.push(`c.direction IN (SELECT value FROM json_each(?))`);
-      vals.push(JSON.stringify(opts.directions));
-    }
-    if (opts.include_new === false) where.push("c.state != 0");
-    // Hold a card back if a sibling was reviewed recently *and after this card's
-    // own last review*: siblings rated together with it (same prompt) don't
-    // block its short-term relearning steps.
-    // held_since: latest sibling review that holds this card back (computed, not filtered,
-    // so held-back cards can be reported and the counts reconcile). The bound is our own
-    // integer, inlined to keep positional parameters in WHERE order.
-    const heldSince = ahead
-      ? "NULL"
-      : `(SELECT MAX(r.reviewed_at) FROM cards s JOIN review_log r ON r.card_id = s.id
-          WHERE s.note_id = c.note_id AND s.id != c.id AND r.reviewed_at > ${Math.floor(now - gap)}
-            AND r.reviewed_at > COALESCE(c.last_review, -1))`;
-    // Overdue reviews first (most overdue first), then new cards in creation order,
-    // then (practice ahead only) not-yet-due cards by due date.
-    const { results: rows } = await this.db
-      .prepare(
-        `SELECT c.id AS card_id, c.direction, c.state, c.due, c.note_id, ${heldSince} AS held_since,
-                n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.notes, n.trap, n.extra, d.name AS deck_name
-         FROM cards c JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = n.deck_id
-         WHERE ${where.join(" AND ")}
-         ORDER BY (c.state != 0 AND c.due > ?), (c.state = 0), c.due, n.created_at, c.direction
-         LIMIT 2000`,
-      )
-      .bind(...vals, now)
-      .all<{
-        card_id: string; direction: Direction; state: number; due: number; note_id: string; type: NoteType;
-        kanji: string | null; kana: string | null; meaning: string | null; front: string | null; back: string | null;
-        notes: string | null; trap: string | null; extra: string | null; deck_name: string; held_since: number | null;
-      }>();
-    const results = rows.filter((r) => r.held_since == null);
-    const held = rows.filter((r) => r.held_since != null);
-
-    // Named decks that don't exist are reported (an all-unknown list returns nothing, not everything).
-    let unknownDecks: string[] = [];
-    if (opts.decks?.length) {
-      const { results: known } = await this.db
-        .prepare(`SELECT name FROM decks WHERE user_id = ? AND name IN (SELECT value FROM json_each(?))`)
-        .bind(this.userId, JSON.stringify(opts.decks))
-        .all<{ name: string }>();
-      unknownDecks = opts.decks.filter((d) => !known.some((k) => k.name === d));
-    }
+    const due = await this.dueRows<{ kanji: string | null; kana: string | null; meaning: string | null; front: string | null; back: string | null }>(opts, now);
+    const { ahead, results } = due;
+    const unknownDecks = await this.unknownDecks(opts.decks);
     const limit = opts.limit ?? 20;
     const newLimit = opts.new_limit ?? 10;
     const byNote = groupBy(results, (r) => r.note_id);
@@ -1407,306 +1166,38 @@ export class Store {
     );
     // Teacher feedback from the latest review of each asked card (show after the answer).
     const askedIds = items.flatMap((i) => i.prompts.flatMap((p) => p.ask.map((a) => a.card_id)));
-    const fb = askedIds.length
-      ? (
-          await this.db
-            .prepare(
-              `SELECT r.card_id, c.direction, r.feedback, r.rating, r.answer, r.reviewed_at FROM review_log r JOIN cards c ON c.id = r.card_id
-               WHERE r.user_id = ? AND r.card_id IN (SELECT value FROM json_each(?)) AND r.feedback IS NOT NULL
-                 AND r.reviewed_at = (SELECT MAX(x.reviewed_at) FROM review_log x WHERE x.card_id = r.card_id AND x.affects_schedule = 1)`,
-            )
-            .bind(this.userId, JSON.stringify(askedIds))
-            .all<{ card_id: string; direction: Direction; feedback: string; rating: number; answer: string | null; reviewed_at: number }>()
-        ).results
-      : [];
+    const fb = await this.latestFeedback(askedIds);
     for (const it of items) {
       const r = render({ ...it.faces, trap: it.after_answer.trap, notes: it.after_answer.notes, example: it.after_answer.example });
       if (r) Object.assign(it, r);
       const ids = new Set(it.prompts.flatMap((p) => p.ask.map((a) => a.card_id)));
       const mine = fb.filter((f) => ids.has(f.card_id));
       if (mine.length) {
-        it.after_answer.feedback = mine.map((f) => ({
-          direction: f.direction, feedback: f.feedback, rating: RATING_NAMES[f.rating]!, answer: f.answer, reviewed_at: iso(f.reviewed_at),
-        }));
+        it.after_answer.feedback = mine.map(({ card_id: _, ...f }) => f);
       }
     }
     // Counts use the same filters; new cards are "available", not "due".
     // due_review_cards (askable now) + held_back.due_review_cards = all due reviews (session_start's due_reviews).
     const returnedCards = items.reduce((a, i) => a + i.prompts.reduce((b, p) => b + p.ask.length, 0), 0);
+    const { due_review_cards, ...counts } = this.dueCounts(due, now);
     return {
       now: iso(now),
       ask_mode: mode,
       ...(unknownDecks.length ? { unknown_decks: unknownDecks } : {}),
-      due_review_cards: results.filter((r) => r.state !== 0 && r.due <= now).length,
+      due_review_cards,
       returned_cards: returnedCards,
-      held_back: {
-        due_review_cards: held.filter((r) => r.state !== 0).length,
-        new_cards: held.filter((r) => r.state === 0).length,
-        // Only held-back due reviews are listed; held-back new cards are just counted (new_cards).
-        cards: held.filter((r) => r.state !== 0).slice(0, 100).map((r) => ({
-          card_id: r.card_id,
-          note_id: r.note_id,
-          direction: r.direction,
-          ...faceFields(r),
-          until: iso(r.held_since! + gap),
-        })),
-      },
-      ...(ahead ? { not_due_cards: results.filter((r) => r.state !== 0 && r.due > now).length } : {}),
-      new_cards_available: results.filter((r) => r.state === 0).length,
+      ...counts,
       notes_returned: items.length,
       items,
     };
   }
 
-  private parseReviewTime(v: string | number | undefined, now: number, tz: string) {
-    const at = v == null || v === "" ? now : parseTime(v, tz);
-    if (Number.isNaN(at)) throw new UserError(`Bad reviewed_at: ${v} (use ISO 8601, e.g. 2026-11-20T15:04:00+01:00)`);
-    if (at > now + 5 * 60_000) throw new UserError(`reviewed_at is in the future: ${v}`);
-    return at;
-  }
-
-  /**
-   * Record reviews. All validation happens before any write, and all writes go
-   * in one batch (atomic). Reviews older than a card's last review trigger a
-   * replay of its whole history; equal timestamps keep insertion order.
-   * reviewed_at without an offset ("2026-11-20 15:04") is read in `tz`.
-   */
-  async rate(reviews: ReviewInput[], opts: { tz?: string } = {}) {
-    if (reviews.length > 100) throw new UserError("At most 100 reviews per call");
-    const now = this.clock();
-    const tz = this.tz(opts.tz);
-    const parsed = reviews.map((r) => {
-      const rating = RATINGS[r.rating];
-      if (!rating) throw new UserError(`Unknown rating "${r.rating}" (again|hard|good|easy)`);
-      return { r, rating, at: this.parseReviewTime(r.reviewed_at, now, tz), timeGiven: r.reviewed_at != null && r.reviewed_at !== "" };
-    });
-
-    const ids = [...new Set(parsed.map((p) => p.r.card_id))];
-    const { results: cards } = await this.db
-      .prepare(`SELECT * FROM cards WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(ids))
-      .all<CardRow>();
-    const byId = new Map(cards.map((c) => [c.id, c]));
-    const missing = ids.filter((id) => !byId.has(id));
-    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
-
-    const w = this.writes(now);
-    const { final, entries } = await this.planRatings(
-      w,
-      parsed.map((p) => ({
-        card: byId.get(p.r.card_id)!,
-        rating: p.rating,
-        at: p.at,
-        timeGiven: p.timeGiven,
-        source: p.r.source,
-        defaultSource: "chat" as ReviewSource,
-        answer: p.r.answer ?? null,
-        session_id: p.r.session_id ?? null,
-        verified: p.r.verified,
-        early: p.r.early,
-        feedback: p.r.feedback,
-      })),
-    );
-    await this.commit(w);
-
-    return parsed.map(({ r }, i) => {
-      const e = entries[i]!;
-      const { state, replayed } = final.get(r.card_id)!;
-      return {
-        card_id: r.card_id,
-        direction: byId.get(r.card_id)!.direction,
-        rating: r.rating,
-        reviewed_at: iso(e.at),
-        replayed_history: replayed,
-        state: STATE_NAMES[state.state],
-        next_due: iso(state.due),
-        interval_days: intervalDays(state, e.at),
-        ...(e.graded ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } } : {}),
-        ...(r.feedback ? { feedback: r.feedback } : {}),
-        ...(r.verified === false ? { verified: false } : {}),
-        ...(r.early ? { early: true, schedule_changed: false } : {}),
-      };
-    });
-  }
-
-  /**
-   * Shared core of rate and session_end: compute each card's new state and add
-   * the review_log inserts and card updates to `w` (nothing is executed here
-   * except reads of past history / pending answers).
-   * Per card, reviews apply in time order (stable: equal times keep input order);
-   * a review older than the card's last review replays its whole history.
-   * Cards may be new ones planned in the same batch (last_review null).
-   *
-   * Grading: a scheduling review of a card with an answer waiting for grading ("grade later"
-   * in the UI) grades it. Without reviewed_at/answer/source, the waiting answer's time,
-   * text and source are used.
-   */
-  private async planRatings(
-    w: Writes,
-    input: {
-      card: CardRow; rating: number; at: number; timeGiven: boolean; source?: ReviewSource; defaultSource: ReviewSource;
-      answer: string | null; session_id: string | null;
-      /** false: judged correct but unverifiable (IME kanji). Scheduled like any review. */
-      verified?: boolean;
-      /** true: volunteered answer to a card that wasn't asked; logged, schedule untouched. */
-      early?: boolean;
-      feedback?: string | null;
-    }[],
-  ) {
-    const pending = new Map<string, { id: string; answer: string | null; answered_at: number; source: string }>();
-    const cardIds = [...new Set(input.map((e) => e.card.id))];
-    if (cardIds.length) {
-      const { results } = await this.db
-        .prepare(
-          `SELECT id, card_id, answer, answered_at, source FROM pending_answers
-           WHERE user_id = ? AND graded_at IS NULL AND card_id IN (SELECT value FROM json_each(?)) ORDER BY answered_at`,
-        )
-        .bind(this.userId, JSON.stringify(cardIds))
-        .all<{ id: string; card_id: string; answer: string | null; answered_at: number; source: string }>();
-      for (const p of results) if (!pending.has(p.card_id)) pending.set(p.card_id, p);
-    }
-    const entries = input.map((e) => {
-      const p = !e.early ? pending.get(e.card.id) : undefined;
-      return {
-        ...e,
-        at: p && !e.timeGiven ? p.answered_at : e.at,
-        answer: e.answer ?? (p ? p.answer : null),
-        source: e.source ?? ((p?.source as ReviewSource | undefined) ?? e.defaultSource),
-        graded: undefined as undefined | { id: string; answer: string | null; answered_at: number },
-        logId: this.id(),
-      };
-    });
-    // The latest scheduling review of each card grades its waiting answer.
-    for (const [cardId, p] of pending) {
-      const last = entries.filter((e) => e.card.id === cardId && !e.early).sort((x, y) => x.at - y.at).at(-1);
-      if (!last) continue;
-      last.graded = { id: p.id, answer: p.answer, answered_at: p.answered_at };
-      w.graded.push([p.id, last.logId]);
-    }
-
-    const perCard = new Map<string, typeof entries>();
-    for (const e of entries) perCard.set(e.card.id, [...(perCard.get(e.card.id) ?? []), e]);
-    for (const list of perCard.values()) list.sort((x, y) => x.at - y.at);
-    const scheduling = (list: typeof entries) => list.filter((p) => !p.early);
-
-    const needReplay = [...perCard]
-      .filter(([, list]) => {
-        const sched = scheduling(list);
-        const last = list[0]!.card.last_review;
-        return sched.length > 0 && last != null && sched[0]!.at < last;
-      })
-      .map(([id]) => id);
-    const history = new Map<string, { rating: number; reviewed_at: number }[]>();
-    if (needReplay.length) {
-      const { results: log } = await this.db
-        .prepare(
-          `SELECT card_id, rating, reviewed_at FROM review_log
-           WHERE user_id = ? AND affects_schedule = 1 AND card_id IN (SELECT value FROM json_each(?)) ORDER BY reviewed_at, rowid`,
-        )
-        .bind(this.userId, JSON.stringify(needReplay))
-        .all<{ card_id: string; rating: number; reviewed_at: number }>();
-      for (const l of log) history.set(l.card_id, [...(history.get(l.card_id) ?? []), l]);
-    }
-
-    const final = new Map<string, { state: SchedState; replayed: boolean }>();
-    for (const [id, list] of perCard) {
-      const card = list[0]!.card;
-      const sched = scheduling(list);
-      const replayed = needReplay.includes(id);
-      let state: SchedState;
-      if (replayed) {
-        const initial = parseJson<SchedState | null>(card.initial_state ?? null, null);
-        state = replay(card.created_at, [...(history.get(id) ?? []), ...sched.map((p) => ({ rating: p.rating, reviewed_at: p.at }))], initial);
-      } else {
-        state = card;
-        for (const p of sched) state = applyReview(state, p.rating, p.at);
-      }
-      final.set(id, { state, replayed });
-      for (const p of list) {
-        w.logs.push({
-          id: p.logId, card_id: id, rating: p.rating, reviewed_at: p.at, source: p.source, answer: p.answer, session_id: p.session_id,
-          verified: p.verified === false ? 0 : 1,
-          affects_schedule: p.early ? 0 : 1,
-          feedback: clean(p.feedback),
-        });
-      }
-      if (sched.length) w.states.push({ id, ...pickState(state) });
-    }
-    return { final, entries };
-  }
-
   async noteHistory(noteId: string) {
     const note = await this.getNote(noteId);
-    const { results } = await this.db
-      .prepare(
-        `SELECT c.direction, r.rating, r.reviewed_at, r.source, r.answer, r.feedback, r.verified, r.affects_schedule FROM review_log r
-         JOIN cards c ON c.id = r.card_id WHERE c.note_id = ? AND r.user_id = ? ORDER BY r.reviewed_at, r.rowid`,
-      )
-      .bind(noteId, this.userId)
-      .all<{ direction: Direction; rating: number; reviewed_at: number; source: string; answer: string | null; feedback: string | null; verified: number; affects_schedule: number }>();
-    const { results: waiting } = await this.db
-      .prepare(
-        `SELECT p.card_id, c.direction, p.answer, p.answered_at FROM pending_answers p JOIN cards c ON c.id = p.card_id
-         WHERE c.note_id = ? AND p.user_id = ? AND p.graded_at IS NULL ORDER BY p.answered_at`,
-      )
-      .bind(noteId, this.userId)
-      .all<{ card_id: string; direction: Direction; answer: string | null; answered_at: number }>();
-    return {
-      ...note,
-      ...(waiting.length ? { waiting_for_grading: waiting.map((x) => ({ ...x, answered_at: iso(x.answered_at) })) } : {}),
-      history: results.map(({ verified, affects_schedule, feedback, ...r }) => ({
-        ...r,
-        ...(feedback ? { feedback } : {}),
-        rating: RATING_NAMES[r.rating],
-        reviewed_at: iso(r.reviewed_at),
-        verified: !!verified,
-        early: !affects_schedule,
-      })),
-    };
+    return { ...note, ...(await this.reviewHistory(noteId)) };
   }
 
   // ---------- grade later ----------
-
-  /**
-   * Store answers to grade later (UI "Grade later"): the schedule isn't changed and the card is
-   * not asked again until a review grades it. A second answer for a card that is still waiting
-   * replaces the first.
-   */
-  async gradeLater(items: { card_id: string; answer?: string | null; answered_at?: string | number }[], opts: { tz?: string; source?: ReviewSource } = {}) {
-    if (!items.length) throw new UserError("Nothing to store");
-    if (items.length > 50) throw new UserError("At most 50 answers per call");
-    const now = this.clock();
-    const tz = this.tz(opts.tz);
-    const ids = [...new Set(items.map((i) => i.card_id))];
-    const { results } = await this.db
-      .prepare(`SELECT id FROM cards WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(ids))
-      .all<{ id: string }>();
-    const missing = ids.filter((id) => !results.some((r) => r.id === id));
-    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
-    const rows = items.map((i) => ({
-      id: this.id(),
-      card_id: i.card_id,
-      answer: clean(i.answer)?.slice(0, FIELD_MAX) ?? null,
-      answered_at: this.parseReviewTime(i.answered_at, now, tz),
-    }));
-    await this.db.batch([
-      this.db
-        .prepare(
-          `DELETE FROM pending_answers WHERE user_id = ? AND graded_at IS NULL AND card_id IN (SELECT json_extract(value, '$.card_id') FROM json_each(?))`,
-        )
-        .bind(this.userId, JSON.stringify(rows)),
-      this.db
-        .prepare(
-          `INSERT INTO pending_answers (id, user_id, card_id, answer, answered_at, source, created_at)
-           SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.answer'),
-                  json_extract(value, '$.answered_at'), ?3, ?4
-           FROM json_each(?1)`,
-        )
-        .bind(JSON.stringify(rows), this.userId, opts.source ?? "ui", now),
-    ]);
-    return { stored: rows.map((r) => ({ card_id: r.card_id, answer: r.answer, answered_at: iso(r.answered_at) })) };
-  }
 
   /** Answers waiting for grading, oldest first, with everything needed to grade them. */
   async pendingGrading(opts: { deck?: string; limit?: number } = {}) {
@@ -1789,67 +1280,6 @@ export class Store {
     };
   }
 
-  async markFeedbackSeen(reviewIds: string[]) {
-    if (!Array.isArray(reviewIds) || reviewIds.length > 200) throw new UserError("review_ids must be a list of at most 200");
-    await this.db
-      .prepare(`UPDATE review_log SET feedback_seen_at = ? WHERE user_id = ? AND feedback_seen_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
-      .bind(this.clock(), this.userId, JSON.stringify(reviewIds))
-      .run();
-    return { ok: true };
-  }
-
-  /**
-   * Set existing cards' schedules from another tool (migration). The given state becomes the
-   * card's starting point; reviews logged here after its last_review are applied on top.
-   */
-  async setSchedule(items: { card_id: string; schedule: ScheduleArg; discard_existing_reviews?: boolean }[], opts: { tz?: string } = {}) {
-    if (!items.length || items.length > 500) throw new UserError("Give 1 to 500 cards");
-    const tz = this.tz(opts.tz);
-    const parsed = items.map((it, i) => ({
-      card_id: it.card_id, discard: !!it.discard_existing_reviews, state: this.parseSchedule(it.schedule, tz, `cards[${i}].schedule`),
-    }));
-    const ids = [...new Set(parsed.map((p) => p.card_id))];
-    if (ids.length !== parsed.length) throw new UserError("A card is listed twice");
-    const { results: cards } = await this.db
-      .prepare(`SELECT * FROM cards WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(ids))
-      .all<CardRow>();
-    const missing = ids.filter((id) => !cards.some((c) => c.id === id));
-    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
-    const { results: log } = await this.db
-      .prepare(
-        `SELECT card_id, rating, reviewed_at FROM review_log
-         WHERE user_id = ? AND affects_schedule = 1 AND card_id IN (SELECT value FROM json_each(?)) ORDER BY reviewed_at, rowid`,
-      )
-      .bind(this.userId, JSON.stringify(ids))
-      .all<{ card_id: string; rating: number; reviewed_at: number }>();
-    const w = this.writes();
-    const out = parsed.map((p) => {
-      const card = cards.find((c) => c.id === p.card_id)!;
-      // discard_existing_reviews: earlier reviews here were placeholders (e.g. a "good" logged by an
-      // import); they stay in history but no longer affect the schedule.
-      const hist = p.discard ? [] : log.filter((l) => l.card_id === p.card_id);
-      if (p.discard) {
-        w.post.push(
-          this.db.prepare(`UPDATE review_log SET affects_schedule = 0 WHERE user_id = ? AND card_id = ?`).bind(this.userId, p.card_id),
-        );
-      }
-      const state = replay(card.created_at, hist, p.state);
-      w.imported.push({ id: p.card_id, ...p.state });
-      w.states.push({ id: p.card_id, ...pickState(state) });
-      return {
-        card_id: p.card_id,
-        direction: card.direction,
-        state: STATE_NAMES[state.state],
-        next_due: iso(state.due),
-        stability_days: Math.round(state.stability * 10) / 10,
-        reviews_applied_after_import: hist.filter((h) => h.reviewed_at >= (p.state.last_review ?? -Infinity)).length,
-      };
-    });
-    await this.commit(w);
-    return out;
-  }
-
   // ---------- study sessions ----------
 
   /**
@@ -1872,163 +1302,11 @@ export class Store {
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
 
-    // Sessions never closed with session_end: older than 12 h are closed here (at their last
-    // logged review, else their start); younger ones are reported so the agent can close them.
-    await this.db
-      .prepare(
-        `UPDATE study_sessions SET closed_by = 'auto',
-           ended_at = MAX(started_at, COALESCE((SELECT MAX(r.reviewed_at) FROM review_log r WHERE r.session_id = study_sessions.id AND r.user_id = study_sessions.user_id), started_at))
-         WHERE user_id = ? AND ended_at IS NULL AND started_at < ?`,
-      )
-      .bind(this.userId, now - OPEN_SESSION_MAX)
-      .run();
-    const { results: openRows } = await this.db
-      .prepare(`SELECT id, kind, started_at FROM study_sessions WHERE user_id = ? AND ended_at IS NULL ORDER BY started_at`)
-      .bind(this.userId)
-      .all<{ id: string; kind: string | null; started_at: number }>();
-    const openSessions = openRows.map((o) => ({
-      session_id: o.id,
-      started_at: iso(o.started_at),
-      age_hours: Math.round(((now - o.started_at) / HOUR) * 10) / 10,
-      kind: o.kind,
-    }));
-    // Sessions closed in the last 24 h, and how (session_end call or auto-close).
-    const { results: closedRows } = await this.db
-      .prepare(
-        `SELECT id, kind, started_at, ended_at, closed_by, summary FROM study_sessions
-         WHERE user_id = ? AND ended_at IS NOT NULL AND ended_at >= ? ORDER BY ended_at DESC LIMIT 10`,
-      )
-      .bind(this.userId, now - 24 * HOUR)
-      .all<{ id: string; kind: string | null; started_at: number; ended_at: number; closed_by: string | null; summary: string | null }>();
-    const recentlyClosed = closedRows.map((o) => ({
-      session_id: o.id,
-      kind: o.kind,
-      started_at: iso(o.started_at),
-      ended_at: iso(o.ended_at),
-      ...endedBy(o.closed_by),
-      ...(o.summary ? { summary: parseJson(o.summary, null) } : {}),
-    }));
-
-    let since: number;
-    let sinceSource: string;
-    if (opts.since != null && opts.since !== "") {
-      since = parseTime(opts.since, tz);
-      if (Number.isNaN(since)) throw new UserError(`Bad since: ${opts.since}`);
-      sinceSource = "given";
-    } else {
-      const last = await this.db
-        .prepare(`SELECT MAX(ended_at) AS t FROM study_sessions WHERE user_id = ? AND ended_at IS NOT NULL`)
-        .bind(this.userId)
-        .first<{ t: number | null }>();
-      since = last?.t ?? now - 7 * DAY;
-      sinceSource = last?.t != null ? "last_session_end" : "default_7_days";
-    }
-
-    const sessionId = this.id();
-    await this.db
-      .prepare(`INSERT INTO study_sessions (id, user_id, kind, decks, since, started_at) VALUES (?, ?, ?, ?, ?, ?)`)
-      .bind(sessionId, this.userId, opts.kind ?? null, wanted ? JSON.stringify(wanted) : null, since, now)
-      .run();
-
-    const deckIds = JSON.stringify(decks.map((d) => d.id));
-    const join = `JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = n.deck_id`;
-    const inDecks = `d.id IN (SELECT value FROM json_each(?))`;
-    const [counts, struggled, hardest, bySource, pendingRows] = await Promise.all([
-      this.db
-        .prepare(
-          `SELECT d.name AS deck, c.direction,
-             SUM(c.state != 0 AND c.due <= ?1) AS due_reviews,
-             SUM(c.state = 0) AS new_available,
-             SUM(c.state IN (1, 3)) AS learning,
-             SUM(c.state != 0 AND c.due <= ?1 AND EXISTS (
-               SELECT 1 FROM cards s JOIN review_log r ON r.card_id = s.id
-               WHERE s.note_id = c.note_id AND s.id != c.id AND r.reviewed_at > ?4
-                 AND r.reviewed_at > COALESCE(c.last_review, -1))) AS held_back
-           FROM cards c ${join}
-           WHERE c.user_id = ?2 AND c.suspended = 0 AND ${NOT_PENDING} AND ${inDecks.replace("?", "?3")}
-           GROUP BY d.id, c.direction ORDER BY c.direction`,
-        )
-        .bind(now, this.userId, deckIds, now - DEFAULT_SIBLING_GAP)
-        .all<{ deck: string; direction: Direction; due_reviews: number; new_available: number; learning: number; held_back: number }>(),
-      this.db
-        .prepare(
-          `SELECT d.name AS deck, n.id AS note_id, n.type, n.kanji, n.kana, n.meaning, n.front, n.trap,
-             c.id AS card_id, c.direction, c.lapses, c.due,
-             SUM(r.rating = 1) AS again, SUM(r.rating = 2) AS hard, MAX(r.reviewed_at) AS last_failed_at,
-             (SELECT x.rating FROM review_log x WHERE x.card_id = c.id ORDER BY x.reviewed_at DESC, x.rowid DESC LIMIT 1) AS latest_rating
-           FROM review_log r JOIN cards c ON c.id = r.card_id ${join}
-           WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.rating <= 2 AND ${inDecks.replace("?", "?3")}
-           GROUP BY c.id ORDER BY again DESC, last_failed_at DESC LIMIT 300`,
-        )
-        .bind(this.userId, since, deckIds)
-        .all<Record<string, unknown> & { deck: string; type: NoteType; direction: Direction; latest_rating: number; due: number; last_failed_at: number }>(),
-      this.db
-        .prepare(
-          `SELECT * FROM (
-             SELECT d.name AS deck, n.id AS note_id, n.type, n.kanji, n.kana, n.meaning, n.front, n.trap,
-               SUM(c.lapses) AS lapses, ROUND(MIN(c.stability), 2) AS min_stability_days,
-               GROUP_CONCAT(c.direction || ' (lapses ' || c.lapses || ', stability ' || ROUND(c.stability, 1) || 'd)', '; ') AS directions,
-               ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY SUM(c.lapses) DESC, MIN(c.stability) ASC) AS rk
-             FROM cards c ${join}
-             WHERE c.user_id = ?1 AND c.suspended = 0 AND c.state != 0 AND ${inDecks.replace("?", "?2")}
-             GROUP BY n.id HAVING ${STRUGGLING.replace("?", "?3")}
-           ) WHERE rk <= 15 ORDER BY deck, rk`,
-        )
-        .bind(this.userId, deckIds, since)
-        .all<Record<string, unknown> & { deck: string; rk: number }>(),
-      this.db
-        .prepare(
-          `SELECT d.name AS deck, r.source, COUNT(*) AS reviews FROM review_log r JOIN cards c ON c.id = r.card_id ${join}
-           WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND ${inDecks.replace("?", "?3")} GROUP BY d.id, r.source`,
-        )
-        .bind(this.userId, since, deckIds)
-        .all<{ deck: string; source: string; reviews: number }>(),
-      this.db
-        .prepare(
-          `SELECT d.name AS deck, COUNT(*) AS n FROM pending_answers p JOIN cards c ON c.id = p.card_id ${join}
-           WHERE p.user_id = ?1 AND p.graded_at IS NULL AND ${inDecks.replace("?", "?2")} GROUP BY d.id`,
-        )
-        .bind(this.userId, deckIds)
-        .all<{ deck: string; n: number }>(),
-    ]);
-
-    const perDeck = decks.map((d) => {
-      const dirs = counts.results.filter((c) => c.deck === d.name).map(({ deck: _, ...c }) => c);
-      const sum = (k: "due_reviews" | "new_available" | "learning" | "held_back") => dirs.reduce((a, c) => a + (c[k] ?? 0), 0);
-      return {
-        deck: d.name,
-        description: d.description,
-        default_directions: d.default_directions ?? [...DEFAULT_WORD_DIRECTIONS],
-        // due_reviews = available_now + held_back (held back by the sibling gap after a sibling was just reviewed).
-        due: {
-          due_reviews: sum("due_reviews"),
-          available_now: sum("due_reviews") - sum("held_back"),
-          held_back: sum("held_back"),
-          new_available: sum("new_available"),
-          learning: sum("learning"),
-          by_direction: dirs,
-        },
-        struggled_since: struggled.results
-          .filter((s) => s.deck === d.name)
-          .slice(0, 40)
-          .map(({ deck: _, type, front, kanji, kana, meaning, latest_rating, due, last_failed_at, ...s }) => ({
-            ...((type === "word" ? { kanji, kana, meaning } : { front }) as { kanji?: string | null; kana?: string | null; meaning?: string | null; front?: string | null }),
-            ...s,
-            last_failed_at: iso(last_failed_at),
-            latest_rating: RATING_NAMES[latest_rating],
-            next_due: iso(due),
-          })),
-        hardest_notes: hardest.results
-          .filter((h) => h.deck === d.name)
-          .map(({ deck: _, rk: __, type, front, kanji, kana, meaning, ...h }) => ({
-            ...(type === "word" ? { kanji, kana, meaning } : { front }),
-            ...h,
-          })),
-        reviews_since_by_source: Object.fromEntries(bySource.results.filter((s) => s.deck === d.name).map((s) => [s.source, s.reviews])),
-        // Answers typed in the UI with "Grade later": read them with get_pending_grading, grade with rate/session_end.
-        pending_grading: pendingRows.results.find((p) => p.deck === d.name)?.n ?? 0,
-      };
-    });
+    const { sessionId, since, sinceSource, openSessions, recentlyClosed } = await this.openSession(
+      { since: opts.since, tz, kind: opts.kind, decks: wanted },
+      now,
+    );
+    const perDeck = await this.deckOverview(decks, since, now, DEFAULT_WORD_DIRECTIONS);
 
     const includeDue = opts.include_due ?? true;
     const due = includeDue
@@ -2074,48 +1352,14 @@ export class Store {
   ) {
     const now = this.clock();
     const tz = this.tz(input.tz);
-    const requestHash = await sha256Hex(stableJson({ sessionId, ...input }));
     const reviews = input.reviews ?? [];
     let addWords = input.add_words ?? [];
     let addBasic = input.add_basic ?? [];
     if (reviews.length > 300) throw new UserError("At most 300 reviews per session_end");
     if (addWords.length > 200 || addBasic.length > 200) throw new UserError("At most 200 add_words and 200 add_basic per session_end");
 
-    const session = await this.db
-      .prepare(`SELECT * FROM study_sessions WHERE id = ? AND user_id = ?`)
-      .bind(sessionId, this.userId)
-      .first<{ id: string; kind: string | null; decks: string | null; since: number; started_at: number; ended_at: number | null; closed_by: string | null; summary: string | null; end_request_hash: string | null }>();
-    if (!session) throw new UserError(`No study session ${sessionId} (call session_start first)`);
-    // An auto-closed session (no session_end ever recorded) may still be ended once; the guard below keeps that single-shot.
-    let appending = false;
-    if (session.ended_at != null && session.closed_by !== "auto") {
-      const how = endedBy(session.closed_by);
-      if (session.closed_by === "session_end" && session.end_request_hash === requestHash) {
-        // The same call again (a client retry after a lost response): it was applied once, report that.
-        return {
-          session_id: sessionId,
-          duplicate_request: true,
-          note: "This exact session_end was already applied; nothing was written again.",
-          started_at: iso(session.started_at),
-          ended_at: iso(session.ended_at),
-          ...how,
-          summary: parseJson<Record<string, unknown>>(session.summary, {}),
-          reviews: [],
-          problems: [],
-          notes_created: [],
-          add_words: [],
-          add_basic: [],
-        };
-      }
-      if (!input.append) {
-        throw new UserError(
-          `Session ${sessionId} already ended at ${iso(session.ended_at)} (ended_by: ${how.ended_by}: ${how.ended_reason}; ` +
-            `what it saved: ${session.summary ?? "no summary"}). Nothing was written. To add these reviews anyway, call session_end again with append: true ` +
-            `(reviews identical to ones already saved in this session are skipped), or start a new session.`,
-        );
-      }
-      appending = true;
-    }
+    const { session, requestHash, appending, duplicate } = await this.beginSessionEnd(sessionId, input, input.append);
+    if (duplicate) return { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
 
     // ---- validation (throws, nothing written) ----
@@ -2342,11 +1586,7 @@ export class Store {
 
     // append: skip reviews already saved in this session (same card, rating and time).
     if (appending) {
-      const { results: done } = await this.db
-        .prepare(`SELECT card_id, rating, reviewed_at FROM review_log WHERE user_id = ? AND session_id = ?`)
-        .bind(this.userId, sessionId)
-        .all<{ card_id: string; rating: number; reviewed_at: number }>();
-      const seen = new Set(done.map((d) => `${d.card_id}|${d.rating}|${d.reviewed_at}`));
+      const seen = await this.savedReviewKeys(sessionId);
       for (let k = resolved.length - 1; k >= 0; k--) {
         const x = resolved[k]!;
         if (x.p.timeGiven && seen.has(`${x.card.id}|${x.p.rating}|${x.p.at}`)) {
@@ -2390,23 +1630,7 @@ export class Store {
       graded_pending: entries.filter((e) => e.graded).length,
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
-    // Close the session FIRST in the batch, then abort the batch if that changed
-    // nothing (already ended by a concurrent or retried call): the guard re-inserts
-    // the session's own primary key only when changes() = 0, which fails the
-    // whole transaction with a UNIQUE error -> nothing is written twice.
-    // The update only applies if the session is still as read above (open, auto-closed, or for
-    // append the same end), so concurrent calls can't both write.
-    w.first.push(
-      this.db
-        .prepare(
-          `UPDATE study_sessions SET ended_at = ?1, summary = ?2, closed_by = 'session_end', end_request_hash = ?3
-           WHERE id = ?4 AND user_id = ?5 AND COALESCE(ended_at, -1) = ?6 AND COALESCE(closed_by, '') = ?7`,
-        )
-        .bind(now, JSON.stringify(summary), requestHash, sessionId, this.userId, session.ended_at ?? -1, session.closed_by ?? ""),
-      this.db
-        .prepare(`INSERT INTO study_sessions (id, user_id, since, started_at) SELECT ?, ?, 0, 0 WHERE changes() = 0`)
-        .bind(sessionId, this.userId),
-    );
+    this.closeSession(w, session, summary, requestHash, now);
     await this.commit(w);
 
     return {
@@ -2466,173 +1690,15 @@ export class Store {
     return map;
   }
 
-  // ---------- stats ----------
-
-  async stats(opts: { deck?: string; days?: number }) {
-    const now = this.clock();
-    const since = now - (opts.days ?? 30) * DAY;
-    const deckJoin = `JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = n.deck_id`;
-    const deckWhere = opts.deck ? `AND d.name = ?` : "";
-    const deckVal = opts.deck ? [opts.deck] : [];
-
-    const perDirection = await this.db
-      .prepare(
-        `SELECT c.direction,
-           COUNT(*) AS cards,
-           SUM(c.state = 0) AS new,
-           SUM(c.state IN (1, 3)) AS learning,
-           SUM(c.state = 2) AS review,
-           SUM(c.state != 0 AND c.due <= ?) AS due_reviews,
-           SUM(c.lapses) AS lapses,
-           AVG(CASE WHEN c.state = 2 THEN c.stability END) AS avg_stability_days
-         FROM cards c ${deckJoin}
-         WHERE c.user_id = ? AND c.suspended = 0 ${deckWhere}
-         GROUP BY c.direction ORDER BY c.direction`,
-      )
-      .bind(now, this.userId, ...deckVal)
-      .all<{ direction: string; avg_stability_days: number | null }>();
-
-    // Retention = share of scheduling reviews in the window not rated "again".
-    // Unverified (IME) and early (not asked, no schedule effect) reviews are counted separately.
-    const retention = await this.db
-      .prepare(
-        `SELECT c.direction,
-           SUM(r.affects_schedule = 1) AS reviews,
-           AVG(CASE WHEN r.affects_schedule = 1 THEN r.rating > 1 END) AS retention,
-           SUM(r.affects_schedule = 1 AND r.verified = 0) AS reviews_unverified,
-           AVG(CASE WHEN r.affects_schedule = 1 AND r.verified = 1 THEN r.rating > 1 END) AS retention_verified,
-           SUM(r.affects_schedule = 0) AS reviews_early
-         FROM review_log r JOIN cards c ON c.id = r.card_id ${deckJoin}
-         WHERE r.user_id = ? AND r.reviewed_at >= ? ${deckWhere}
-         GROUP BY c.direction`,
-      )
-      .bind(this.userId, since, ...deckVal)
-      .all<{ direction: string; reviews: number; retention: number | null; reviews_unverified: number; retention_verified: number | null; reviews_early: number }>();
-
-    const hardest = await this.db
-      .prepare(
-        `SELECT n.id AS note_id, n.kanji, n.kana, n.meaning, n.front, SUM(c.lapses) AS lapses,
-           ROUND(MIN(CASE WHEN c.state != 0 THEN c.stability END), 2) AS min_stability_days,
-           GROUP_CONCAT(CASE WHEN c.lapses > 0 THEN c.direction || ':' || c.lapses END) AS by_direction
-         FROM cards c ${deckJoin}
-         WHERE c.user_id = ? AND c.suspended = 0 ${deckWhere}
-         GROUP BY n.id HAVING ${STRUGGLING} ORDER BY lapses DESC, MIN(CASE WHEN c.state != 0 THEN c.stability END) LIMIT 15`,
-      )
-      .bind(this.userId, ...deckVal, since)
-      .all();
-
-    const bySource = await this.db
-      .prepare(
-        `SELECT r.source, COUNT(*) AS reviews FROM review_log r JOIN cards c ON c.id = r.card_id ${deckJoin}
-         WHERE r.user_id = ? AND r.reviewed_at >= ? ${deckWhere} GROUP BY r.source`,
-      )
-      .bind(this.userId, since, ...deckVal)
-      .all();
-
-    const ret = new Map(retention.results.map((r) => [r.direction, r]));
-    return {
-      deck: opts.deck ?? "(all)",
-      window_days: opts.days ?? 30,
-      by_direction: perDirection.results.map((d) => ({
-        ...d,
-        avg_stability_days: round2(d.avg_stability_days),
-        reviews_in_window: ret.get(d.direction)?.reviews ?? 0,
-        retention_in_window: round2(ret.get(d.direction)?.retention ?? null),
-        reviews_unverified_in_window: ret.get(d.direction)?.reviews_unverified ?? 0,
-        retention_verified_in_window: round2(ret.get(d.direction)?.retention_verified ?? null),
-        reviews_early_in_window: ret.get(d.direction)?.reviews_early ?? 0,
-      })),
-      reviews_by_source: bySource.results,
-      hardest_notes: hardest.results,
-    };
-  }
 }
 
 /** Name the constraint behind a UNIQUE failure (nothing was written). */
 export function uniqueMessage(msg: string) {
-  const why = msg.includes("study_sessions.id")
-    ? "This study session was already ended (by another or a retried session_end); start a new session"
-    : msg.includes("notes_word_unique")
-      ? "Another word with the same kanji and kana already exists"
-      : msg.includes("notes.external_id") || msg.includes("notes_external")
-        ? "Another note already has this external_id"
-        : msg.includes("decks.")
-          ? "A deck with this name was created at the same time; retry"
-          : msg.includes("cards.")
-            ? "That card already exists (concurrent change); retry"
-            : msg.includes("note_tags")
-              ? "Duplicate tag"
-              : `Duplicate value (${msg.replace(/^Error:\s*/, "").slice(0, 200)})`;
-  return `${why}. Nothing was written.`;
-}
-
-/** Days from the review to the next due date (from the card's last scheduling review). */
-function intervalDays(state: SchedState, at: number) {
-  const from = state.last_review ?? at;
-  return Math.round(((state.due - from) / DAY) * 10) / 10;
-}
-
-/** Stable JSON (sorted keys) for request hashing. */
-function stableJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
-  if (v && typeof v === "object") {
-    const o = v as Record<string, unknown>;
-    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(",")}}`;
-  }
-  return JSON.stringify(v) ?? "null";
-}
-
-async function sha256Hex(s: string) {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
-  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** How a study session was closed, for the agent. */
-function endedBy(closedBy: string | null) {
-  return closedBy === "auto"
-    ? { ended_by: "auto", ended_reason: "auto-closed by a later session_start: open for more than 12 h without session_end (closed at its last logged review); one session_end is still accepted" }
-    : closedBy === "session_end"
-      ? { ended_by: "session_end", ended_reason: "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)" }
-      : { ended_by: "unknown", ended_reason: "closed before the close reason was recorded" };
-}
-
-function round2(v: number | null | undefined) {
-  return v == null ? null : Math.round(v * 100) / 100;
-}
-
-function groupBy<T>(xs: readonly T[], key: (x: T) => string) {
-  const m = new Map<string, T[]>();
-  for (const x of xs) {
-    const k = key(x);
-    const list = m.get(k);
-    if (list) list.push(x);
-    else m.set(k, [x]);
-  }
-  return m;
-}
-
-function dedupe<T extends { note_id: string }>(xs: T[]) {
-  const seen = new Set<string>();
-  return xs.filter((x) => !seen.has(x.note_id) && seen.add(x.note_id));
+  return coreUniqueMessage(msg, JA_SCHEMA);
 }
 
 function faceFields(n: { type: NoteType; kanji: string | null; kana: string | null; meaning: string | null; front: string | null }) {
   return n.type === "word" ? { kanji: n.kanji, kana: n.kana, meaning: n.meaning } : { front: n.front };
-}
-
-function pickState(s: SchedState): SchedState {
-  return {
-    due: s.due,
-    stability: s.stability,
-    difficulty: s.difficulty,
-    elapsed_days: s.elapsed_days,
-    scheduled_days: s.scheduled_days,
-    learning_steps: s.learning_steps,
-    reps: s.reps,
-    lapses: s.lapses,
-    state: s.state,
-    last_review: s.last_review,
-  };
 }
 
 /** What on_conflict "merge" may merge into (see Store.mergeContext). */
