@@ -1,0 +1,97 @@
+{
+  "deck": "German",
+  "on_conflict": "merge",
+  "rows": [
+    {
+      "entry": "die Freundin, die Freundinnen",
+      "meaning": "female friend; girlfriend",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "eine Freundin von mir",
+      "meaning": "a (female) friend of mine",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "wach",
+      "meaning": "awake",
+      "tags": [
+        "2026-11-21"
+      ],
+      "pos": "adj"
+    },
+    {
+      "entry": "noch (sie schläft noch)",
+      "meaning": "still",
+      "tags": [
+        "2026-11-21"
+      ],
+      "pos": "adv"
+    },
+    {
+      "entry": "ohne",
+      "meaning": "without",
+      "example": "Ich gehe nie ohne meinen Schlüssel aus dem Haus.",
+      "tags": [
+        "2026-11-21"
+      ],
+      "pos": "prep"
+    },
+    {
+      "entry": "das Schloss, die Schlösser",
+      "meaning": "lock (also castle)",
+      "trap": "lock, not key (key = der Schlüssel)",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "aus dem Haus gehen",
+      "meaning": "to leave the house",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "für uns",
+      "meaning": "for us",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "die Arbeit",
+      "meaning": "work",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "zur Arbeit gehen",
+      "meaning": "to go to work",
+      "tags": [
+        "2026-11-21"
+      ]
+    },
+    {
+      "entry": "lesen, gelesen",
+      "meaning": "to read",
+      "tags": [
+        "2026-11-21"
+      ],
+      "verb_forms": "er liest, hat gelesen"
+    },
+    {
+      "entry": "sehr",
+      "meaning": "very",
+      "tags": [
+        "2026-11-21"
+      ],
+      "pos": "adv"
+    }
+  ]
+}
