@@ -250,7 +250,7 @@ interface ParsedWord<WI> {
   schedule: SchedState | null;
 }
 
-export interface WordMatch {
+interface WordMatch {
   status: "found" | "ambiguous" | "not_found";
   note?: WordRowWithDeck;
   fuzzy?: boolean;
@@ -264,7 +264,7 @@ export interface WordMatch {
  * then deck and meaning narrow several hits. No exact hit: same phonetic code and a small
  * edit distance → fuzzy (always flagged, never silent).
  */
-export function matchWord<D extends string>(
+function matchWord<D extends string>(
   lang: WordLang<D>,
   notes: Iterable<WordRowWithDeck>,
   q: { word: string; qualifier?: string | null; deck?: string | null; meaning?: string | null },
