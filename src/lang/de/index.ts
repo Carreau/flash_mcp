@@ -3,7 +3,6 @@ export { foldDe, matchKeyDe, formKeyDe } from "./fold";
 export { koelnerPhonetik } from "./phonetic";
 export { parseGermanEntry, umlautLast } from "./parse";
 export { acceptedAnswersDe, answerPartsDe, checkAnswerDe } from "./answers";
-export type { CheckOptsDe } from "./answers";
 
 /** Grading rules in the German MCP INSTRUCTIONS (src/mcp-de.ts). */
 export const GERMAN_RULES = `Voice lessons: judge by what was heard. Transcript spelling, capital letters and umlauts don't matter; ae/oe/ue/ss are fine for ä/ö/ü/ß, and "Kühlschrank"/"Kühl Schrank" are the same word. Near-miss spellings from speech-to-text are fine when the sound is right.

@@ -40,22 +40,15 @@ family in `src`/`scripts` (D1 rows and JSON bodies are untyped at the boundary).
 Off: `no-unsafe-*`, `no-explicit-any`, `no-unnecessary-condition` in `test/` (untyped JSON
 responses); `no-empty-object-type` and `consistent-type-imports` in `*.d.ts` (declaration merging).
 
-## TODO(lint-sweep)
+## Lint sweep (done 2026-11-21)
 
-These are temporary, owned by the multi-language refactor files, and exist only so CI is green:
-
-1. `eslint.config.js`: the block marked `TODO(lint-sweep)` downgrades five rules to warnings for
-   `src/db/{store-de,schema,core,writes}.ts`, `src/mcp-de.ts`, `src/index.ts`, `src/lang/**`,
-   `test/german.test.ts`, `test/e2e.test.ts`. Fix the findings, then delete the block.
-   Findings at setup time:
-   - `no-unnecessary-type-assertion`: core.ts 2, store-de.ts 5, lang/de/parse.ts 1, mcp-de.ts 2, e2e.test.ts 3
-   - `no-unused-expressions` (comma expressions like `a && x.push(1), y.push(2)`): core.ts 4, store-de.ts 4
-   - `no-unused-vars`: index.ts:40
-   - `no-useless-escape`: lang/de/answers.ts:80
-   - `restrict-template-expressions`: e2e.test.ts:33
-2. `knip.jsonc`: `ignoreIssues` hides unused exports/types in `core.ts`, `store-de.ts`, `schema.ts`,
-   `mcp-de.ts`, `lang/**`. Remove the entries after the sweep (about 16 exports, e.g. `stableJson`,
-   `sha256Hex`, `endedBy`, `pickState`, `deFace`, `matchWordDe`, `NoteAdapter`).
+The temporary `TODO(lint-sweep)` overrides (an ESLint block downgrading five rules, and knip `ignoreIssues`
+for the multi-language files) are gone; every file is linted with the same rules. What the sweep changed:
+- Untyped row fields (`Record<string, unknown>`) are read with `text()` (src/db/store-word.ts) instead of
+  `String(x ?? "")`, which would print `[object Object]` for a non-string value (no-base-to-string).
+- Comma-expression statements (`if (x) a.push(1), b.push(2)`) became blocks.
+- Unused exports were un-exported; `NoteAdapter` is tagged `@public` (it's the documented interface for a
+  new language). The per-language `SERVER_VERSION_*` exports are now covered by a test in test/mcp.test.ts.
 
 ## Formatting
 

@@ -4,10 +4,8 @@ import { UserError, clean } from "./core";
 import { DE_SCHEMA } from "./schema";
 import type { BaseNoteFieldUpdate, BaseNoteInsert } from "./writes";
 import {
-  type BasicInput,
   type BulkRowBase,
   type NoteUpdateBase,
-  type OnConflict,
   type Rec,
   type ReviewInputBase,
   WORD_ASK_MODES,
@@ -15,6 +13,7 @@ import {
   type WordLang,
   type WordRow,
   WordStore,
+  text,
 } from "./store-word";
 
 // The German store: WordStore on the de_* tables with the German adapter
@@ -102,13 +101,13 @@ function meaningOverlaps(a: string | null | undefined, b: string | null | undefi
 
 /** The German face as shown: "der Schlüssel", else the lemma. */
 function deFace(n: Rec) {
-  return n.article ? `${n.article} ${n.lemma}` : String(n.lemma ?? "");
+  return n.article ? `${text(n.article)} ${text(n.lemma)}` : text(n.lemma);
 }
 /** Full form given after the answer: "der Schlüssel, die Schlüssel" / "backen (er backt, hat gebacken)". */
 function fullForm(n: WordRow) {
   let s = deFace(n);
-  if (n.plural) s += `, ${n.plural}`;
-  if (n.verb_forms) s += ` (${n.verb_forms})`;
+  if (n.plural) s += `, ${text(n.plural)}`;
+  if (n.verb_forms) s += ` (${text(n.verb_forms)})`;
   return s;
 }
 function asDeNote(n: WordRow, extra: Rec | null): DeNote {
@@ -120,13 +119,13 @@ function asDeNote(n: WordRow, extra: Rec | null): DeNote {
     verb_forms: n.verb_forms as string | null,
     separable: n.separable as string | null,
     meaning: n.meaning ?? "",
-    extra: { alt_meanings: Array.isArray(extra?.alt_meanings) ? (extra!.alt_meanings as string[]) : undefined },
+    extra: { alt_meanings: Array.isArray(extra?.alt_meanings) ? (extra.alt_meanings as string[]) : undefined },
   };
 }
 function normArticle(a: unknown): DeArticle | null {
   const v = clean(a as string | null | undefined)?.toLowerCase() ?? null;
   if (v == null) return null;
-  if (v !== "der" && v !== "die" && v !== "das") throw new UserError(`article must be der, die or das (got "${a}")`);
+  if (v !== "der" && v !== "die" && v !== "das") throw new UserError(`article must be der, die or das (got ${JSON.stringify(a)})`);
   return v;
 }
 /** "Kuchen" → "die Kuchen" (plural forms are stored with their article); "-"/"kein Plural" → "–". */
@@ -209,7 +208,7 @@ const GERMAN: WordLang<DeDirection> = {
     return { word: (parsed ? parsed[2]! : text).replace("|", ""), qualifier: article };
   },
   queryKeys: (lemma) => [matchKeyDe(lemma)],
-  noteKeys: (n) => [String(n.lemma_fold ?? "")],
+  noteKeys: (n) => [text(n.lemma_fold)],
   meaningOverlaps,
   dueFaces: (n) => ({ de: deFace(n), meaning: n.meaning }),
   wordInfo: (n) => pick(n, ["lemma", "article", "plural", "pos", "verb_forms", "separable"]),

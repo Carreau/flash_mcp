@@ -1,7 +1,7 @@
 // UK/US spelling pairs. Rules for the regular patterns, small explicit lists for the rest.
 // Words that only look like a pattern (acre, genre, ogre, massacre, timbre, advise, size, …) are not touched.
 
-export type VariantDir = "US" | "UK";
+type VariantDir = "US" | "UK";
 export interface Variant {
   variant: string;
   /** Which spelling `variant` is. */

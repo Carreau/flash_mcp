@@ -180,7 +180,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
       }),
       annotations: rw,
     },
-    wrap(async ({ session_id, ...a }, tz) => store.sessionEnd(session_id, { ...a, tz } as never)),
+    wrap(async ({ session_id, ...a }, tz) => store.sessionEnd(session_id, { ...a, tz })),
   );
 
   server.registerTool(
@@ -270,7 +270,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
       }),
       annotations: rw,
     },
-    wrap(async (a, tz) => store.bulkImport({ ...a, tz } as never)),
+    wrap(async (a, tz) => store.bulkImport({ ...a, tz })),
   );
 
   server.registerTool(

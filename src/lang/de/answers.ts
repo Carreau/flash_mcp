@@ -77,7 +77,7 @@ const FOLD_PAIRS: [string, string][] = [
 ];
 
 function foldWarnings(given: string, expected: string): string[] {
-  const squash = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\s\-]+/g, "");
+  const squash = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\s-]+/g, "");
   const g = squash(given);
   const e = squash(expected);
   const out: string[] = [];

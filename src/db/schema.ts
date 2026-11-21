@@ -34,6 +34,7 @@ export interface LanguageTables {
 }
 
 /** The language-specific bits of the note table that the core needs to know about. */
+/** @public Part of the per-language interface (docs/store-core.md). */
 export interface NoteAdapter {
   /**
    * Note columns holding the language's faces, besides the shared ones

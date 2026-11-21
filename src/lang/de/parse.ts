@@ -26,7 +26,7 @@ export function umlautLast(word: string): { word: string; candidates: number } |
   for (const m of word.matchAll(re)) {
     // "eu" is a different diphthong: that u doesn't take an umlaut.
     if (m[0].toLowerCase() === "u" && /e$/i.test(word.slice(0, m.index))) continue;
-    found.push({ index: m.index!, text: m[0] });
+    found.push({ index: m.index, text: m[0] });
   }
   const last = found[found.length - 1];
   if (!last) return null;

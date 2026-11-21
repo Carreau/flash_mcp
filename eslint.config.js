@@ -78,29 +78,6 @@ export default tseslint.config(
     },
   },
   {
-    // TODO(lint-sweep): files owned by the in-flight multi-language refactor.
-    // Their errors are downgraded to warnings so CI stays green; fix them in
-    // the sweep and then delete this whole block (see docs/quality.md).
-    files: [
-      "src/db/store-de.ts",
-      "src/db/schema.ts",
-      "src/db/core.ts",
-      "src/db/writes.ts",
-      "src/mcp-de.ts",
-      "src/index.ts",
-      "src/lang/**",
-      "test/german.test.ts",
-      "test/e2e.test.ts",
-    ],
-    rules: {
-      "@typescript-eslint/no-unnecessary-type-assertion": "warn",
-      "@typescript-eslint/no-unused-expressions": "warn",
-      "@typescript-eslint/no-unused-vars": "warn",
-      "@typescript-eslint/restrict-template-expressions": "warn",
-      "no-useless-escape": "warn",
-    },
-  },
-  {
     // Config files: plain JS, no type info.
     files: ["*.js"],
     extends: [tseslint.configs.disableTypeChecked],

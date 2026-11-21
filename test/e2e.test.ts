@@ -30,7 +30,7 @@ async function startAuthorize(clientId: string, challenge: string) {
     state: "xyz",
     resource: `${BASE}/mcp`,
   });
-  const res = await call(`/authorize?${q}`);
+  const res = await call(`/authorize?${q.toString()}`);
   expect(res.status).toBe(200);
   const html = await res.text();
   const handle = /name="handle" value="([^"]+)"/.exec(html)![1]!;
@@ -86,7 +86,7 @@ describe("oauth + mcp end to end", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ client_name: "x", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" }),
       });
-      const { client_id } = (await reg.json()) as { client_id: string };
+      const { client_id } = await reg.json<{ client_id: string }>();
       const { handle, cookie } = await startAuthorize(client_id, "a".repeat(43));
       const res = await call("/authorize", {
         method: "POST",
@@ -126,7 +126,7 @@ describe("oauth + mcp end to end", () => {
       body: JSON.stringify({ client_name: "Claude", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" }),
     });
     expect(reg.status).toBe(201);
-    const { client_id } = (await reg.json()) as { client_id: string };
+    const { client_id } = await reg.json<{ client_id: string }>();
 
     const verifier = crypto.randomUUID() + crypto.randomUUID();
     const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
@@ -160,7 +160,7 @@ describe("oauth + mcp end to end", () => {
         resource: `${BASE}/mcp`,
       }),
     });
-    const tokBody = (await tok.json()) as { access_token: string; refresh_token?: string };
+    const tokBody = await tok.json<{ access_token: string; refresh_token?: string }>();
     expect(tok.status, JSON.stringify(tokBody)).toBe(200);
     expect(tokBody.refresh_token).toBeTruthy();
     token = tokBody.access_token;

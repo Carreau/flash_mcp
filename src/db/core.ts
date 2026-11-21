@@ -4,7 +4,6 @@ import {
   type RatingName,
   STATE_NAMES,
   type SchedState,
-  type ScheduleInput,
   applyReview,
   emptyState,
   importedState,
@@ -27,11 +26,11 @@ export class UserError extends Error {}
 /** Max characters for one text field (meaning, notes, trap, front, back...). */
 export const FIELD_MAX = 2000;
 
-export const DAY = 86_400_000;
-export const HOUR = 3_600_000;
-export const DEFAULT_SIBLING_GAP = 6 * HOUR;
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const DEFAULT_SIBLING_GAP = 6 * HOUR;
 /** Sessions without session_end older than this are auto-closed by session_start. */
-export const OPEN_SESSION_MAX = 12 * HOUR;
+const OPEN_SESSION_MAX = 12 * HOUR;
 
 /** A row of the cards table. D: this language's direction names. */
 export interface CoreCardRow<D extends string = string> extends SchedState {
@@ -146,7 +145,7 @@ export function intervalDays(state: SchedState, at: number) {
 }
 
 /** Stable JSON (sorted keys) for request hashing. */
-export function stableJson(v: unknown): string {
+function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
   if (v && typeof v === "object") {
     const o = v as Record<string, unknown>;
@@ -155,13 +154,13 @@ export function stableJson(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
-export async function sha256Hex(s: string) {
+async function sha256Hex(s: string) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** How a study session was closed, for the agent. */
-export function endedBy(closedBy: string | null) {
+function endedBy(closedBy: string | null) {
   return closedBy === "auto"
     ? { ended_by: "auto", ended_reason: "auto-closed by a later session_start: open for more than 12 h without session_end (closed at its last logged review); one session_end is still accepted" }
     : closedBy === "session_end"
@@ -189,7 +188,7 @@ export function dedupe<T extends { note_id: string }>(xs: T[]) {
   return xs.filter((x) => !seen.has(x.note_id) && seen.add(x.note_id));
 }
 
-export function pickState(s: SchedState): SchedState {
+function pickState(s: SchedState): SchedState {
   return {
     due: s.due,
     stability: s.stability,
@@ -389,7 +388,7 @@ export class StoreCore<
       return t;
     };
     try {
-      return importedState({ ...s, due: time(s.due, "due")!, last_review: time(s.last_review, "last_review") } as ScheduleInput, this.clock());
+      return importedState({ ...s, due: time(s.due, "due")!, last_review: time(s.last_review, "last_review") }, this.clock());
     } catch (e) {
       if (e instanceof UserError) throw e;
       throw new UserError(`${what}: ${(e as Error).message}`);
@@ -454,7 +453,7 @@ export class StoreCore<
         at: p.at,
         timeGiven: p.timeGiven,
         source: p.r.source,
-        defaultSource: "chat" as ReviewSource,
+        defaultSource: "chat",
         answer: p.r.answer ?? null,
         session_id: p.r.session_id ?? null,
         verified: p.r.verified,
@@ -761,10 +760,22 @@ export class StoreCore<
     // Cards with an answer waiting for grading are neither asked nor counted.
     const where = ["c.user_id = ?", "c.suspended = 0", this.notPending];
     const vals: unknown[] = [this.userId];
-    if (!ahead) where.push("c.due <= ?"), vals.push(now);
-    if (opts.deck) where.push("d.name = ?"), vals.push(opts.deck);
-    if (opts.decks) where.push("d.name IN (SELECT value FROM json_each(?))"), vals.push(JSON.stringify(opts.decks));
-    if (opts.tag) where.push(`EXISTS (SELECT 1 FROM ${t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`), vals.push(opts.tag);
+    if (!ahead) {
+      where.push("c.due <= ?");
+      vals.push(now);
+    }
+    if (opts.deck) {
+      where.push("d.name = ?");
+      vals.push(opts.deck);
+    }
+    if (opts.decks) {
+      where.push("d.name IN (SELECT value FROM json_each(?))");
+      vals.push(JSON.stringify(opts.decks));
+    }
+    if (opts.tag) {
+      where.push(`EXISTS (SELECT 1 FROM ${t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`);
+      vals.push(opts.tag);
+    }
     if (opts.directions?.length) {
       where.push(`c.direction IN (SELECT value FROM json_each(?))`);
       vals.push(JSON.stringify(opts.directions));

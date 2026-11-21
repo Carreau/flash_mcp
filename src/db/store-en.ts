@@ -25,6 +25,7 @@ import {
   type WordLang,
   type WordRow,
   WordStore,
+  text,
 } from "./store-word";
 
 // The English store (French-speaking learner): WordStore on the en_* tables with the
@@ -163,7 +164,7 @@ function meaningOverlaps(a: string | null | undefined, b: string | null | undefi
 
 /** Full form given after the answer: "go, went, gone", else the word. */
 function fullForm(n: WordRow) {
-  return n.verb_forms ? `${n.word}, ${n.verb_forms}` : String(n.word ?? "");
+  return n.verb_forms ? `${text(n.word)}, ${text(n.verb_forms)}` : text(n.word);
 }
 /** The note for src/lang/en, with the UK/US spellings of the word added to its variants (primary spelling stays first). */
 function asEnNote(n: WordRow, extra: Rec | null): EnNote {
@@ -176,7 +177,7 @@ function asEnNote(n: WordRow, extra: Rec | null): EnNote {
     particle: n.particle as string | null,
     variants: [...new Set([...storedVariants(n), ...spellingVariantsEn(word)])],
     meaning: n.meaning ?? "",
-    extra: { alt_meanings: Array.isArray(extra?.alt_meanings) ? (extra!.alt_meanings as string[]) : undefined },
+    extra: { alt_meanings: Array.isArray(extra?.alt_meanings) ? (extra.alt_meanings as string[]) : undefined },
   };
 }
 
@@ -260,7 +261,7 @@ const ENGLISH: WordLang<EnDirection> = {
     const k = matchKeyEn(word);
     return [k, ...spellingVariantsEn(k)];
   },
-  noteKeys: (n) => [String(n.word_fold ?? ""), ...storedVariants(n).map(matchKeyEn)],
+  noteKeys: (n) => [text(n.word_fold), ...storedVariants(n).map(matchKeyEn)],
   meaningOverlaps,
   dueFaces: (n) => ({ en: n.word, meaning: n.meaning }),
   wordInfo: (n) => ({ word: n.word, pos: n.pos ?? null, ipa: n.ipa ?? null, verb_forms: n.verb_forms ?? null, particle: n.particle ?? null, variants: storedVariants(n) }),

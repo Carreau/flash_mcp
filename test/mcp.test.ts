@@ -27,3 +27,14 @@ describe("tools_hash", () => {
     expect(await hashToolDefs([defs[0]!, { ...defs[1]!, name: "c" }])).not.toBe(h);
   });
 });
+
+describe("per-language server versions", () => {
+  it("each connector hashes its own tool set, so a change in one language never forces a reconnect in another", async () => {
+    const { TOOLS_HASH_DE, SERVER_VERSION_DE } = await import("../src/mcp-de");
+    const { TOOLS_HASH_EN, SERVER_VERSION_EN } = await import("../src/mcp-en");
+    for (const h of [TOOLS_HASH_DE, TOOLS_HASH_EN]) expect(h).toMatch(/^[0-9a-f]{12}$/);
+    expect(new Set([TOOLS_HASH, TOOLS_HASH_DE, TOOLS_HASH_EN]).size).toBe(3);
+    expect(SERVER_VERSION_DE).toBe(`${SERVER_DATE}+${TOOLS_HASH_DE}`);
+    expect(SERVER_VERSION_EN).toBe(`${SERVER_DATE}+${TOOLS_HASH_EN}`);
+  });
+});

@@ -27,6 +27,8 @@ import type { BaseNoteFieldUpdate, BaseNoteInsert, Writes as CoreWrites } from "
 // en: part of speech), prompt faces, accept lists and parts. See docs/store-core.md.
 
 export type Rec = Record<string, unknown>;
+/** A text column of an untyped row: strings and numbers as text, anything else (null, objects) as "". */
+export const text = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 export type NoteType = "word" | "basic";
 export type OnConflict = "skip" | "update" | "merge";
 export type AskMode = "grouped" | "single";
@@ -45,13 +47,13 @@ export type WordRow = BaseNoteInsert & {
 export type WordRowWithDeck = WordRow & { deck_name: string };
 
 /** One separately graded part of an answer (de: article/word/plural, en: word/past/participle). */
-export interface AnswerPart {
+interface AnswerPart {
   name: string;
   accept: string[];
 }
 
 /** What a language adapter's parseWord returns. */
-export interface ParsedWordFields {
+interface ParsedWordFields {
   /** The written form stored in cols.word ("Schlüssel", "give up"). */
   word: string;
   /** Other face columns to store (qualifier, plural, pos, ...); not the keys, word or meaning. */
@@ -308,7 +310,7 @@ function matchWord<D extends string>(
   const phon = lang.phonetic(word);
   if (!phon) return { status: "not_found", candidates: [] };
   const limit = lang.fuzzyLimit(fold);
-  const near = words.filter((n) => n[lang.cols.phon] === phon && levenshtein(String(n[lang.cols.fold] ?? ""), fold) <= limit);
+  const near = words.filter((n) => n[lang.cols.phon] === phon && levenshtein(text(n[lang.cols.fold]), fold) <= limit);
   if (!near.length) return { status: "not_found", candidates: [] };
   return narrow(near, true);
 }
@@ -728,7 +730,7 @@ export class WordStore<
       const rr = r as unknown as Rec;
       const deck = clean(r.deck) ?? clean(opts.deck);
       if (!deck) return errors.push({ row, reason: "no deck (give deck per row or as the default)", data: r });
-      const tooLong = Object.keys(rr).find((k) => typeof rr[k] === "string" && (rr[k] as string).length > FIELD_MAX);
+      const tooLong = Object.keys(rr).find((k) => typeof rr[k] === "string" && (rr[k]).length > FIELD_MAX);
       if (tooLong) return errors.push({ row, reason: `${tooLong} longer than ${FIELD_MAX} characters`, data: { ...r, [tooLong]: `${(rr[tooLong] as string).slice(0, 50)}…` } });
       const isBasic = !!(clean(r.front) || clean(r.back));
       const dirs = splitTags(r.directions ?? undefined);
@@ -760,7 +762,7 @@ export class WordStore<
         words.push({ row, deck, parsed: { ...parsed, schedule } });
       } catch (e) {
         if (!(e instanceof UserError) && !(e instanceof SyntaxError)) throw e;
-        return errors.push({ row, reason: (e as Error).message, data: r });
+        return errors.push({ row, reason: (e).message, data: r });
       }
     });
 
@@ -965,9 +967,18 @@ export class WordStore<
       where.push(`(${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(" OR ")} OR n.${this.lang.cols.fold} LIKE ? ESCAPE '\\')`);
       vals.push(...cols.map(() => pat), fold);
     }
-    if (opts.deck) where.push(`d.name = ?`), vals.push(opts.deck);
-    if (opts.tag) where.push(`EXISTS (SELECT 1 FROM ${this.t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`), vals.push(opts.tag);
-    if (opts.type) where.push(`n.type = ?`), vals.push(opts.type);
+    if (opts.deck) {
+      where.push(`d.name = ?`);
+      vals.push(opts.deck);
+    }
+    if (opts.tag) {
+      where.push(`EXISTS (SELECT 1 FROM ${this.t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`);
+      vals.push(opts.tag);
+    }
+    if (opts.type) {
+      where.push(`n.type = ?`);
+      vals.push(opts.type);
+    }
     vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
     const { results } = await this.db
       .prepare(`SELECT n.id FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`)
@@ -983,11 +994,11 @@ export class WordStore<
   async lookup(opts: { deck?: string; deck_only?: boolean; words: LQ[] }) {
     if (opts.words.length > 500) throw new UserError("At most 500 words per lookup");
     const q = (x: LQ) => x as unknown as Rec;
-    let pool = await this.wordCandidates(opts.words.map((w) => String(q(w)[this.wc] ?? "")));
+    let pool = await this.wordCandidates(opts.words.map((w) => text(q(w)[this.wc])));
     if (opts.deck_only && opts.deck) pool = pool.filter((n) => n.deck_name === opts.deck);
     const cards = await this.cardSummaries(pool.map((n) => n.id));
     const items: (Rec & { found: boolean; status: string })[] = opts.words.map((x) => {
-      const word = String(q(x)[this.wc] ?? "");
+      const word = text(q(x)[this.wc]);
       const qualifier = (q(x)[this.qc] as string | null | undefined) ?? null;
       const query = { [this.wc]: word, [this.qc]: qualifier };
       const m = matchWord(this.lang, pool, { word, qualifier, meaning: x.meaning, deck: opts.deck });
@@ -1050,7 +1061,7 @@ export class WordStore<
       const isNew = rows.every((r) => r.state === 0);
       if (isNew && newCount >= newLimit) continue;
       if (isNew) newCount++;
-      const extra = parseJson<Rec | null>(first.extra as string | null, null);
+      const extra = parseJson<Rec | null>(first.extra, null);
       const n = { ...first, id: noteId } as unknown as WordRow;
       const prompts = this.groupPrompts(n, extra, rows.map((r) => ({ card_id: r.card_id, direction: r.direction })), mode);
       const shown = opts.all_prompts ? prompts : prompts.filter((p) => p.show === prompts[0]!.show);
@@ -1095,7 +1106,10 @@ export class WordStore<
   async pendingGrading(opts: { deck?: string; limit?: number } = {}) {
     const where = ["p.user_id = ?", "p.graded_at IS NULL"];
     const vals: unknown[] = [this.userId];
-    if (opts.deck) where.push("d.name = ?"), vals.push(opts.deck);
+    if (opts.deck) {
+      where.push("d.name = ?");
+      vals.push(opts.deck);
+    }
     const t = this.t;
     const sql = `FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
                  WHERE ${where.join(" AND ")}`;
@@ -1200,7 +1214,7 @@ export class WordStore<
       }
       const kind = r.card_id ? "card" : clean(r.front) ? "basic" : wordOf(r) ? "word" : null;
       if (!kind) throw new UserError(`reviews[${i}]: give card_id, ${wc} (+${qc}) for a word, or front for a basic note`);
-      let direction = r.direction as D | undefined;
+      let direction = r.direction;
       if (direction && !allDirs.includes(direction)) throw new UserError(`reviews[${i}]: unknown direction "${direction}" (${allDirs.join(", ")})`);
       if (kind === "word") {
         if (!direction) throw new UserError(`reviews[${i}]: direction is required for a word (${L.wordDirections.join(" or ")})`);

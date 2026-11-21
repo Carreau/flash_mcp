@@ -40,7 +40,7 @@ export default new OAuthProvider<Env>({
     "/mcp/en": mcpHandler("/mcp/en", (db, u) => new StoreEn(db, u), buildServerEn),
   },
   defaultHandler: {
-    fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    fetch(request: Request, env: Env) {
       // Bare /mcp is not an API route: tell the caller which paths exist.
       if (new URL(request.url).pathname.replace(/\/+$/, "") === "/mcp") {
         return Response.json({ error: "use a language path", paths: LANGUAGE_PATHS }, { status: 404 });
