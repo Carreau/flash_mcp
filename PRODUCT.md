@@ -18,6 +18,7 @@ Exposure hasn't been the problem; durable recall has. Expect the learner to feel
 know" words they can't actually produce, and design for that gap rather than around it.
 
 Two clients, two jobs:
+
 - **Claude (main client, over MCP):** runs text and voice lessons, quizzes, and records ratings
   (`session_start` → quiz → `session_end`). It has no UI; tool descriptions and outputs are its interface.
 - **The learner in the browser (`/app`, secondary):** short review sessions **on a phone**, typing

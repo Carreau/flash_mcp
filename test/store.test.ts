@@ -8,7 +8,9 @@ const clock = () => now;
 
 async function makeUser(email: string) {
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`).bind(id, email).run();
+  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
+    .bind(id, email)
+    .run();
   return new Store(env.DB, id, clock);
 }
 
@@ -73,9 +75,13 @@ describe("notes", () => {
     expect(await other.searchNotes({})).toEqual([]);
     await expect(other.getNote(w!.note_id)).rejects.toBeInstanceOf(UserError);
     const due = await store.getDue({});
-    await expect(other.rate([{ card_id: due.items[0]!.prompts[0]!.ask[0]!.card_id, rating: "good" }])).rejects.toBeInstanceOf(UserError);
+    await expect(
+      other.rate([{ card_id: due.items[0]!.prompts[0]!.ask[0]!.card_id, rating: "good" }]),
+    ).rejects.toBeInstanceOf(UserError);
     // Same word for another user is not a duplicate.
-    expect((await other.addWords("Japanese", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]))[0]!.status).toBe("created");
+    expect((await other.addWords("Japanese", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]))[0]!.status).toBe(
+      "created",
+    );
   });
 });
 
@@ -112,7 +118,9 @@ describe("review", () => {
     // Out of order: today's self review first, then yesterday's lesson.
     now = t2;
     await store.rate([{ card_id: cardA, rating: "good", source: "self" }]);
-    const res = await store.rate([{ card_id: cardA, rating: "again", reviewed_at: new Date(t1).toISOString(), source: "lesson" }]);
+    const res = await store.rate([
+      { card_id: cardA, rating: "again", reviewed_at: new Date(t1).toISOString(), source: "lesson" },
+    ]);
     expect(res[0]!.replayed_history).toBe(true);
     const outOfOrder = (await store.getNote(a!.note_id)).cards.find((c) => c.direction === "kanji>kana")!;
 
@@ -159,7 +167,9 @@ describe("review", () => {
     const card = (await store.getNote(w!.note_id)).cards[0]!.card_id;
     await store.rate([{ card_id: card, rating: "good" }]);
     await store.deleteNote(w!.note_id);
-    const left = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM cards WHERE note_id = ?1) + (SELECT COUNT(*) FROM review_log WHERE card_id = ?2) AS n`)
+    const left = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM cards WHERE note_id = ?1) + (SELECT COUNT(*) FROM review_log WHERE card_id = ?2) AS n`,
+    )
       .bind(w!.note_id, card)
       .first<{ n: number }>();
     expect(left!.n).toBe(0);
@@ -168,7 +178,10 @@ describe("review", () => {
   it("search returns up to 100 notes (no D1 parameter-limit crash) and escapes LIKE wildcards", async () => {
     const words = Array.from({ length: 100 }, (_, i) => ({ kana: `か${i}`, meaning: `w${i}` }));
     await store.addWords("Big", words);
-    await store.addWords("Big", words.map((w) => ({ ...w, kana: `き${w.kana}` })));
+    await store.addWords(
+      "Big",
+      words.map((w) => ({ ...w, kana: `き${w.kana}` })),
+    );
     expect(await store.searchNotes({ limit: 100 })).toHaveLength(100);
     await store.addBasic("Big", [{ front: "100% sure", back: "x" }]);
     expect((await store.searchNotes({ query: "%" })).map((n) => n.front)).toEqual(["100% sure"]);
@@ -202,7 +215,9 @@ describe("review", () => {
         { card_id: "missing", rating: "good" },
       ]),
     ).rejects.toThrow(/No card missing/);
-    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM review_log WHERE card_id = ?`).bind(card).first<{ n: number }>();
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM review_log WHERE card_id = ?`)
+      .bind(card)
+      .first<{ n: number }>();
     expect(n!.n).toBe(0);
 
     // Lesson: again then good at the same time, entered after a later self review -> replay.

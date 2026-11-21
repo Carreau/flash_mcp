@@ -13,7 +13,9 @@ describe("migrations", () => {
   it("apply to a fresh database", async () => {
     const { results } = await env.DB.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{ name: string }>();
     expect(results.map((r) => r.name)).toEqual(env.TEST_MIGRATIONS.map((m) => m.name));
-    const tables = await env.DB.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").first<{ n: number }>();
+    const tables = await env.DB.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").first<{
+      n: number;
+    }>();
     expect(tables?.n).toBeGreaterThan(1);
   });
 

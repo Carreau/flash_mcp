@@ -35,7 +35,10 @@ export const scheduleSchema = z
   .object({
     state: z.enum(["new", "learning", "review", "relearning"]).optional().describe("Default review"),
     due: z.string().describe("Next due time (ISO, or local 'YYYY-MM-DD HH:mm')"),
-    last_review: z.string().optional().describe("Last review in the other tool (default: due - stability, at most now)"),
+    last_review: z
+      .string()
+      .optional()
+      .describe("Last review in the other tool (default: due - stability, at most now)"),
     stability: z.number().positive().max(36500).optional().describe("Days (default: the interval last_review → due)"),
     difficulty: z.number().min(1).max(10).optional().describe("FSRS difficulty 1-10 (default 5)"),
     reps: z.number().int().min(0).optional(),
@@ -52,10 +55,17 @@ const askMode = z
   );
 const trap = text()
   .nullish()
-  .describe("Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.");
+  .describe(
+    "Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.",
+  );
 
 export function tzSchema() {
-  return z.string().optional().describe("IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)");
+  return z
+    .string()
+    .optional()
+    .describe(
+      "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+    );
 }
 
 /**
@@ -71,7 +81,11 @@ function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
   if (v && typeof v === "object") {
     const o = v as Record<string, unknown>;
-    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(",")}}`;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(v) ?? "null";
 }
@@ -88,14 +102,22 @@ export async function hashToolDefs(defs: readonly ToolDef[]): Promise<string> {
   const sorted = [...defs].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const bytes = new TextEncoder().encode(stableJson(sorted));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
+  return [...digest]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 12);
 }
 
 /** Tool definitions as tools/list lists them (input schemas as JSON Schema). */
 export function listToolDefs(server: McpServer): ToolDef[] {
-  const reg = (server as unknown as {
-    _registeredTools: Record<string, { description?: string; inputSchema?: z.ZodType; annotations?: unknown; enabled: boolean }>;
-  })._registeredTools;
+  const reg = (
+    server as unknown as {
+      _registeredTools: Record<
+        string,
+        { description?: string; inputSchema?: z.ZodType; annotations?: unknown; enabled: boolean }
+      >;
+    }
+  )._registeredTools;
   return Object.entries(reg)
     .filter(([, t]) => t.enabled)
     .map(([name, t]) => ({
@@ -116,12 +138,16 @@ const reviewFlags = {
   early: z
     .boolean()
     .optional()
-    .describe("true = the learner volunteered this answer for a card that wasn't asked/due: kept in history, schedule NOT changed"),
+    .describe(
+      "true = the learner volunteered this answer for a card that wasn't asked/due: kept in history, schedule NOT changed",
+    ),
 };
 
 const feedback = text()
   .nullish()
-  .describe("Short feedback for the learner on this answer (shown in the review UI on this card and in their feedback inbox), e.g. the corrected sentence");
+  .describe(
+    "Short feedback for the learner on this answer (shown in the review UI on this card and in their feedback inbox), e.g. the corrected sentence",
+  );
 
 export const DEFAULT_TZ = (() => {
   const t = (env as unknown as { DEFAULT_TZ?: string }).DEFAULT_TZ;
@@ -196,7 +222,11 @@ const wordFields = {
 const basicFields = {
   front: text(),
   back: text(),
-  accept: z.array(text()).max(20).optional().describe("Other correct answers for the back (stored as extra.alt_backs), e.g. another natural phrasing"),
+  accept: z
+    .array(text())
+    .max(20)
+    .optional()
+    .describe("Other correct answers for the back (stored as extra.alt_backs), e.g. another natural phrasing"),
   reversible: z.boolean().optional().describe("Also create a back>front card"),
   notes: text().nullish(),
   trap,
@@ -243,8 +273,14 @@ function registerTools(server: McpServer, store: Store): void {
         "pending_grading (total and per deck): answers the learner typed in the UI with 'Grade later'; read them with get_pending_grading and grade them. Cards waiting for grading are not counted as due.",
       inputSchema: z.object({
         decks: z.array(short()).max(50).optional().describe("Deck names; all decks when omitted"),
-        kind: z.enum(["text", "voice"]).optional().describe("voice: reviews in session_end default to source 'lesson'; text: 'chat'"),
-        since: z.string().optional().describe("Override the 'since last time' window start (ISO, or local 'YYYY-MM-DD HH:mm')"),
+        kind: z
+          .enum(["text", "voice"])
+          .optional()
+          .describe("voice: reviews in session_end default to source 'lesson'; text: 'chat'"),
+        since: z
+          .string()
+          .optional()
+          .describe("Override the 'since last time' window start (ISO, or local 'YYYY-MM-DD HH:mm')"),
         include_due: z.boolean().optional().describe("Include due prompts (default true)"),
         due_limit: z.number().int().min(1).max(100).optional().describe("Max notes in the due list (default 20)"),
         ask_mode: askMode,
@@ -252,7 +288,11 @@ function registerTools(server: McpServer, store: Store): void {
       }),
       annotations: rw,
     },
-    wrap(async (a, tz) => ({ server_version: SERVER_VERSION, tools_hash: TOOLS_HASH, ...(await store.sessionStart({ ...a, tz })) })),
+    wrap(async (a, tz) => ({
+      server_version: SERVER_VERSION,
+      tools_hash: TOOLS_HASH,
+      ...(await store.sessionStart({ ...a, tz })),
+    })),
   );
 
   server.registerTool(
@@ -273,16 +313,24 @@ function registerTools(server: McpServer, store: Store): void {
         reviews: z
           .array(
             z.object({
-              card_id: z.string().optional().describe("Exact card (from get_due/session_start); otherwise identify by content"),
+              card_id: z
+                .string()
+                .optional()
+                .describe("Exact card (from get_due/session_start); otherwise identify by content"),
               deck: short().optional().describe("Narrows matching; deck for creating an unknown word"),
               kanji: short().nullish(),
               kana: short().optional(),
               meaning: text().optional().describe("Needed to create an unknown word; also disambiguates homophones"),
               front: text().optional().describe("Basic note front (instead of kana)"),
               back: text().optional().describe("Needed to create an unknown basic note"),
-              direction: direction.optional().describe("Required for words, e.g. kanji>kana; basic defaults to front>back"),
+              direction: direction
+                .optional()
+                .describe("Required for words, e.g. kanji>kana; basic defaults to front>back"),
               rating,
-              reviewed_at: z.string().optional().describe("When it was asked: ISO with offset, or local 'YYYY-MM-DD HH:mm' in tz. Default now"),
+              reviewed_at: z
+                .string()
+                .optional()
+                .describe("When it was asked: ISO with offset, or local 'YYYY-MM-DD HH:mm' in tz. Default now"),
               answer: text().nullish().describe("What the learner actually said/typed"),
               source: source.optional().describe("Default: 'lesson' for voice sessions, else 'chat'"),
               notes: text().nullish().describe("Only used when the note is created"),
@@ -304,10 +352,15 @@ function registerTools(server: McpServer, store: Store): void {
           .max(200)
           .optional()
           .describe("New sentences/grammar, e.g. failed sentences (same as add_basic)"),
-        deck: short().optional().describe("Default deck for created notes (else the session's single deck, else your only deck)"),
+        deck: short()
+          .optional()
+          .describe("Default deck for created notes (else the session's single deck, else your only deck)"),
         on_conflict: onConflict,
         source: source.optional().describe("Default source for all reviews"),
-        append: z.boolean().optional().describe("Add this batch to a session that a session_end already closed (identical reviews skipped)"),
+        append: z
+          .boolean()
+          .optional()
+          .describe("Add this batch to a session that a session_end already closed (identical reviews skipped)"),
         tz: tzSchema(),
       }),
       annotations: rw,
@@ -317,7 +370,11 @@ function registerTools(server: McpServer, store: Store): void {
 
   server.registerTool(
     "list_decks",
-    { description: "List decks with note, card and due counts and their default directions.", inputSchema: z.object({ tz: tzSchema() }), annotations: ro },
+    {
+      description: "List decks with note, card and due counts and their default directions.",
+      inputSchema: z.object({ tz: tzSchema() }),
+      annotations: ro,
+    },
     wrap(async () => store.listDecks()),
   );
 
@@ -410,7 +467,11 @@ function registerTools(server: McpServer, store: Store): void {
               trap: text().nullish(),
               front: text().nullish(),
               back: text().nullish(),
-              directions: z.array(direction).max(8).optional().describe("This row's directions (else the deck's defaults; basic: front>back)"),
+              directions: z
+                .array(direction)
+                .max(8)
+                .optional()
+                .describe("This row's directions (else the deck's defaults; basic: front>back)"),
               accept: z.array(text()).max(20).optional().describe("Basic rows: other correct backs"),
               schedule: scheduleSchema.optional(),
             }),
@@ -436,7 +497,10 @@ function registerTools(server: McpServer, store: Store): void {
       inputSchema: z.object({
         deck: short().optional(),
         deck_only: z.boolean().optional().describe("Only notes in `deck` can match"),
-        words: z.array(z.object({ kanji: short().nullish(), kana: short() })).min(1).max(500),
+        words: z
+          .array(z.object({ kanji: short().nullish(), kana: short() }))
+          .min(1)
+          .max(500),
         tz: tzSchema(),
       }),
       annotations: ro,
@@ -447,7 +511,8 @@ function registerTools(server: McpServer, store: Store): void {
   server.registerTool(
     "search_notes",
     {
-      description: "Find notes by text (matches kanji, kana, meaning, front, back, notes), deck, tag or type. Returns cards with their schedule.",
+      description:
+        "Find notes by text (matches kanji, kana, meaning, front, back, notes), deck, tag or type. Returns cards with their schedule.",
       inputSchema: z.object({
         query: z.string().optional(),
         deck: short().optional(),
@@ -479,9 +544,13 @@ function registerTools(server: McpServer, store: Store): void {
   server.registerTool(
     "update_notes",
     {
-      description: "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits.",
+      description:
+        "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits.",
       inputSchema: z.object({
-        updates: z.array(z.object({ note_id: z.string(), ...noteEdit })).min(1).max(100),
+        updates: z
+          .array(z.object({ note_id: z.string(), ...noteEdit }))
+          .min(1)
+          .max(100),
         tz: tzSchema(),
       }),
       annotations: rw,
@@ -541,7 +610,10 @@ function registerTools(server: McpServer, store: Store): void {
         deck: short().optional(),
         decks: z.array(short()).max(50).optional().describe("Several decks"),
         tag: z.string().optional(),
-        directions: z.array(direction).optional().describe("Only these directions, e.g. ['meaning>kana'] to drill production"),
+        directions: z
+          .array(direction)
+          .optional()
+          .describe("Only these directions, e.g. ['meaning>kana'] to drill production"),
         ask_mode: askMode,
         limit: z.number().int().min(1).max(200).optional().describe("Max notes (default 20)"),
         include_new: z.boolean().optional().describe("Include never-reviewed cards (default true)"),
@@ -555,8 +627,13 @@ function registerTools(server: McpServer, store: Store): void {
         all_prompts: z
           .boolean()
           .optional()
-          .describe("Return every due prompt per note instead of only those for the best shown face (answers may leak between them)"),
-        include_not_due: z.boolean().optional().describe("Practice ahead: also return cards not due yet, ignoring the sibling gap (default false)"),
+          .describe(
+            "Return every due prompt per note instead of only those for the best shown face (answers may leak between them)",
+          ),
+        include_not_due: z
+          .boolean()
+          .optional()
+          .describe("Practice ahead: also return cards not due yet, ignoring the sibling gap (default false)"),
         tz: tzSchema(),
       }),
       annotations: ro,
@@ -579,7 +656,10 @@ function registerTools(server: McpServer, store: Store): void {
             z.object({
               card_id: z.string(),
               rating,
-              reviewed_at: z.string().optional().describe("Default now (or, for a card waiting for grading, when the learner answered)"),
+              reviewed_at: z
+                .string()
+                .optional()
+                .describe("Default now (or, for a card waiting for grading, when the learner answered)"),
               source: source.optional().describe("Default 'chat' ('ui' for an answer waiting for grading)"),
               answer: text().nullish(),
               session_id: z.string().nullish().describe("study session id from session_start, if any"),
@@ -599,8 +679,13 @@ function registerTools(server: McpServer, store: Store): void {
   server.registerTool(
     "stats",
     {
-      description: "Progress per direction (due, new, learning, review, lapses, retention), reviews by source, and the hardest notes.",
-      inputSchema: z.object({ deck: short().optional(), days: z.number().int().min(1).max(3650).optional(), tz: tzSchema() }),
+      description:
+        "Progress per direction (due, new, learning, review, lapses, retention), reviews by source, and the hardest notes.",
+      inputSchema: z.object({
+        deck: short().optional(),
+        days: z.number().int().min(1).max(3650).optional(),
+        tz: tzSchema(),
+      }),
       annotations: ro,
     },
     wrap(async ({ tz: _, ...a }) => store.stats(a)),
@@ -648,7 +733,9 @@ function registerTools(server: McpServer, store: Store): void {
               discard_existing_reviews: z
                 .boolean()
                 .optional()
-                .describe("true: reviews already logged for this card were placeholders (e.g. a 'good' written by an earlier import): keep them in history but stop applying them"),
+                .describe(
+                  "true: reviews already logged for this card were placeholders (e.g. a 'good' written by an earlier import): keep them in history but stop applying them",
+                ),
             }),
           )
           .min(1)

@@ -17,7 +17,8 @@ function counting(db: D1Database) {
   const proxy = new Proxy(db, {
     get(target, prop, recv) {
       if (prop === "prepare") return (sql: string) => (c.prepared++, target.prepare(sql));
-      if (prop === "batch") return (s: D1PreparedStatement[]) => (c.batches++, (c.batchStatements += s.length), target.batch(s));
+      if (prop === "batch")
+        return (s: D1PreparedStatement[]) => (c.batches++, (c.batchStatements += s.length), target.batch(s));
       const v = Reflect.get(target, prop, recv);
       return typeof v === "function" ? v.bind(target) : v;
     },
@@ -27,12 +28,16 @@ function counting(db: D1Database) {
 
 async function makeUser(db: D1Database = env.DB) {
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`).bind(id, `${id}@example.com`).run();
+  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
+    .bind(id, `${id}@example.com`)
+    .run();
   return new Store(db, id, clock);
 }
 
 const count = async (sql: string, ...args: unknown[]) =>
-  (await env.DB.prepare(sql).bind(...args).first<{ n: number }>())!.n;
+  (await env.DB.prepare(sql)
+    .bind(...args)
+    .first<{ n: number }>())!.n;
 
 let store: Store;
 beforeEach(async () => {
@@ -82,7 +87,10 @@ describe("session_end", () => {
       [2, "ambiguous"],
       [7, "not_applicable"],
     ]);
-    expect((res.problems[0]!.candidates as { meaning: string }[]).map((c) => c.meaning).sort()).toEqual(["hair", "paper"]);
+    expect((res.problems[0]!.candidates as { meaning: string }[]).map((c) => c.meaning).sort()).toEqual([
+      "hair",
+      "paper",
+    ]);
     expect(res.notes_created.map((n) => [n.kanji, n.via])).toEqual([
       ["鳥", "add_words"],
       ["猫", "review"],
@@ -94,8 +102,12 @@ describe("session_end", () => {
     expect(nekoNote.enabled_directions.sort()).toEqual(["kanji>kana", "kanji>meaning", "meaning>kana"]);
 
     // Logged with the session id and source 'lesson' (voice session).
-    expect(await count(`SELECT COUNT(*) AS n FROM review_log WHERE session_id = ? AND source = 'lesson'`, s.session_id)).toBe(6);
-    const row = await env.DB.prepare(`SELECT ended_at, summary FROM study_sessions WHERE id = ?`).bind(s.session_id).first<{ ended_at: number; summary: string }>();
+    expect(
+      await count(`SELECT COUNT(*) AS n FROM review_log WHERE session_id = ? AND source = 'lesson'`, s.session_id),
+    ).toBe(6);
+    const row = await env.DB.prepare(`SELECT ended_at, summary FROM study_sessions WHERE id = ?`)
+      .bind(s.session_id)
+      .first<{ ended_at: number; summary: string }>();
     expect(row!.ended_at).toBe(now);
     expect(JSON.parse(row!.summary)).toMatchObject({ reviews_applied: 6, notes_created: 2, problems: 2 });
 
@@ -105,11 +117,13 @@ describe("session_end", () => {
     const s2 = await store.sessionStart({ include_due: false });
     expect(s2).toMatchObject({ since: new Date(row!.ended_at).toISOString(), since_source: "last_session_end" });
     const jp = s2.decks.find((d) => d.deck === "JP")!;
-    expect(jp.struggled_since.map((x) => [x.kana, x.direction]).sort()).toEqual([
-      ["かみ", "kanji>meaning"],
-      ["さとう", "kana>meaning"],
-      ["ねこ", "meaning>kana"],
-    ].sort());
+    expect(jp.struggled_since.map((x) => [x.kana, x.direction]).sort()).toEqual(
+      [
+        ["かみ", "kanji>meaning"],
+        ["さとう", "kana>meaning"],
+        ["ねこ", "meaning>kana"],
+      ].sort(),
+    );
   });
 
   it("validation errors abort the whole batch", async () => {
@@ -118,7 +132,13 @@ describe("session_end", () => {
     for (const bad of [
       { kanji: "犬", kana: "いぬ", direction: "kanji>kana" as const, rating: "meh" as never },
       { kanji: "犬", kana: "いぬ", rating: "good" as const }, // no direction
-      { kanji: "犬", kana: "いぬ", direction: "kanji>kana" as const, rating: "good" as const, reviewed_at: "tomorrow-ish" },
+      {
+        kanji: "犬",
+        kana: "いぬ",
+        direction: "kanji>kana" as const,
+        rating: "good" as const,
+        reviewed_at: "tomorrow-ish",
+      },
       { kanji: "犬", kana: "いぬ", direction: "front>back" as const, rating: "good" as const },
     ]) {
       await expect(
@@ -130,7 +150,9 @@ describe("session_end", () => {
     }
     expect(await count(`SELECT COUNT(*) AS n FROM review_log WHERE user_id = ?`, store.userId)).toBe(0);
     expect(await count(`SELECT COUNT(*) AS n FROM notes WHERE user_id = ?`, store.userId)).toBe(1);
-    expect(await count(`SELECT COUNT(*) AS n FROM study_sessions WHERE id = ? AND ended_at IS NULL`, s.session_id)).toBe(1);
+    expect(
+      await count(`SELECT COUNT(*) AS n FROM study_sessions WHERE id = ? AND ended_at IS NULL`, s.session_id),
+    ).toBe(1);
     await expect(store.sessionEnd("nope", { reviews: [] })).rejects.toThrow(/No study session/);
   });
 
@@ -180,7 +202,10 @@ describe("session_start", () => {
     await store.addWords("B", [{ kana: "さとう", meaning: "sugar" }]);
     const due = await store.getDue({ deck: "A" });
     const ids = due.items[0]!.prompts[0]!.ask.map((a) => a.card_id);
-    await store.rate([{ card_id: ids[0]!, rating: "again", source: "ui" }, { card_id: ids[1]!, rating: "good", source: "lesson" }]);
+    await store.rate([
+      { card_id: ids[0]!, rating: "again", source: "ui" },
+      { card_id: ids[1]!, rating: "good", source: "lesson" },
+    ]);
     now += HOUR;
     const s = await store.sessionStart({ decks: ["A", "Nope"], due_limit: 5 });
     expect(s.since).toBe(new Date(now - 7 * DAY).toISOString());
@@ -201,7 +226,9 @@ describe("session_start", () => {
 
 describe("get_due ask_mode", () => {
   it("same_script splits kanji>kana and kanji>meaning into back-to-back prompts; siblings stay held back", async () => {
-    await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog", trap: "犬 dog, not 大 big", notes: "counter: 匹" }]);
+    await store.addWords("JP", [
+      { kanji: "犬", kana: "いぬ", meaning: "dog", trap: "犬 dog, not 大 big", notes: "counter: 匹" },
+    ]);
     const grouped = await store.getDue({});
     expect(grouped.items[0]!.prompts).toHaveLength(1);
     expect(grouped.items[0]!.after_answer).toEqual({ trap: "犬 dog, not 大 big", notes: "counter: 匹" });
@@ -264,7 +291,9 @@ describe("lookup", () => {
     ]);
     const n = (await store.searchNotes({ query: "paper" }))[0]!;
     await store.rate([{ card_id: n.cards[0]!.card_id, rating: "hard" }]);
-    const res = await store.lookup({ words: [{ kanji: "紙", kana: "かみ" }, { kana: "かみ" }, { kana: "カメラ" }, { kana: " ｶﾒﾗ " }] });
+    const res = await store.lookup({
+      words: [{ kanji: "紙", kana: "かみ" }, { kana: "かみ" }, { kana: "カメラ" }, { kana: " ｶﾒﾗ " }],
+    });
     expect(res.words[0]!.cards!.find((c) => c.direction === n.cards[0]!.direction)!.last_rating).toBe("hard");
     expect(res.words[1]).toMatchObject({ found: false, status: "ambiguous" });
     expect(res.words[1]!.candidates).toHaveLength(2);
@@ -276,7 +305,8 @@ describe("lookup", () => {
 describe("bulk_import", () => {
   it("imports 500 CSV rows with a handful of statements, reporting bad rows", async () => {
     const lines = ["deck,kanji,kana,meaning,notes,tags,trap"];
-    for (let i = 0; i < 500; i++) lines.push(`${i % 2 ? "Odd" : ""},字${i},よみ${i},"meaning, ${i}",,lesson-1;n5|extra,`);
+    for (let i = 0; i < 500; i++)
+      lines.push(`${i % 2 ? "Odd" : ""},字${i},よみ${i},"meaning, ${i}",,lesson-1;n5|extra,`);
     lines.push(`,,,no kana,,,`);
     lines.push(`,"","かな","",,,`);
     const { db, c } = counting(env.DB);
@@ -289,12 +319,24 @@ describe("bulk_import", () => {
     expect(c.batchStatements).toBeLessThanOrEqual(10);
     expect(c.prepared).toBeLessThanOrEqual(15);
     expect(await count(`SELECT COUNT(*) AS n FROM cards WHERE user_id = ?`, store.userId)).toBe(2000);
-    expect(await count(`SELECT COUNT(*) AS n FROM note_tags t JOIN notes n ON n.id = t.note_id WHERE n.user_id = ?`, store.userId)).toBe(1500);
+    expect(
+      await count(
+        `SELECT COUNT(*) AS n FROM note_tags t JOIN notes n ON n.id = t.note_id WHERE n.user_id = ?`,
+        store.userId,
+      ),
+    ).toBe(1500);
     const one = (await store.lookup({ words: [{ kanji: "字1", kana: "よみ1" }] })).words[0]!;
     expect(one).toMatchObject({ deck: "Odd", meaning: "meaning, 1" });
 
     // Re-import: duplicates skipped, or updated with on_conflict update.
-    const again = await store.bulkImport({ deck: "Even", rows: [{ kanji: "字0", kana: "よみ0", meaning: "new", trap: "t", tags: "x" }, { front: "f", back: "b" }], on_conflict: "update" });
+    const again = await store.bulkImport({
+      deck: "Even",
+      rows: [
+        { kanji: "字0", kana: "よみ0", meaning: "new", trap: "t", tags: "x" },
+        { front: "f", back: "b" },
+      ],
+      on_conflict: "update",
+    });
     expect(again).toMatchObject({ created: 1, updated: 1 });
     const n0 = (await store.searchNotes({ query: "字0" })).find((n) => n.kanji === "字0")!;
     expect(n0).toMatchObject({ meaning: "new", trap: "t" });
@@ -304,15 +346,35 @@ describe("bulk_import", () => {
 
 describe("notes editing", () => {
   it("add_words on_conflict update merges tags and extra and keeps the schedule", async () => {
-    const [w] = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog", tags: ["a"], extra: { pos: "noun" } }]);
+    const [w] = await store.addWords("JP", [
+      { kanji: "犬", kana: "いぬ", meaning: "dog", tags: ["a"], extra: { pos: "noun" } },
+    ]);
     const card = (await store.getNote(w!.note_id)).cards[0]!;
     await store.rate([{ card_id: card.card_id, rating: "good" }]);
     const skip = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "hound" }]);
     expect(skip[0]!.status).toBe("exists");
-    const up = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog, hound", tags: ["b"], extra: { alt_meanings: ["canine"] }, trap: "not 大" }], { on_conflict: "update" });
+    const up = await store.addWords(
+      "JP",
+      [
+        {
+          kanji: "犬",
+          kana: "いぬ",
+          meaning: "dog, hound",
+          tags: ["b"],
+          extra: { alt_meanings: ["canine"] },
+          trap: "not 大",
+        },
+      ],
+      { on_conflict: "update" },
+    );
     expect(up[0]).toMatchObject({ status: "updated", note_id: w!.note_id });
     const n = await store.getNote(w!.note_id);
-    expect(n).toMatchObject({ meaning: "dog, hound", trap: "not 大", tags: ["a", "b"], extra: { pos: "noun", alt_meanings: ["canine"] } });
+    expect(n).toMatchObject({
+      meaning: "dog, hound",
+      trap: "not 大",
+      tags: ["a", "b"],
+      extra: { pos: "noun", alt_meanings: ["canine"] },
+    });
     expect(n.cards.find((c) => c.card_id === card.card_id)!.reps).toBe(1);
   });
 
@@ -348,8 +410,16 @@ describe("notes editing", () => {
       { kanji: "犬", kana: "いぬ", meaning: "dog" },
       { kana: "さとう", meaning: "sugar" },
     ]);
-    const res = await store.updateDeck("Kanji", { default_directions: ["kanji>kana", "kanji>meaning"], apply_to_existing: true });
-    expect(res.applied_to_existing).toEqual({ word_notes: 2, cards_created: 0, cards_suspended: 4, cards_reactivated: 0 });
+    const res = await store.updateDeck("Kanji", {
+      default_directions: ["kanji>kana", "kanji>meaning"],
+      apply_to_existing: true,
+    });
+    expect(res.applied_to_existing).toEqual({
+      word_notes: 2,
+      cards_created: 0,
+      cards_suspended: 4,
+      cards_reactivated: 0,
+    });
     expect(res.default_directions).toEqual(["kanji>kana", "kanji>meaning"]);
     expect(await count(`SELECT COUNT(*) AS n FROM cards WHERE user_id = ?`, store.userId)).toBe(6);
     expect((await store.getDue({})).items.map((i) => i.faces.kanji)).toEqual(["犬"]);
@@ -436,7 +506,11 @@ describe("review fixes", () => {
     expect(await count(`SELECT COUNT(*) AS n FROM notes WHERE user_id = ?`, store.userId)).toBe(2);
     // Truly concurrent calls: exactly one wins.
     const s2 = await store.sessionStart({ include_due: false });
-    const both = await Promise.allSettled([1, 2].map(() => store.sessionEnd(s2.session_id, { reviews: [{ kana: "ねこ", direction: "kana>meaning", rating: "good" }] })));
+    const both = await Promise.allSettled(
+      [1, 2].map(() =>
+        store.sessionEnd(s2.session_id, { reviews: [{ kana: "ねこ", direction: "kana>meaning", rating: "good" }] }),
+      ),
+    );
     expect(both.map((b) => b.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(await count(`SELECT COUNT(*) AS n FROM review_log WHERE session_id = ?`, s2.session_id)).toBe(1);
   });
@@ -458,11 +532,15 @@ describe("review fixes", () => {
       { kanji: "猫", kana: "ねこ", meaning: "cat" },
     ]);
     void a;
-    await expect(store.updateNote(b!.note_id, { kanji: "犬", kana: "いぬ" })).rejects.toThrow(/same kanji and kana.*Nothing was written/);
+    await expect(store.updateNote(b!.note_id, { kanji: "犬", kana: "いぬ" })).rejects.toThrow(
+      /same kanji and kana.*Nothing was written/,
+    );
     // Real SQLite messages for the other constraints.
     const msg = async (sql: string, ...args: unknown[]) => {
       try {
-        await env.DB.prepare(sql).bind(...args).run();
+        await env.DB.prepare(sql)
+          .bind(...args)
+          .run();
       } catch (e) {
         return uniqueMessage(String(e));
       }
@@ -471,9 +549,17 @@ describe("review fixes", () => {
     await store.addBasic("G", [{ front: "a", back: "b", external_id: "k1" }]);
     const [c] = await store.addBasic("G", [{ front: "c", back: "d" }]);
     expect(await msg(`UPDATE notes SET external_id = 'k1' WHERE id = ?`, c!.note_id)).toMatch(/external_id/);
-    expect(await msg(`INSERT INTO decks (id, user_id, name, created_at) VALUES ('x', ?, 'G', 0)`, store.userId)).toMatch(/deck with this name/);
+    expect(
+      await msg(`INSERT INTO decks (id, user_id, name, created_at) VALUES ('x', ?, 'G', 0)`, store.userId),
+    ).toMatch(/deck with this name/);
     const s = await store.sessionStart({ include_due: false });
-    expect(await msg(`INSERT INTO study_sessions (id, user_id, since, started_at) VALUES (?, ?, 0, 0)`, s.session_id, store.userId)).toMatch(/already ended/);
+    expect(
+      await msg(
+        `INSERT INTO study_sessions (id, user_id, since, started_at) VALUES (?, ?, 0, 0)`,
+        s.session_id,
+        store.userId,
+      ),
+    ).toMatch(/already ended/);
   });
 
   it("bulk_import rejects over-long fields per row and splits large payloads into several statements", async () => {
@@ -522,7 +608,11 @@ describe("teacher feedback round 2", () => {
     expect((await store.sessionStart({ include_due: false })).decks[0]!.hardest_notes).toEqual([]);
     await store.rate([{ card_id: (await ids(bad!.note_id))[0]!, rating: "hard" }]);
     expect((await store.stats({})).hardest_notes.map((h) => (h as { kanji: string }).kanji)).toEqual(["猫"]);
-    expect((await store.sessionStart({ include_due: false, since: "2026-10-01" })).decks[0]!.hardest_notes.map((h) => (h as { kanji?: unknown }).kanji)).toEqual(["猫"]);
+    expect(
+      (await store.sessionStart({ include_due: false, since: "2026-10-01" })).decks[0]!.hardest_notes.map(
+        (h) => (h as { kanji?: unknown }).kanji,
+      ),
+    ).toEqual(["猫"]);
   });
 
   it("verified:false is scheduled normally but counted apart; early:true is history only and skipped by replay", async () => {
@@ -545,7 +635,11 @@ describe("teacher feedback round 2", () => {
       ["kanji>meaning", true, true],
     ]);
     const kkStats = (await store.stats({})).by_direction.find((d) => d.direction === "kanji>kana")!;
-    expect(kkStats).toMatchObject({ reviews_in_window: 1, reviews_unverified_in_window: 1, retention_verified_in_window: null });
+    expect(kkStats).toMatchObject({
+      reviews_in_window: 1,
+      reviews_unverified_in_window: 1,
+      retention_verified_in_window: null,
+    });
     const kmStats = (await store.stats({})).by_direction.find((d) => d.direction === "kanji>meaning")!;
     expect(kmStats).toMatchObject({ reviews_in_window: 0, reviews_early_in_window: 1 });
 
@@ -558,7 +652,10 @@ describe("teacher feedback round 2", () => {
     const [t] = await twin.addWords("JP", [{ kanji: "水", kana: "みず", meaning: "water" }]);
     const tkm = (await twin.getNote(t!.note_id)).cards.find((c) => c.direction === "kanji>meaning")!.card_id;
     now += 2 * DAY;
-    await twin.rate([{ card_id: tkm, rating: "hard", reviewed_at: now - DAY }, { card_id: tkm, rating: "good" }]);
+    await twin.rate([
+      { card_id: tkm, rating: "hard", reviewed_at: now - DAY },
+      { card_id: tkm, rating: "good" },
+    ]);
     const a = (await store.getNote(w!.note_id)).cards.find((c) => c.card_id === km)!;
     const b = (await twin.getNote(t!.note_id)).cards.find((c) => c.card_id === tkm)!;
     expect({ ...a, card_id: "" }).toEqual({ ...b, card_id: "" });
@@ -592,7 +689,9 @@ describe("teacher feedback round 2", () => {
 
 describe("unclosed sessions", () => {
   const sessionRow = (id: string) =>
-    env.DB.prepare(`SELECT ended_at, closed_by FROM study_sessions WHERE id = ?`).bind(id).first<{ ended_at: number | null; closed_by: string | null }>();
+    env.DB.prepare(`SELECT ended_at, closed_by FROM study_sessions WHERE id = ?`)
+      .bind(id)
+      .first<{ ended_at: number | null; closed_by: string | null }>();
 
   it("auto-closes sessions older than 12h at their last review, lists younger ones, since uses the latest end", async () => {
     const [w] = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]);
@@ -608,10 +707,14 @@ describe("unclosed sessions", () => {
     now += 8 * HOUR; // old/empty are now 14h old, young is 8h
     const s = await store.sessionStart({ include_due: false });
     expect(await sessionRow(old.session_id)).toEqual({ ended_at: reviewedAt, closed_by: "auto" });
-    const e = await env.DB.prepare(`SELECT started_at FROM study_sessions WHERE id = ?`).bind(empty.session_id).first<{ started_at: number }>();
+    const e = await env.DB.prepare(`SELECT started_at FROM study_sessions WHERE id = ?`)
+      .bind(empty.session_id)
+      .first<{ started_at: number }>();
     expect(await sessionRow(empty.session_id)).toEqual({ ended_at: e!.started_at, closed_by: "auto" });
     expect(await sessionRow(young.session_id)).toEqual({ ended_at: null, closed_by: null });
-    expect(s.open_sessions).toEqual([{ session_id: young.session_id, started_at: iso(now - 8 * HOUR), age_hours: 8, kind: "text" }]);
+    expect(s.open_sessions).toEqual([
+      { session_id: young.session_id, started_at: iso(now - 8 * HOUR), age_hours: 8, kind: "text" },
+    ]);
     expect(s.since).toBe(iso(reviewedAt)); // latest ended_at among closed sessions
     expect(s.since_source).toBe("last_session_end");
   });
@@ -630,7 +733,9 @@ describe("unclosed sessions", () => {
     const again = await store.sessionEnd(a.session_id, { reviews: [{ card_id: card, rating: "good" }] });
     expect(again).toMatchObject({ duplicate_request: true, ended_by: "session_end" });
     // A different batch is refused, naming how the session was closed.
-    await expect(store.sessionEnd(a.session_id, { reviews: [{ card_id: card, rating: "hard" }] })).rejects.toThrow(/already ended.*ended_by: session_end/);
+    await expect(store.sessionEnd(a.session_id, { reviews: [{ card_id: card, rating: "hard" }] })).rejects.toThrow(
+      /already ended.*ended_by: session_end/,
+    );
     expect(await count(`SELECT COUNT(*) AS n FROM review_log WHERE card_id = ?`, card)).toBe(1);
   });
 

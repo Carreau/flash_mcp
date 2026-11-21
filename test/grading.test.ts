@@ -17,7 +17,11 @@ describe("grading", () => {
   it("sentences: explanations in parentheses and ' / ' alternatives are optional", () => {
     const back = "にちようび、りょうしんは うちに きました。 (plain past; きていました = were over at the house)";
     expect(checkAnswer("back", "にちようび りょうしんは うちに きました", [back]).correct).toBe(true);
-    expect(checkAnswer("back", "ドキュメントの こうしんを おねがいします", ["ドキュメントを こうしんして ください。 / ドキュメントの こうしんを おねがいします。"]).correct).toBe(true);
+    expect(
+      checkAnswer("back", "ドキュメントの こうしんを おねがいします", [
+        "ドキュメントを こうしんして ください。 / ドキュメントの こうしんを おねがいします。",
+      ]).correct,
+    ).toBe(true);
   });
 
   it("kana: one slip is close, not correct", () => {
@@ -54,20 +58,35 @@ describe("grading", () => {
   });
 
   it("IME kanji for a kana answer is accepted with a warning; plain kana has none", () => {
-    expect(checkAnswer("kana", "猫", ["ねこ", "猫"])).toMatchObject({ correct: true, verified: false, warning: expect.stringMatching(/kanji/) });
+    expect(checkAnswer("kana", "猫", ["ねこ", "猫"])).toMatchObject({
+      correct: true,
+      verified: false,
+      warning: expect.stringMatching(/kanji/),
+    });
     expect(checkAnswer("kana", "neko", ["ねこ"]).verified).toBeUndefined();
     expect(checkAnswer("kana", "ねこ", ["ねこ", "猫"]).warning).toBeUndefined();
   });
 
   it("a meaning typed with the Japanese keyboard on is read back as romaji", () => {
-    expect(checkAnswer("meaning", "どg", ["dog"])).toMatchObject({ correct: true, warning: expect.stringMatching(/keyboard/) });
+    expect(checkAnswer("meaning", "どg", ["dog"])).toMatchObject({
+      correct: true,
+      warning: expect.stringMatching(/keyboard/),
+    });
     // "ca" became か, so this reads back as "kat": close, not correct.
-    expect(checkAnswer("meaning", "かt", ["cat"])).toMatchObject({ correct: false, close: true, warning: expect.any(String) });
+    expect(checkAnswer("meaning", "かt", ["cat"])).toMatchObject({
+      correct: false,
+      close: true,
+      warning: expect.any(String),
+    });
     expect(checkAnswer("meaning", "いぬ", ["dog"]).correct).toBe(false);
   });
 
   it("kanji>kana: the shown kanji typed back (IME completion) is accepted with a warning", () => {
-    expect(checkAnswer("kana", "犬", ["いぬ"], "犬")).toMatchObject({ correct: true, verified: false, warning: expect.stringMatching(/reading can't be checked/) });
+    expect(checkAnswer("kana", "犬", ["いぬ"], "犬")).toMatchObject({
+      correct: true,
+      verified: false,
+      warning: expect.stringMatching(/reading can't be checked/),
+    });
     expect(checkAnswer("kana", "猫", ["いぬ"], "犬").correct).toBe(false);
   });
 });

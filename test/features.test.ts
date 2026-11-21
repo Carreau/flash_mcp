@@ -16,10 +16,15 @@ const clock = () => now;
 
 async function makeUser() {
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`).bind(id, `${id}@example.com`).run();
+  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
+    .bind(id, `${id}@example.com`)
+    .run();
   return new Store(env.DB, id, clock);
 }
-const count = async (sql: string, ...args: unknown[]) => (await env.DB.prepare(sql).bind(...args).first<{ n: number }>())!.n;
+const count = async (sql: string, ...args: unknown[]) =>
+  (await env.DB.prepare(sql)
+    .bind(...args)
+    .first<{ n: number }>())!.n;
 
 let store: Store;
 beforeEach(async () => {
@@ -44,7 +49,12 @@ describe("furigana markup", () => {
   });
 
   it("accept lists compare without markup, and the kana reading is accepted", () => {
-    const note = { type: "basic" as const, front: "It rains today", back: "{今日|きょう}は{雨|あめ}です", extra: { alt_backs: ["{今日|きょう}、{雨|あめ}が{降|ふ}ります"] } };
+    const note = {
+      type: "basic" as const,
+      front: "It rains today",
+      back: "{今日|きょう}は{雨|あめ}です",
+      extra: { alt_backs: ["{今日|きょう}、{雨|あめ}が{降|ふ}ります"] },
+    };
     const accept = acceptedAnswers(note, "back", "front");
     expect(accept).toEqual(["今日は雨です", "きょうはあめです", "今日、雨が降ります", "きょう、あめがふります"]);
     expect(checkAnswer("back", "きょうはあめです", accept).correct).toBe(true);
@@ -58,15 +68,24 @@ describe("furigana markup", () => {
       { kanji: "日", kana: "ひ", meaning: "day, sun" },
       { kanji: "日", kana: "にち", meaning: "day (counter)" },
     ]);
-    const [b] = await store.addBasic("Sentences", [{ front: "{今日}は{雨}です", back: "It rains today", notes: "{日} again" }]);
+    const [b] = await store.addBasic("Sentences", [
+      { front: "{今日}は{雨}です", back: "It rains today", notes: "{日} again" },
+    ]);
     const note = await store.getNote(b!.note_id);
     expect(note.front).toBe("{今日}は{雨|あめ}です");
-    expect((b as { furigana_problems?: { text: string; status: string }[] }).furigana_problems!.map((p) => [p.text, p.status])).toEqual([
+    expect(
+      (b as { furigana_problems?: { text: string; status: string }[] }).furigana_problems!.map((p) => [
+        p.text,
+        p.status,
+      ]),
+    ).toEqual([
       ["今日", "no_word"],
       ["日", "ambiguous"],
     ]);
     // A word added in the same call counts.
-    const [w] = await store.addWords("JP", [{ kanji: "天気", kana: "てんき", meaning: "weather", notes: "{天気}がいい" }]);
+    const [w] = await store.addWords("JP", [
+      { kanji: "天気", kana: "てんき", meaning: "weather", notes: "{天気}がいい" },
+    ]);
     expect((await store.getNote(w!.note_id)).notes).toBe("{天気|てんき}がいい");
   });
 
@@ -103,7 +122,9 @@ describe("furigana markup", () => {
 
 describe("grade later", () => {
   it("stores the answer, hides the card until graded, and the grading review uses the answer's time", async () => {
-    const [b] = await store.addBasic("S", [{ front: "Say: I want to eat sushi", back: "{寿司|すし}が{食|た}べたいです", trap: "が, not を" }]);
+    const [b] = await store.addBasic("S", [
+      { front: "Say: I want to eat sushi", back: "{寿司|すし}が{食|た}べたいです", trap: "が, not を" },
+    ]);
     const card = (await store.getNote(b!.note_id)).cards[0]!.card_id;
     expect((await store.getDue({})).items).toHaveLength(1);
 
@@ -120,7 +141,11 @@ describe("grade later", () => {
     const pending = await store.pendingGrading({});
     expect(pending.pending).toBe(1);
     expect(pending.items[0]).toMatchObject({
-      card_id: card, direction: "front>back", answer: "すしをたべたい", answered_at: iso(answeredAt), trap: "が, not を",
+      card_id: card,
+      direction: "front>back",
+      answer: "すしをたべたい",
+      answered_at: iso(answeredAt),
+      trap: "が, not を",
       accept: ["寿司が食べたいです", "すしがたべたいです"],
     });
     expect(pending.items[0]!.display!.back).toBe("寿司(すし)が食(た)べたいです");
@@ -128,8 +153,15 @@ describe("grade later", () => {
     const [r] = await store.rate([{ card_id: card, rating: "hard", feedback: "Use が with たい: すしがたべたい" }]);
     expect(r).toMatchObject({ reviewed_at: iso(answeredAt), graded_pending_answer: { answer: "すしをたべたい" } });
     expect(r!.interval_days).toBeGreaterThanOrEqual(0);
-    const log = await env.DB.prepare(`SELECT source, answer, feedback, reviewed_at FROM review_log WHERE card_id = ?`).bind(card).first();
-    expect(log).toMatchObject({ source: "ui", answer: "すしをたべたい", reviewed_at: answeredAt, feedback: "Use が with たい: すしがたべたい" });
+    const log = await env.DB.prepare(`SELECT source, answer, feedback, reviewed_at FROM review_log WHERE card_id = ?`)
+      .bind(card)
+      .first();
+    expect(log).toMatchObject({
+      source: "ui",
+      answer: "すしをたべたい",
+      reviewed_at: answeredAt,
+      feedback: "Use が with たい: すしがたべたい",
+    });
     expect((await store.pendingGrading({})).pending).toBe(0);
 
     // Feedback reaches the learner: inbox, and on the card next time it comes up.
@@ -139,8 +171,13 @@ describe("grade later", () => {
     expect((await store.feedbackInbox({ unseen_only: true })).unseen).toBe(0);
     now += 30 * DAY;
     const due = await store.getDue({});
-    expect(due.items[0]!.after_answer.feedback![0]).toMatchObject({ feedback: "Use が with たい: すしがたべたい", rating: "hard" });
-    expect((await store.noteHistory(b!.note_id)).history[0]).toMatchObject({ feedback: "Use が with たい: すしがたべたい" });
+    expect(due.items[0]!.after_answer.feedback![0]).toMatchObject({
+      feedback: "Use が with たい: すしがたべたい",
+      rating: "hard",
+    });
+    expect((await store.noteHistory(b!.note_id)).history[0]).toMatchObject({
+      feedback: "Use が with たい: すしがたべたい",
+    });
   });
 
   it("session_end grades a waiting answer by content", async () => {
@@ -149,10 +186,17 @@ describe("grade later", () => {
     await store.gradeLater([{ card_id: card, answer: "おはよう" }]);
     now += HOUR;
     const s = await store.sessionStart({ include_due: false });
-    const res = await store.sessionEnd(s.session_id, { reviews: [{ front: "Say: good morning", rating: "good", feedback: "Polite form: ございます" }] });
-    expect(res.reviews[0]).toMatchObject({ graded_pending_answer: { answer: "おはよう" }, reviewed_at: iso(now - HOUR) });
+    const res = await store.sessionEnd(s.session_id, {
+      reviews: [{ front: "Say: good morning", rating: "good", feedback: "Polite form: ございます" }],
+    });
+    expect(res.reviews[0]).toMatchObject({
+      graded_pending_answer: { answer: "おはよう" },
+      reviewed_at: iso(now - HOUR),
+    });
     expect(res.summary).toMatchObject({ graded_pending: 1 });
-    expect(await count(`SELECT COUNT(*) AS n FROM pending_answers WHERE card_id = ? AND graded_at IS NOT NULL`, card)).toBe(1);
+    expect(
+      await count(`SELECT COUNT(*) AS n FROM pending_answers WHERE card_id = ? AND graded_at IS NOT NULL`, card),
+    ).toBe(1);
   });
 });
 
@@ -178,9 +222,16 @@ describe("add_words on_conflict merge", () => {
     expect(res[0]!.cards.sort()).toEqual(["kana>meaning", "meaning>kana"]);
     expect((res[1] as { candidates: unknown[] }).candidates).toHaveLength(2);
     const n = await store.getNote(orig!.note_id);
-    expect(n.cards.map((c) => c.direction).sort()).toEqual(["kana>meaning", "kanji>kana", "kanji>meaning", "meaning>kana"]);
+    expect(n.cards.map((c) => c.direction).sort()).toEqual([
+      "kana>meaning",
+      "kanji>kana",
+      "kanji>meaning",
+      "meaning>kana",
+    ]);
     expect(n).toMatchObject({ deck: "Kanji reading", trap: "not しんせき", tags: ["lesson-12"] });
-    expect(await count(`SELECT COUNT(*) AS n FROM notes WHERE user_id = ? AND kana = 'りょうしん'`, store.userId)).toBe(1);
+    expect(await count(`SELECT COUNT(*) AS n FROM notes WHERE user_id = ? AND kana = 'りょうしん'`, store.userId)).toBe(
+      1,
+    );
   });
 });
 
@@ -190,8 +241,18 @@ describe("bulk_import", () => {
       deck: "Japanese",
       rows: [
         { kanji: "会社", kana: "かいしゃ", meaning: "company", directions: ["kanji>kana", "kanji>meaning"] },
-        { kanji: "電車", kana: "でんしゃ", meaning: "train", schedule: { due: "2026-12-10T09:00:00Z", last_review: "2026-11-10T09:00:00Z", stability: 30 } },
-        { front: "Update the document, please", back: "書類を更新してください", accept: ["書類のアップデートをお願いします"], directions: "front>back;back>front" },
+        {
+          kanji: "電車",
+          kana: "でんしゃ",
+          meaning: "train",
+          schedule: { due: "2026-12-10T09:00:00Z", last_review: "2026-11-10T09:00:00Z", stability: 30 },
+        },
+        {
+          front: "Update the document, please",
+          back: "書類を更新してください",
+          accept: ["書類のアップデートをお願いします"],
+          directions: "front>back;back>front",
+        },
         { kanji: "x", kana: "x", meaning: "x", directions: ["front>back"] },
       ],
     });
@@ -200,7 +261,11 @@ describe("bulk_import", () => {
     const kaisha = notes.find((n) => n.kanji === "会社")!;
     expect(kaisha.cards.map((c) => c.direction).sort()).toEqual(["kanji>kana", "kanji>meaning"]);
     const densha = notes.find((n) => n.kanji === "電車")!;
-    expect(densha.cards.every((c) => c.state === "review" && c.due === "2026-12-10T09:00:00.000Z" && c.stability_days === 30)).toBe(true);
+    expect(
+      densha.cards.every(
+        (c) => c.state === "review" && c.due === "2026-12-10T09:00:00.000Z" && c.stability_days === 30,
+      ),
+    ).toBe(true);
     const basic = notes.find((n) => n.type === "basic")!;
     expect(basic.cards.map((c) => c.direction).sort()).toEqual(["back>front", "front>back"]);
     expect(basic.extra).toMatchObject({ alt_backs: ["書類のアップデートをお願いします"] });
@@ -250,7 +315,12 @@ describe("bug fixes", () => {
 
   it("lookup deck_only restricts matching to the deck", async () => {
     await store.addWords("Kanji", [{ kanji: "両親", kana: "りょうしん", meaning: "parents" }]);
-    expect((await store.lookup({ deck: "Japanese", words: [{ kana: "りょうしん" }] })).words[0]).toMatchObject({ found: true, deck_mismatch: true });
-    expect((await store.lookup({ deck: "Japanese", deck_only: true, words: [{ kana: "りょうしん" }] })).words[0]).toMatchObject({ found: false });
+    expect((await store.lookup({ deck: "Japanese", words: [{ kana: "りょうしん" }] })).words[0]).toMatchObject({
+      found: true,
+      deck_mismatch: true,
+    });
+    expect(
+      (await store.lookup({ deck: "Japanese", deck_only: true, words: [{ kana: "りょうしん" }] })).words[0],
+    ).toMatchObject({ found: false });
   });
 });

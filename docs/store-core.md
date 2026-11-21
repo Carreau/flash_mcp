@@ -20,17 +20,17 @@ example of a second language.
 
 ## What is shared and what is per language
 
-| Core (`StoreCore`) | Language store (ja: `Store`) |
-|---|---|
-| FSRS planning and replay (`planRatings`), `rate`, `setSchedule` | note columns, parsing (`parseWord`), validation of directions |
-| grade later (`gradeLater`, grading inside `planRatings`), `markFeedbackSeen` | identity keys (`wordKey`, `basicKey`), `existingWords`, merge rules |
-| decks: `listDecks`, `getDeck`, `loadDecks`, `deckResolver` | `createDeck` / `updateDeck` (direction validation, apply_to_existing) |
-| due rows, sibling-gap hold-back, due counts (`dueRows`, `dueCounts`, `unknownDecks`, `latestFeedback`) | prompts and grouping (`groupPrompts`), `acceptedAnswers`, furigana |
-| sessions: `openSession` (auto-close, open/recent, since, insert), `beginSessionEnd` (idempotent hash, append, guard), `savedReviewKeys`, `closeSession` | session_end content matching (`NoteIndex`), creating notes from reviews, `problems` |
-| `deckOverview` (session_start per-deck counts, struggled_since, hardest_notes, sources, pending) | `getDue`, `sessionStart`, `sessionEnd`, `lookup`, `noteHistory` composed from core parts |
-| `stats` | notes CRUD, search, `pendingGrading`, `feedbackInbox`, settings |
-| `cardsByIds`, `cardsOf`, `cardsOfNotes`, `cardSummaries`, `reviewHistory` | `uniqueReason` for the language's identity index |
-| helpers: `iso`, `clean`, `parseJson`, `intervalDays`, `groupBy`, `dedupe`, `round2`, `stableJson`, `sha256Hex`, `endedBy`, `uniqueMessage` | |
+| Core (`StoreCore`)                                                                                                                                      | Language store (ja: `Store`)                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| FSRS planning and replay (`planRatings`), `rate`, `setSchedule`                                                                                         | note columns, parsing (`parseWord`), validation of directions                            |
+| grade later (`gradeLater`, grading inside `planRatings`), `markFeedbackSeen`                                                                            | identity keys (`wordKey`, `basicKey`), `existingWords`, merge rules                      |
+| decks: `listDecks`, `getDeck`, `loadDecks`, `deckResolver`                                                                                              | `createDeck` / `updateDeck` (direction validation, apply_to_existing)                    |
+| due rows, sibling-gap hold-back, due counts (`dueRows`, `dueCounts`, `unknownDecks`, `latestFeedback`)                                                  | prompts and grouping (`groupPrompts`), `acceptedAnswers`, furigana                       |
+| sessions: `openSession` (auto-close, open/recent, since, insert), `beginSessionEnd` (idempotent hash, append, guard), `savedReviewKeys`, `closeSession` | session_end content matching (`NoteIndex`), creating notes from reviews, `problems`      |
+| `deckOverview` (session_start per-deck counts, struggled_since, hardest_notes, sources, pending)                                                        | `getDue`, `sessionStart`, `sessionEnd`, `lookup`, `noteHistory` composed from core parts |
+| `stats`                                                                                                                                                 | notes CRUD, search, `pendingGrading`, `feedbackInbox`, settings                          |
+| `cardsByIds`, `cardsOf`, `cardsOfNotes`, `cardSummaries`, `reviewHistory`                                                                               | `uniqueReason` for the language's identity index                                         |
+| helpers: `iso`, `clean`, `parseJson`, `intervalDays`, `groupBy`, `dedupe`, `round2`, `stableJson`, `sha256Hex`, `endedBy`, `uniqueMessage`              |                                                                                          |
 
 ## The interface
 
@@ -79,7 +79,7 @@ enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.
 ## Word languages: `WordStore` + `WordLang`
 
 German and English share one store, `WordStore<D, NI, NU, WI, RI, BR, UI, LQ>`
-(`src/db/store-word.ts`): word notes are one written form (the *word column*: `lemma` / `word`)
+(`src/db/store-word.ts`): word notes are one written form (the _word column_: `lemma` / `word`)
 plus grammar columns, and basic notes are front/back. Everything the two languages
 did identically lives there: decks (create/update, apply_to_existing), add_words
 (skip/update/merge), add_basic, bulk_import (rows/CSV, `entry` column, schedule → recognition
@@ -89,18 +89,18 @@ created with meaning, fuzzy and qualifier mismatches flagged).
 
 The language supplies a `WordLang<D>` object (~100 lines):
 
-| Field | de | en |
-|---|---|---|
-| `schema`, `name`, directions, `recognitionDirection`, `targetFace` | `DE_SCHEMA`, de>meaning / meaning>de, `de` | `EN_SCHEMA`, en>meaning / meaning>en, `en` |
-| `cols.word / fold / phon` | lemma, lemma_fold, lemma_phon | word, word_fold, word_phon |
-| `cols.qualifier`: keeps homographs apart, part of `form_key` | article (der See / die See) | pos (record noun / verb) |
-| `cols.variants` (JSON array also matched in SQL) | – | variants |
-| `parseWord(input)` → `{word, fields, meaning, extra, warnings}` | parseGermanEntry, article/plural normalisation | parseEnglishEntry, pos normalisation |
-| `keys(word, qualifier)` → fold / phon / form_key columns | matchKeyDe, Kölner Phonetik, formKeyDe | matchKeyEn, `phoneticEn`, formKeyEn |
-| `splitQuery`, `queryKeys`, `noteKeys`, `phonetic`, `fuzzyLimit`, `meaningOverlaps` | "die See"; edit distance ≤1 (≤2 from 8 letters); English glosses | "record (n.)", leading "to"; UK/US variants; ≤1 (≤2 from 6 letters); French glosses |
-| faces: `dueFaces`, `wordInfo`, `afterAnswer`, `presentFaces`, `briefFaces`, `lookupExtra` | `{de: "der Schlüssel", meaning}`, full | `{en, meaning}`, full, ipa, verb_forms |
-| `accept`, `parts` | acceptedAnswersDe, answerPartsDe (article/word/plural) | acceptedAnswersEn (+ UK/US spellings), answerPartsEn (word/past/participle) |
-| field lists: `wordFields`, `bulkWordFields`, `reviewCreateFields`, `updateFields`, `fillIfEmpty`, `searchColumns`, `qualifierMismatch` | | |
+| Field                                                                                                                                  | de                                                               | en                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `schema`, `name`, directions, `recognitionDirection`, `targetFace`                                                                     | `DE_SCHEMA`, de>meaning / meaning>de, `de`                       | `EN_SCHEMA`, en>meaning / meaning>en, `en`                                          |
+| `cols.word / fold / phon`                                                                                                              | lemma, lemma_fold, lemma_phon                                    | word, word_fold, word_phon                                                          |
+| `cols.qualifier`: keeps homographs apart, part of `form_key`                                                                           | article (der See / die See)                                      | pos (record noun / verb)                                                            |
+| `cols.variants` (JSON array also matched in SQL)                                                                                       | –                                                                | variants                                                                            |
+| `parseWord(input)` → `{word, fields, meaning, extra, warnings}`                                                                        | parseGermanEntry, article/plural normalisation                   | parseEnglishEntry, pos normalisation                                                |
+| `keys(word, qualifier)` → fold / phon / form_key columns                                                                               | matchKeyDe, Kölner Phonetik, formKeyDe                           | matchKeyEn, `phoneticEn`, formKeyEn                                                 |
+| `splitQuery`, `queryKeys`, `noteKeys`, `phonetic`, `fuzzyLimit`, `meaningOverlaps`                                                     | "die See"; edit distance ≤1 (≤2 from 8 letters); English glosses | "record (n.)", leading "to"; UK/US variants; ≤1 (≤2 from 6 letters); French glosses |
+| faces: `dueFaces`, `wordInfo`, `afterAnswer`, `presentFaces`, `briefFaces`, `lookupExtra`                                              | `{de: "der Schlüssel", meaning}`, full                           | `{en, meaning}`, full, ipa, verb_forms                                              |
+| `accept`, `parts`                                                                                                                      | acceptedAnswersDe, answerPartsDe (article/word/plural)           | acceptedAnswersEn (+ UK/US spellings), answerPartsEn (word/past/participle)         |
+| field lists: `wordFields`, `bulkWordFields`, `reviewCreateFields`, `updateFields`, `fillIfEmpty`, `searchColumns`, `qualifierMismatch` |                                                                  |                                                                                     |
 
 Input objects (tool arguments) use the column names (`lemma`/`article`, `word`/`pos`), and so do
 outputs (`matched_lemma` / `matched_word`, `article_mismatch` / `pos_mismatch`). The subclass only
@@ -140,8 +140,8 @@ The steps below describe the lower-level route (a store directly on `StoreCore`)
    - `sessionEnd`: `beginSessionEnd` → validation and matching of reviews (by card_id or
      content) → `planRatings` → `closeSession(w, …)` → `commit(w)`. Append mode uses `savedReviewKeys`;
    - lookup, notes CRUD/search and any language-specific grading.
-   `rate`, `gradeLater`, `setSchedule`, `markFeedbackSeen`, `listDecks` and `stats` come
-   with the core.
+     `rate`, `gradeLater`, `setSchedule`, `markFeedbackSeen`, `listDecks` and `stats` come
+     with the core.
 
 ## Not extracted (on purpose)
 

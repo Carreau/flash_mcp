@@ -3,5 +3,5 @@
   // src/index.ts (wrangler main) and vitest.config.ts are entries via the
   // wrangler/vitest plugins; these two are not detected automatically.
   "entry": ["scripts/*.ts", "test/**/*.test.ts"],
-  "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"]
+  "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
 }

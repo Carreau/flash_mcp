@@ -9,28 +9,88 @@ export interface Variant {
 }
 
 const PAIRS: [uk: string, us: string][] = [
-  ["grey", "gray"], ["greys", "grays"], ["greyer", "grayer"], ["greying", "graying"],
-  ["aluminium", "aluminum"], ["tyre", "tire"], ["tyres", "tires"],
-  ["programme", "program"], ["programmes", "programs"], ["licence", "license"], ["licences", "licenses"],
-  ["defence", "defense"], ["offence", "offense"], ["pretence", "pretense"], ["jewellery", "jewelry"],
-  ["ageing", "aging"], ["judgement", "judgment"], ["skilful", "skillful"], ["fulfil", "fulfill"],
-  ["enrol", "enroll"], ["plough", "plow"], ["pyjamas", "pajamas"], ["sceptic", "skeptic"],
-  ["kerb", "curb"], ["mum", "mom"], ["maths", "math"], ["cosy", "cozy"], ["aeroplane", "airplane"],
-  ["manoeuvre", "maneuver"], ["speciality", "specialty"], ["sulphur", "sulfur"], ["mould", "mold"],
-  ["moustache", "mustache"], ["smoulder", "smolder"],
+  ["grey", "gray"],
+  ["greys", "grays"],
+  ["greyer", "grayer"],
+  ["greying", "graying"],
+  ["aluminium", "aluminum"],
+  ["tyre", "tire"],
+  ["tyres", "tires"],
+  ["programme", "program"],
+  ["programmes", "programs"],
+  ["licence", "license"],
+  ["licences", "licenses"],
+  ["defence", "defense"],
+  ["offence", "offense"],
+  ["pretence", "pretense"],
+  ["jewellery", "jewelry"],
+  ["ageing", "aging"],
+  ["judgement", "judgment"],
+  ["skilful", "skillful"],
+  ["fulfil", "fulfill"],
+  ["enrol", "enroll"],
+  ["plough", "plow"],
+  ["pyjamas", "pajamas"],
+  ["sceptic", "skeptic"],
+  ["kerb", "curb"],
+  ["mum", "mom"],
+  ["maths", "math"],
+  ["cosy", "cozy"],
+  ["aeroplane", "airplane"],
+  ["manoeuvre", "maneuver"],
+  ["speciality", "specialty"],
+  ["sulphur", "sulfur"],
+  ["mould", "mold"],
+  ["moustache", "mustache"],
+  ["smoulder", "smolder"],
   // -re / -er
-  ["centre", "center"], ["theatre", "theater"], ["metre", "meter"], ["centimetre", "centimeter"],
-  ["kilometre", "kilometer"], ["millimetre", "millimeter"], ["litre", "liter"], ["fibre", "fiber"],
-  ["calibre", "caliber"], ["sombre", "somber"], ["spectre", "specter"], ["lustre", "luster"],
-  ["sabre", "saber"], ["sceptre", "scepter"], ["mitre", "miter"], ["centred", "centered"],
+  ["centre", "center"],
+  ["theatre", "theater"],
+  ["metre", "meter"],
+  ["centimetre", "centimeter"],
+  ["kilometre", "kilometer"],
+  ["millimetre", "millimeter"],
+  ["litre", "liter"],
+  ["fibre", "fiber"],
+  ["calibre", "caliber"],
+  ["sombre", "somber"],
+  ["spectre", "specter"],
+  ["lustre", "luster"],
+  ["sabre", "saber"],
+  ["sceptre", "scepter"],
+  ["mitre", "miter"],
+  ["centred", "centered"],
   // -ogue / -og
-  ["catalogue", "catalog"], ["dialogue", "dialog"], ["analogue", "analog"],
-  ["catalogued", "cataloged"], ["cataloguing", "cataloging"],
+  ["catalogue", "catalog"],
+  ["dialogue", "dialog"],
+  ["analogue", "analog"],
+  ["catalogued", "cataloged"],
+  ["cataloguing", "cataloging"],
 ];
 for (const [uk, us] of [...PAIRS]) if (/(re|ogue)$/.test(uk)) PAIRS.push([uk + "s", us + "s"]);
 
 // Doubled l in British -ed/-ing/-er forms.
-for (const stem of ["travel", "cancel", "label", "model", "counsel", "level", "fuel", "signal", "marvel", "quarrel", "channel", "tunnel", "rival", "total", "equal", "panel", "pencil", "shovel", "dial"]) {
+for (const stem of [
+  "travel",
+  "cancel",
+  "label",
+  "model",
+  "counsel",
+  "level",
+  "fuel",
+  "signal",
+  "marvel",
+  "quarrel",
+  "channel",
+  "tunnel",
+  "rival",
+  "total",
+  "equal",
+  "panel",
+  "pencil",
+  "shovel",
+  "dial",
+]) {
   for (const suf of ["ed", "ing", "er", "ers"]) PAIRS.push([`${stem}l${suf}`, `${stem}${suf}`]);
 }
 
@@ -41,7 +101,8 @@ for (const [uk, us] of PAIRS) {
   if (!TO_UK.has(us)) TO_UK.set(us, uk);
 }
 
-const OUR_STEMS = "col|fav|hon|neighb|behavi|flav|lab|hum|rum|harb|savi|vap|od|rig|vig|val|parl|arm|cand|clam|endeav|ferv|splend|tum|sav|glam";
+const OUR_STEMS =
+  "col|fav|hon|neighb|behavi|flav|lab|hum|rum|harb|savi|vap|od|rig|vig|val|parl|arm|cand|clam|endeav|ferv|splend|tum|sav|glam";
 const OUR_SUF = "s|ed|ing|ful|less|able|ably|ite|ites|ist|ists|y|er|ers";
 const OUR_UK = new RegExp(`^(${OUR_STEMS})our(${OUR_SUF})?$`);
 const OUR_US = new RegExp(`^(${OUR_STEMS})or(${OUR_SUF})?$`);
@@ -51,9 +112,11 @@ const ISE_RE = new RegExp(`^(.{3,}?)is(${ISE_SUF})$`);
 const IZE_RE = new RegExp(`^(.{2,}?)iz(${ISE_SUF})$`);
 // -ise words that are not spelling variants.
 const NOT_ISE = new Set(
-  ("advertise advise apprise arise chastise circumcise comprise compromise demise despise devise disguise enfranchise enterprise " +
+  (
+    "advertise advise apprise arise chastise circumcise comprise compromise demise despise devise disguise enfranchise enterprise " +
     "excise exercise expertise franchise improvise incise merchandise mortise premise promise raise revise supervise surmise " +
-    "surprise televise treatise praise cruise bruise paradise precise concise noise tortoise turquoise chemise otherwise likewise").split(" "),
+    "surprise televise treatise praise cruise bruise paradise precise concise noise tortoise turquoise chemise otherwise likewise"
+  ).split(" "),
 );
 const NOT_IZE = new Set("size prize seize capsize resize downsize oversize undersize assize".split(" "));
 const YSE_UK = /^(anal|paral|catal|dial)ys(e|ed|es|ing)$/;
@@ -80,7 +143,11 @@ function tokenVariants(w: string): Variant[] {
 
 /** The other UK/US spelling(s) of a word or short phrase, with which spelling each one is. */
 export function variantsDirEn(word: string): Variant[] {
-  const parts = word.normalize("NFC").trim().toLowerCase().split(/([\s-]+)/);
+  const parts = word
+    .normalize("NFC")
+    .trim()
+    .toLowerCase()
+    .split(/([\s-]+)/);
   const lists = parts.map((p, i) => (i % 2 === 0 && p ? tokenVariants(p) : []));
   const changed = lists.filter((l) => l.length);
   if (!changed.length) return [];

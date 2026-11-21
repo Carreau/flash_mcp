@@ -35,7 +35,9 @@ export function hasMarkup(s: string | null | undefined): boolean {
 
 /** Text with the markup removed: {今日|きょう}は → 今日は. */
 export function plainText(s: string): string {
-  return parseMarkup(s).map((x) => ("base" in x ? x.base : x.text)).join("");
+  return parseMarkup(s)
+    .map((x) => ("base" in x ? x.base : x.text))
+    .join("");
 }
 
 /** Text with every span replaced by its reading (きょうは), or null if a span has no reading. */
@@ -72,7 +74,9 @@ export function fillReadings(s: string, readings: ReadonlyMap<string, string>): 
 
 /** A reading should be kana; returns the spans whose reading isn't. */
 export function badReadings(s: string): { base: string; reading: string }[] {
-  return parseMarkup(s).flatMap((x) => ("base" in x && x.reading && !KANA.test(x.reading) ? [{ base: x.base, reading: x.reading }] : []));
+  return parseMarkup(s).flatMap((x) =>
+    "base" in x && x.reading && !KANA.test(x.reading) ? [{ base: x.base, reading: x.reading }] : [],
+  );
 }
 
 export interface RubySpan {
@@ -85,7 +89,9 @@ export interface RubySpan {
 /** Spans for <ruby> rendering. `known(base)`: the learner reads this base reliably. */
 export function rubySpans(s: string, known: (base: string) => boolean): RubySpan[] {
   return parseMarkup(s).map((x) =>
-    "base" in x ? { text: x.base, reading: x.reading, show: !!x.reading && !known(x.base) } : { text: x.text, reading: null, show: false },
+    "base" in x
+      ? { text: x.base, reading: x.reading, show: !!x.reading && !known(x.base) }
+      : { text: x.text, reading: null, show: false },
   );
 }
 

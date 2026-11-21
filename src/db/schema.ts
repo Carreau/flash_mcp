@@ -93,7 +93,8 @@ export const JA_SCHEMA: LanguageSchema = {
     faceColumns: ["kanji", "kana", "meaning", "front", "back"],
     summaryColumns: ["kanji", "kana", "meaning", "front"],
     summaryFaces: jaFaces,
-    uniqueReason: (msg) => (msg.includes("notes_word_unique") ? "Another word with the same kanji and kana already exists" : null),
+    uniqueReason: (msg) =>
+      msg.includes("notes_word_unique") ? "Another word with the same kanji and kana already exists" : null,
   },
   sessionLanguage: "ja",
 };
@@ -114,10 +115,26 @@ export const DE_SCHEMA: LanguageSchema = {
     studySessions: "study_sessions",
   },
   notes: {
-    faceColumns: ["lemma", "lemma_fold", "lemma_phon", "form_key", "article", "plural", "pos", "verb_forms", "separable", "meaning", "front", "back"],
+    faceColumns: [
+      "lemma",
+      "lemma_fold",
+      "lemma_phon",
+      "form_key",
+      "article",
+      "plural",
+      "pos",
+      "verb_forms",
+      "separable",
+      "meaning",
+      "front",
+      "back",
+    ],
     summaryColumns: ["lemma", "article", "meaning", "front"],
     summaryFaces: deFaces,
-    uniqueReason: (msg) => (msg.includes("form_key") || msg.includes("de_notes_word_form") ? "Another German word with the same article and lemma already exists" : null),
+    uniqueReason: (msg) =>
+      msg.includes("form_key") || msg.includes("de_notes_word_form")
+        ? "Another German word with the same article and lemma already exists"
+        : null,
   },
   sessionLanguage: "de",
   reviewParts: true,
@@ -139,11 +156,26 @@ export const EN_SCHEMA: LanguageSchema = {
     studySessions: "study_sessions",
   },
   notes: {
-    faceColumns: ["word", "word_fold", "word_phon", "form_key", "pos", "ipa", "verb_forms", "particle", "variants", "meaning", "front", "back"],
+    faceColumns: [
+      "word",
+      "word_fold",
+      "word_phon",
+      "form_key",
+      "pos",
+      "ipa",
+      "verb_forms",
+      "particle",
+      "variants",
+      "meaning",
+      "front",
+      "back",
+    ],
     summaryColumns: ["word", "pos", "meaning", "front"],
     summaryFaces: enFaces,
     uniqueReason: (msg) =>
-      msg.includes("form_key") || msg.includes("en_notes_word_form") ? "Another English word with the same spelling and part of speech already exists" : null,
+      msg.includes("form_key") || msg.includes("en_notes_word_form")
+        ? "Another English word with the same spelling and part of speech already exists"
+        : null,
   },
   sessionLanguage: "en",
   reviewParts: true,

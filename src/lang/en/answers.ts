@@ -27,9 +27,15 @@ export function acceptedAnswersEn(note: EnNote, askFace: "en" | "meaning"): stri
 }
 
 function formAlternatives(form: string): string[] {
-  const f = form.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  const f = form
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!f) return [];
-  const alts = f.split("/").map((x) => x.trim()).filter(Boolean);
+  const alts = f
+    .split("/")
+    .map((x) => x.trim())
+    .filter(Boolean);
   return alts.length > 1 ? [...alts, f.replace(/\s*\/\s*/g, "/")] : alts;
 }
 
@@ -37,7 +43,10 @@ function formAlternatives(form: string): string[] {
 export function answerPartsEn(note: EnNote): AnswerPartEn[] {
   const vf = note.verb_forms?.trim();
   if (!vf) return [];
-  const forms = vf.split(",").map((x) => x.trim()).filter(Boolean);
+  const forms = vf
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
   if (!forms.length) return [];
   const word = [note.word, ...(note.variants ?? [])].flatMap((w) => [w, `to ${w}`]);
   return [
@@ -112,7 +121,10 @@ function compareWord(given: string, expecteds: string[], fuzzy: boolean): WordMa
 
 // ---- parsing a typed/spoken verb answer ------------------------------------------------
 
-function parseVerbAnswer(answer: string, wordTokens: number): { word: string; past: string | null; participle: string | null } {
+function parseVerbAnswer(
+  answer: string,
+  wordTokens: number,
+): { word: string; past: string | null; participle: string | null } {
   const s = answer.normalize("NFC").replace(/\s+/g, " ").trim();
   let segs = s.split(/\s*[,;→]\s*|\s*[–—]\s*|\s+-\s+|\s*->\s*/).filter(Boolean);
   if (segs.length < 2) {
@@ -127,7 +139,8 @@ function parseVerbAnswer(answer: string, wordTokens: number): { word: string; pa
 // ---- main ---------------------------------------------------------------------
 
 export function checkAnswerEn(face: "en" | "meaning", answer: string, accept: string[], opts: CheckOptsEn): VerdictEn {
-  if (!answer.trim() || (accept.length === 0 && !opts.parts?.length)) return { correct: false, close: false, warnings: [] };
+  if (!answer.trim() || (accept.length === 0 && !opts.parts?.length))
+    return { correct: false, close: false, warnings: [] };
   const lenient = opts.spelling === "lenient";
 
   if (face === "meaning") {

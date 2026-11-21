@@ -45,7 +45,6 @@ export async function checkLogin(env: Env, request: Request, email: string, pass
   return { userId: user.id };
 }
 
-
 /** A form field as a string; missing fields and file uploads count as "". */
 export function formString(form: FormData, key: string): string {
   const v = form.get(key);

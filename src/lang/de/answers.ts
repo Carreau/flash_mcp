@@ -13,7 +13,11 @@ function meaningParts(m: string): string[] {
     if (t && !out.includes(t)) out.push(t);
   };
   const strip = (v: string) =>
-    v.replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/\s+([,;])/g, "$1").replace(/\s{2,}/g, " ").trim();
+    v
+      .replace(/\([^)]*\)|（[^）]*）/g, " ")
+      .replace(/\s+([,;])/g, "$1")
+      .replace(/\s{2,}/g, " ")
+      .trim();
   const parts = m.split(/[,;、；]/);
   if (parts.length > 1) parts.forEach(add);
   add(strip(m));
@@ -77,7 +81,11 @@ const FOLD_PAIRS: [string, string][] = [
 ];
 
 function foldWarnings(given: string, expected: string): string[] {
-  const squash = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\s-]+/g, "");
+  const squash = (s: string) =>
+    s
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/[\s-]+/g, "");
   const g = squash(given);
   const e = squash(expected);
   const out: string[] = [];
@@ -130,7 +138,10 @@ function parseNounAnswer(answer: string): ParsedAnswer {
   const s = answer.normalize("NFC").replace(/\s+/g, " ").trim();
   let first = s;
   let plural: string | null = null;
-  const comma = s.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+  const comma = s
+    .split(/[,;]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
   if (comma.length > 1) {
     first = comma[0]!;
     plural = comma.slice(1).join(", ");
@@ -166,7 +177,8 @@ export interface CheckOptsDe {
 }
 
 export function checkAnswerDe(face: string, answer: string, accept: string[], opts: CheckOptsDe): VerdictDe {
-  if (!answer.trim() || (accept.length === 0 && !opts.parts?.length)) return { correct: false, close: false, warnings: [] };
+  if (!answer.trim() || (accept.length === 0 && !opts.parts?.length))
+    return { correct: false, close: false, warnings: [] };
 
   if (face === "meaning") {
     const v = checkAnswer("meaning", answer, accept);

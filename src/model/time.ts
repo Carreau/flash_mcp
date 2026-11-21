@@ -32,7 +32,11 @@ export function isValidTz(tz: string): boolean {
 }
 
 function parts(ms: number, tz: string) {
-  const p = Object.fromEntries(formatter(tz).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(
+    formatter(tz)
+      .formatToParts(new Date(ms))
+      .map((x) => [x.type, x.value]),
+  );
   return { y: +p.year!, mo: +p.month!, d: +p.day!, h: +p.hour! % 24, mi: +p.minute!, s: +p.second! };
 }
 
@@ -84,7 +88,8 @@ export function addLocalTimes<T>(data: T, tz: string): T {
       const out: Record<string, unknown> = {};
       for (const [k, x] of Object.entries(v)) {
         out[k] = walk(x);
-        if (typeof x === "string" && ISO_RE.test(x) && !(`${k}_local` in v)) out[`${k}_local`] = formatLocal(Date.parse(x), tz);
+        if (typeof x === "string" && ISO_RE.test(x) && !(`${k}_local` in v))
+          out[`${k}_local`] = formatLocal(Date.parse(x), tz);
       }
       return out;
     }

@@ -34,6 +34,7 @@ Furigana: write `{今日|きょう}` in front, back, notes, trap or `extra.examp
 the reading of the single word note with that kanji face (otherwise it's reported in
 `furigana_problems`). A reading is hidden once the word's kanji>kana card is in review with
 stability ≥ `furigana_known_days` (default 7).
+
 - Decks: `list_decks`, `create_deck`, `update_deck` (default directions, optionally applied to
   existing notes).
 
@@ -80,8 +81,8 @@ Japanese is `…/mcp/ja`, German is `…/mcp/de`, English (for French speakers: 
    `https://flash-mcp.<your-subdomain>.workers.dev/mcp/ja`. Leave the advanced OAuth client ID
    and secret empty. Repeat with `…/mcp/de` for German or `…/mcp/en` for English.
 3. Click **Connect**. Our login page opens. Sign in with the email and password from step 4.
-4. In a chat, enable the connector and try *"quiz me on my due Japanese cards"* or
-   *"add 犬 いぬ dog to my Japanese deck"*.
+4. In a chat, enable the connector and try _"quiz me on my due Japanese cards"_ or
+   _"add 犬 いぬ dog to my Japanese deck"_.
 
 Claude stays connected through refresh tokens. A login expires after 90 days without use.
 

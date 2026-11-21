@@ -3,7 +3,11 @@
 const COOKIE = "__Host-flash_session";
 const TTL_MS = 30 * 86_400_000;
 
-const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64url = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 
 async function sha256(s: string) {
   return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
@@ -46,6 +50,9 @@ export async function sessionUser(env: Env, request: Request): Promise<{ userId:
 
 export async function destroySession(env: Env, request: Request): Promise<string> {
   const token = readCookie(request, COOKIE);
-  if (token) await env.DB.prepare(`DELETE FROM web_sessions WHERE token_hash = ?`).bind(await sha256(token)).run();
+  if (token)
+    await env.DB.prepare(`DELETE FROM web_sessions WHERE token_hash = ?`)
+      .bind(await sha256(token))
+      .run();
   return `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
 }

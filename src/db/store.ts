@@ -15,7 +15,17 @@ import {
   planCards,
 } from "../model/directions";
 import { csvObjects, splitTags } from "../model/csv";
-import { badReadings, bareBases, displayText, fillReadings, hasMarkup, plainText, rubySpans, spanBases, type RubySpan } from "../model/furigana";
+import {
+  badReadings,
+  bareBases,
+  displayText,
+  fillReadings,
+  hasMarkup,
+  plainText,
+  rubySpans,
+  spanBases,
+  type RubySpan,
+} from "../model/furigana";
 import { NoteIndex, lookupKeys, normJa } from "../model/match";
 import {
   RATINGS,
@@ -187,12 +197,22 @@ export interface BulkRow {
 
 /** kanji/kana are stored NFKC-normalised (half-width kana, compatibility kanji). */
 const cleanJa = (v: string | null | undefined) => clean(v)?.normalize("NFKC") ?? null;
-const wordKey = (kanji: string | null | undefined, kana: string | null | undefined) => `${normJa(kanji)}\t${normJa(kana)}`;
+const wordKey = (kanji: string | null | undefined, kana: string | null | undefined) =>
+  `${normJa(kanji)}\t${normJa(kana)}`;
 /** Basic notes compare without furigana markup: {今日|きょう}は == 今日は. */
 const basicKey = (front: string | null | undefined, back: string | null | undefined) =>
   `${normJa(front == null ? front : plainText(front))}\t${normJa(back == null ? back : plainText(back))}`;
 
-function brief(n: { id: string; type: NoteType; kanji: string | null; kana: string | null; meaning: string | null; front: string | null; back?: string | null; deck_name?: string }) {
+function brief(n: {
+  id: string;
+  type: NoteType;
+  kanji: string | null;
+  kana: string | null;
+  meaning: string | null;
+  front: string | null;
+  back?: string | null;
+  deck_name?: string;
+}) {
   return n.type === "word"
     ? { note_id: n.id, kanji: n.kanji, kana: n.kana, meaning: n.meaning, deck: n.deck_name }
     : { note_id: n.id, front: n.front, back: n.back ?? null, deck: n.deck_name };
@@ -211,7 +231,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   // ---------- settings ----------
 
   async getSettings(): Promise<Settings> {
-    const row = await this.db.prepare(`SELECT settings FROM user_settings WHERE user_id = ?`).bind(this.userId).first<{ settings: string }>();
+    const row = await this.db
+      .prepare(`SELECT settings FROM user_settings WHERE user_id = ?`)
+      .bind(this.userId)
+      .first<{ settings: string }>();
     return { ...DEFAULT_SETTINGS, ...parseJson<Partial<Settings>>(row?.settings ?? null, {}) };
   }
 
@@ -220,7 +243,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const next: Settings = { ...cur };
     if (patch.furigana_known_days !== undefined) {
       const d = Number(patch.furigana_known_days);
-      if (!Number.isFinite(d) || d < 0 || d > 3650) throw new UserError("furigana_known_days must be between 0 and 3650");
+      if (!Number.isFinite(d) || d < 0 || d > 3650)
+        throw new UserError("furigana_known_days must be between 0 and 3650");
       next.furigana_known_days = d;
     }
     await this.db
@@ -260,7 +284,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           if (typeof ex[k] === "string") out.push({ obj: ex, key: k, label: `extra.${k}` });
           else if (Array.isArray(ex[k])) {
             ex[k] = [...(ex[k] as unknown[])];
-            (ex[k] as unknown[]).forEach((v, i) => typeof v === "string" && out.push({ obj: ex[k] as never, key: String(i), label: `extra.${k}[${i}]` }));
+            (ex[k] as unknown[]).forEach(
+              (v, i) =>
+                typeof v === "string" && out.push({ obj: ex[k] as never, key: String(i), label: `extra.${k}[${i}]` }),
+            );
           }
         }
       }
@@ -269,17 +296,29 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const problems: FuriganaProblem[][] = copies.map(() => []);
     const bases = new Set<string>();
     locs.flat().forEach((l) => bareBases(l.obj[l.key] as string).forEach((b) => bases.add(b)));
-    const byKanji = new Map<string, { note_id: string; kanji: string | null; kana: string | null; meaning: string | null }[]>();
+    const byKanji = new Map<
+      string,
+      { note_id: string; kanji: string | null; kana: string | null; meaning: string | null }[]
+    >();
     if (bases.size) {
       const { results } = await this.db
-        .prepare(`SELECT id, kanji, kana, meaning FROM notes WHERE user_id = ? AND type = 'word' AND kanji IN (SELECT value FROM json_each(?))`)
+        .prepare(
+          `SELECT id, kanji, kana, meaning FROM notes WHERE user_id = ? AND type = 'word' AND kanji IN (SELECT value FROM json_each(?))`,
+        )
         .bind(this.userId, JSON.stringify([...bases]))
         .all<{ id: string; kanji: string; kana: string; meaning: string }>();
-      for (const r of results) byKanji.set(r.kanji, [...(byKanji.get(r.kanji) ?? []), { note_id: r.id, kanji: r.kanji, kana: r.kana, meaning: r.meaning }]);
+      for (const r of results)
+        byKanji.set(r.kanji, [
+          ...(byKanji.get(r.kanji) ?? []),
+          { note_id: r.id, kanji: r.kanji, kana: r.kana, meaning: r.meaning },
+        ]);
       for (const p of pending) {
         const k = cleanJa(p.kanji);
         if (!k || !bases.has(k) || (byKanji.get(k) ?? []).some((x) => x.kana === cleanJa(p.kana))) continue;
-        byKanji.set(k, [...(byKanji.get(k) ?? []), { note_id: "(added in this call)", kanji: k, kana: cleanJa(p.kana), meaning: null }]);
+        byKanji.set(k, [
+          ...(byKanji.get(k) ?? []),
+          { note_id: "(added in this call)", kanji: k, kana: cleanJa(p.kana), meaning: null },
+        ]);
       }
     }
     const readings = new Map<string, string>();
@@ -292,12 +331,28 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           const cands = byKanji.get(b) ?? [];
           problems[i]!.push(
             cands.length
-              ? { field: l.label, text: b, status: "ambiguous", reason: `several words are written ${b}; give the reading: {${b}|…}`, candidates: cands }
-              : { field: l.label, text: b, status: "no_word", reason: `no word note with kanji ${b}; give the reading: {${b}|…} (kept without furigana)` },
+              ? {
+                  field: l.label,
+                  text: b,
+                  status: "ambiguous",
+                  reason: `several words are written ${b}; give the reading: {${b}|…}`,
+                  candidates: cands,
+                }
+              : {
+                  field: l.label,
+                  text: b,
+                  status: "no_word",
+                  reason: `no word note with kanji ${b}; give the reading: {${b}|…} (kept without furigana)`,
+                },
           );
         }
         for (const bad of badReadings(text)) {
-          problems[i]!.push({ field: l.label, text: `{${bad.base}|${bad.reading}}`, status: "reading_not_kana", reason: "the reading should be kana (stored as written)" });
+          problems[i]!.push({
+            field: l.label,
+            text: `{${bad.base}|${bad.reading}}`,
+            status: "reading_not_kana",
+            reason: "the reading should be kana (stored as written)",
+          });
         }
         if (bareBases(text).length) l.obj[l.key] = fillReadings(text, readings);
       }
@@ -349,7 +404,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         `INSERT INTO decks (id, user_id, name, description, default_directions, created_at)
          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
       )
-      .bind(id, this.userId, name, description ?? null, defaultDirections ? JSON.stringify(defaultDirections) : null, this.clock())
+      .bind(
+        id,
+        this.userId,
+        name,
+        description ?? null,
+        defaultDirections ? JSON.stringify(defaultDirections) : null,
+        this.clock(),
+      )
       .run();
     return this.getDeck(name);
   }
@@ -382,7 +444,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           this.userId,
         ),
     );
-    let applied: { word_notes: number; cards_created: number; cards_suspended: number; cards_reactivated: number } | null = null;
+    let applied: {
+      word_notes: number;
+      cards_created: number;
+      cards_suspended: number;
+      cards_reactivated: number;
+    } | null = null;
     if (opts.apply_to_existing) {
       const enabled = [...(opts.default_directions ?? deck.default_directions ?? DEFAULT_WORD_DIRECTIONS)];
       const [notes, cards] = await Promise.all([
@@ -442,7 +509,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const onConflict = opts.on_conflict ?? "skip";
     const existing = await this.existingWords(words);
     const merge = onConflict === "merge" ? await this.mergeContext(parsed.map((p) => p.kana)) : undefined;
-    const out = this.planWords(w, parsed.map((p) => ({ ...p, deck })), existing, onConflict, merge);
+    const out = this.planWords(
+      w,
+      parsed.map((p) => ({ ...p, deck })),
+      existing,
+      onConflict,
+      merge,
+    );
     await this.commit(w);
     // note_id is null only for status "ambiguous" (on_conflict merge).
     return out.map(({ planned: _, ...r }, i) => ({
@@ -505,14 +578,28 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
    */
   private planWords(
     w: Writes,
-    items: { deck: DeckInfo; input: WordInput; kanji: string | null; kana: string; meaning: string; key: string; schedule?: SchedState | null }[],
+    items: {
+      deck: DeckInfo;
+      input: WordInput;
+      kanji: string | null;
+      kana: string;
+      meaning: string;
+      key: string;
+      schedule?: SchedState | null;
+    }[],
     existing: Map<string, { id: string; planned?: boolean }>,
     onConflict: OnConflict,
     merge?: MergeContext,
   ) {
     const out: {
-      note_id: string | null; kanji: string | null; kana: string; status: "created" | "exists" | "updated" | "merged" | "ambiguous"; cards: Direction[];
-      merged_into?: ReturnType<typeof brief>; meaning_kept?: string | null; candidates?: ReturnType<typeof brief>[];
+      note_id: string | null;
+      kanji: string | null;
+      kana: string;
+      status: "created" | "exists" | "updated" | "merged" | "ambiguous";
+      cards: Direction[];
+      merged_into?: ReturnType<typeof brief>;
+      meaning_kept?: string | null;
+      candidates?: ReturnType<typeof brief>[];
       planned?: { insert: NoteInsert; cardIds: Map<Direction, string>; deck: DeckInfo };
     }[] = [];
     for (const it of items) {
@@ -522,14 +609,24 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         if (!target && !it.kanji) {
           const m = merge.index.matchWord({ kana: it.kana });
           if (m.status === "ambiguous") {
-            out.push({ note_id: null, kanji: it.kanji, kana: it.kana, status: "ambiguous", cards: [], candidates: dedupe(m.candidates.map(brief)) });
+            out.push({
+              note_id: null,
+              kanji: it.kanji,
+              kana: it.kana,
+              status: "ambiguous",
+              cards: [],
+              candidates: dedupe(m.candidates.map(brief)),
+            });
             continue;
           }
           if (m.status === "found") target = m.note;
         }
         if (target) {
-          const requested = this.wordDirections(it.input.directions ?? it.deck.default_directions ?? DEFAULT_WORD_DIRECTIONS);
-          const enabled = merge.enabled.get(target.id) ?? new Set(parseJson<Direction[]>(target.enabled_directions, []));
+          const requested = this.wordDirections(
+            it.input.directions ?? it.deck.default_directions ?? DEFAULT_WORD_DIRECTIONS,
+          );
+          const enabled =
+            merge.enabled.get(target.id) ?? new Set(parseJson<Direction[]>(target.enabled_directions, []));
           requested.forEach((d) => enabled.add(d));
           merge.enabled.set(target.id, enabled);
           const list = [...enabled];
@@ -541,13 +638,27 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           const cards = merge.cards.get(target.id) ?? [];
           const plan = this.planReconcile(w, target, list, cards);
           // Later items merging into the same note see these cards as existing.
-          for (const d of plan.create) cards.push({ ...emptyState(this.clock()), id: "", note_id: target.id, direction: d, suspended: 0, created_at: this.clock() });
+          for (const d of plan.create)
+            cards.push({
+              ...emptyState(this.clock()),
+              id: "",
+              note_id: target.id,
+              direction: d,
+              suspended: 0,
+              created_at: this.clock(),
+            });
           for (const c of cards) if (plan.activate.includes(c.direction)) c.suspended = 0;
           merge.cards.set(target.id, cards);
           out.push({
-            note_id: target.id, kanji: it.kanji, kana: it.kana, status: "merged", cards: [...plan.create, ...plan.activate],
+            note_id: target.id,
+            kanji: it.kanji,
+            kana: it.kana,
+            status: "merged",
+            cards: [...plan.create, ...plan.activate],
             merged_into: brief(target),
-            ...(normMeaningLoose(target.meaning) !== normMeaningLoose(it.meaning) ? { meaning_kept: target.meaning } : {}),
+            ...(normMeaningLoose(target.meaning) !== normMeaningLoose(it.meaning)
+              ? { meaning_kept: target.meaning }
+              : {}),
           });
           continue;
         }
@@ -567,9 +678,22 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         continue;
       }
       const enabled = this.wordDirections(it.input.directions ?? it.deck.default_directions ?? DEFAULT_WORD_DIRECTIONS);
-      const n = this.planNewNote(w, it.deck, { type: "word", kanji: it.kanji, kana: it.kana, meaning: it.meaning }, enabled, { ...it.input, schedule: it.schedule });
+      const n = this.planNewNote(
+        w,
+        it.deck,
+        { type: "word", kanji: it.kanji, kana: it.kana, meaning: it.meaning },
+        enabled,
+        { ...it.input, schedule: it.schedule },
+      );
       existing.set(it.key, { id: n.insert.id, planned: true });
-      out.push({ note_id: n.insert.id, kanji: it.kanji, kana: it.kana, status: "created", cards: [...n.cardIds.keys()], planned: { ...n, deck: it.deck } });
+      out.push({
+        note_id: n.insert.id,
+        kanji: it.kanji,
+        kana: it.kana,
+        status: "created",
+        cards: [...n.cardIds.keys()],
+        planned: { ...n, deck: it.deck },
+      });
     }
     return out;
   }
@@ -586,9 +710,15 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const w = this.writes();
     const deck = this.deckResolver(w, await this.loadDecks())(deckName);
     const existing = await this.existingBasics(parsed);
-    const out = this.planBasics(w, parsed.map((p) => ({ ...p, deck })), existing);
+    const out = this.planBasics(
+      w,
+      parsed.map((p) => ({ ...p, deck })),
+      existing,
+    );
     await this.commit(w);
-    return out.map(({ planned: _, ...r }, i) => (furi.problems[i]!.length ? { ...r, furigana_problems: furi.problems[i] } : r));
+    return out.map(({ planned: _, ...r }, i) =>
+      furi.problems[i]!.length ? { ...r, furigana_problems: furi.problems[i] } : r,
+    );
   }
 
   private parseBasic(b: BasicInput, tz?: string) {
@@ -599,7 +729,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     return { input: b, front, back, key: basicKey(front, back), schedule };
   }
 
-  private async existingBasics(items: ReadonlyArray<{ front: string; back: string; input: { external_id?: string | null } }>) {
+  private async existingBasics(
+    items: ReadonlyArray<{ front: string; back: string; input: { external_id?: string | null } }>,
+  ) {
     const map = new Map<string, { id: string }>();
     if (!items.length) return map;
     // Marked-up notes ({今日|きょう}) are compared without markup, so they are all read.
@@ -626,25 +758,48 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   private planBasics(
     w: Writes,
-    items: { deck: DeckInfo; input: BasicInput; front: string; back: string; key: string; schedule?: SchedState | null; directions?: Direction[] }[],
+    items: {
+      deck: DeckInfo;
+      input: BasicInput;
+      front: string;
+      back: string;
+      key: string;
+      schedule?: SchedState | null;
+      directions?: Direction[];
+    }[],
     existing: Map<string, { id: string }>,
   ) {
     const out: {
-      note_id: string; front: string; status: "created" | "exists"; cards: Direction[];
+      note_id: string;
+      front: string;
+      status: "created" | "exists";
+      cards: Direction[];
       planned?: { insert: NoteInsert; cardIds: Map<Direction, string>; deck: DeckInfo };
     }[] = [];
     for (const it of items) {
-      const ex = existing.get(it.key) ?? (it.input.external_id ? existing.get(`ext:${it.input.external_id}`) : undefined);
+      const ex =
+        existing.get(it.key) ?? (it.input.external_id ? existing.get(`ext:${it.input.external_id}`) : undefined);
       if (ex) {
         out.push({ note_id: ex.id, front: it.front, status: "exists", cards: [] });
         continue;
       }
       const enabled: Direction[] = it.directions?.length
         ? it.directions
-        : it.input.reversible ? ["front>back", "back>front"] : [...DEFAULT_BASIC_DIRECTIONS];
-      const n = this.planNewNote(w, it.deck, { type: "basic", front: it.front, back: it.back }, enabled, { ...it.input, schedule: it.schedule });
+        : it.input.reversible
+          ? ["front>back", "back>front"]
+          : [...DEFAULT_BASIC_DIRECTIONS];
+      const n = this.planNewNote(w, it.deck, { type: "basic", front: it.front, back: it.back }, enabled, {
+        ...it.input,
+        schedule: it.schedule,
+      });
       existing.set(it.key, { id: n.insert.id });
-      out.push({ note_id: n.insert.id, front: it.front, status: "created", cards: [...n.cardIds.keys()], planned: { ...n, deck: it.deck } });
+      out.push({
+        note_id: n.insert.id,
+        front: it.front,
+        status: "created",
+        cards: [...n.cardIds.keys()],
+        planned: { ...n, deck: it.deck },
+      });
     }
     return out;
   }
@@ -652,9 +807,23 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   private planNewNote(
     w: Writes,
     deck: DeckInfo,
-    faces: { type: NoteType; kanji?: string | null; kana?: string | null; meaning?: string | null; front?: string | null; back?: string | null },
+    faces: {
+      type: NoteType;
+      kanji?: string | null;
+      kana?: string | null;
+      meaning?: string | null;
+      front?: string | null;
+      back?: string | null;
+    },
     enabled: Direction[],
-    rest: { notes?: string | null; tags?: string[]; extra?: Record<string, unknown> | null; external_id?: string | null; trap?: string | null; schedule?: SchedState | ScheduleInput | null },
+    rest: {
+      notes?: string | null;
+      tags?: string[];
+      extra?: Record<string, unknown> | null;
+      external_id?: string | null;
+      trap?: string | null;
+      schedule?: SchedState | ScheduleInput | null;
+    },
   ) {
     const insert: NoteInsert = {
       id: this.id(),
@@ -675,7 +844,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     w.addTags(insert.id, rest.tags);
     const cardIds = new Map<Direction, string>();
     // Only a validated state (parseSchedule) is used; raw input schedules are ignored here.
-    const sched = rest.schedule && "elapsed_days" in rest.schedule ? (rest.schedule) : null;
+    const sched = rest.schedule && "elapsed_days" in rest.schedule ? rest.schedule : null;
     for (const d of planCards(faces, enabled, []).create) {
       const cid = this.id();
       cardIds.set(d, cid);
@@ -686,8 +855,17 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   }
 
   /** Create/suspend/reactivate cards (in `w`) so they match the note's faces and enabled directions. */
-  private planReconcile(w: Writes, note: Parameters<typeof planCards>[0] & { id: string }, enabled: Direction[], existing: CardRow[]) {
-    const plan = planCards(note, enabled, existing.map((c) => ({ direction: c.direction, suspended: !!c.suspended })));
+  private planReconcile(
+    w: Writes,
+    note: Parameters<typeof planCards>[0] & { id: string },
+    enabled: Direction[],
+    existing: CardRow[],
+  ) {
+    const plan = planCards(
+      note,
+      enabled,
+      existing.map((c) => ({ direction: c.direction, suspended: !!c.suspended })),
+    );
     const byDir = new Map(existing.map((c) => [c.direction, c.id]));
     for (const d of plan.create) w.cards.push([this.id(), note.id, d]);
     for (const d of plan.activate) w.cardFlags.push([byDir.get(d)!, 0]);
@@ -719,7 +897,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   /** Create/suspend/reactivate cards so they match the note's faces and enabled directions. */
   private async reconcile(note: NoteRow) {
     const w = this.writes();
-    const plan = this.planReconcile(w, note, parseJson<Direction[]>(note.enabled_directions, []), await this.cardsOf(note.id));
+    const plan = this.planReconcile(
+      w,
+      note,
+      parseJson<Direction[]>(note.enabled_directions, []),
+      await this.cardsOf(note.id),
+    );
     await this.commit(w);
     return plan;
   }
@@ -731,7 +914,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       this.db.prepare(`SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag`).bind(noteId).all<{ tag: string }>(),
       this.db.prepare(`SELECT name FROM decks WHERE id = ?`).bind(n.deck_id).first<{ name: string }>(),
     ]);
-    return this.presentNote(n, deck?.name ?? null, tags.results.map((t) => t.tag), cards);
+    return this.presentNote(
+      n,
+      deck?.name ?? null,
+      tags.results.map((t) => t.tag),
+      cards,
+    );
   }
 
   /** Several notes in the given order, presented like getNote (3 queries). */
@@ -750,7 +938,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       .filter((id) => byId.has(id))
       .map((id) => {
         const n = byId.get(id)!;
-        return this.presentNote(n, n.deck_name, (tagsBy.get(id) ?? []).map((t) => t.tag), cards.get(id) ?? []);
+        return this.presentNote(
+          n,
+          n.deck_name,
+          (tagsBy.get(id) ?? []).map((t) => t.tag),
+          cards.get(id) ?? [],
+        );
       });
   }
 
@@ -834,8 +1027,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       if ("trap" in u && u.trap !== undefined) upd.trap = clean(u.trap);
       // `extra` replaces the stored extra; `accept` sets extra.alt_backs (merged, or inside the new extra).
       const alts = u.accept ? u.accept.map((a) => String(a).trim()).filter(Boolean) : null;
-      if (alts && n.type !== "basic") throw new UserError("accept is for basic notes (words use extra.alt_meanings / alt_kana)");
-      if ("extra" in u && u.extra !== undefined) upd.extra = u.extra || alts ? JSON.stringify({ ...(u.extra ?? {}), ...(alts ? { alt_backs: alts } : {}) }) : null;
+      if (alts && n.type !== "basic")
+        throw new UserError("accept is for basic notes (words use extra.alt_meanings / alt_kana)");
+      if ("extra" in u && u.extra !== undefined)
+        upd.extra =
+          u.extra || alts ? JSON.stringify({ ...(u.extra ?? {}), ...(alts ? { alt_backs: alts } : {}) }) : null;
       else if (alts) upd.extra_merge = JSON.stringify({ alt_backs: alts });
       if (u.deck) upd.deck_id = deckFor(u.deck).id;
       w.patchNote(upd);
@@ -881,7 +1077,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /** Delete several notes (cascades to cards, tags, history); reports what was deleted. */
   async deleteNotes(noteIds: string[], opts: { confirm?: boolean } = {}) {
-    if (opts.confirm !== true) throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
+    if (opts.confirm !== true)
+      throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
     if (!noteIds.length) throw new UserError("Give note_ids");
     if (noteIds.length > 100) throw new UserError("At most 100 notes per call");
     const ids = [...new Set(noteIds)];
@@ -908,7 +1105,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     };
   }
 
-  async searchNotes(opts: { query?: string; deck?: string; tag?: string; type?: NoteType; limit?: number; offset?: number }) {
+  async searchNotes(opts: {
+    query?: string;
+    deck?: string;
+    tag?: string;
+    type?: NoteType;
+    limit?: number;
+    offset?: number;
+  }) {
     const where = ["n.user_id = ?"];
     const vals: unknown[] = [this.userId];
     if (opts.query) {
@@ -938,7 +1142,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       vals.splice(1, 0, ...Array(n).fill(pat));
     }
     vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
-    const { results } = await this.db.prepare(sql).bind(...vals).all<NoteWithDeck>();
+    const { results } = await this.db
+      .prepare(sql)
+      .bind(...vals)
+      .all<NoteWithDeck>();
     if (!results.length) return [];
     // One JSON parameter instead of an IN list: D1 allows at most 100 bound parameters.
     const ids = JSON.stringify(results.map((r) => r.id));
@@ -979,11 +1186,22 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const cards = await this.cardSummaries(results.map((r) => r.id));
     // deck_only: only notes in that deck can match; otherwise matching is global and the deck
     // only flags deck_mismatch.
-    const index = new NoteIndex(opts.deck_only && opts.deck ? results.filter((n) => n.deck_name === opts.deck) : results);
+    const index = new NoteIndex(
+      opts.deck_only && opts.deck ? results.filter((n) => n.deck_name === opts.deck) : results,
+    );
     type Item = {
-      query: { kanji: string | null; kana: string }; found: boolean; status: string;
-      note_id?: string; kanji?: string | null; kana?: string | null; meaning?: string | null; deck?: string; trap?: string | null;
-      cards?: Record<string, unknown>[]; candidates?: ReturnType<typeof brief>[]; deck_mismatch?: boolean;
+      query: { kanji: string | null; kana: string };
+      found: boolean;
+      status: string;
+      note_id?: string;
+      kanji?: string | null;
+      kana?: string | null;
+      meaning?: string | null;
+      deck?: string;
+      trap?: string | null;
+      cards?: Record<string, unknown>[];
+      candidates?: ReturnType<typeof brief>[];
+      deck_mismatch?: boolean;
     };
     const items = opts.words.map((q): Item => {
       const query = { kanji: q.kanji ?? null, kana: q.kana };
@@ -991,7 +1209,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       if (m.status === "found") {
         const n = m.note;
         return {
-          query, found: true, status: "found", ...brief(n), trap: n.trap, cards: cards.get(n.id) ?? [],
+          query,
+          found: true,
+          status: "found",
+          ...brief(n),
+          trap: n.trap,
+          cards: cards.get(n.id) ?? [],
           // Exists, but in another deck than the one asked for.
           ...(m.deck_mismatch ? { deck_mismatch: true } : {}),
         };
@@ -1003,7 +1226,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         ...(m.candidates.length ? { candidates: dedupe(m.candidates.map(brief)) } : {}),
       };
     });
-    return { found: items.filter((i) => i.found).length, not_found: items.filter((i) => !i.found).length, words: items };
+    return {
+      found: items.filter((i) => i.found).length,
+      not_found: items.filter((i) => !i.found).length,
+      words: items,
+    };
   }
 
   // ---------- bulk import ----------
@@ -1030,11 +1257,19 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       const tooLong = (["kanji", "kana", "meaning", "notes", "trap", "front", "back", "deck"] as const).find(
         (k) => typeof r[k] === "string" && r[k].length > FIELD_MAX,
       );
-      if (tooLong) return errors.push({ row, reason: `${tooLong} longer than ${FIELD_MAX} characters`, data: { ...r, [tooLong]: `${r[tooLong]!.slice(0, 50)}…` } });
+      if (tooLong)
+        return errors.push({
+          row,
+          reason: `${tooLong} longer than ${FIELD_MAX} characters`,
+          data: { ...r, [tooLong]: `${r[tooLong]!.slice(0, 50)}…` },
+        });
       const isBasic = !!(clean(r.front) || clean(r.back));
       const dirs = splitTags(r.directions ?? undefined) as Direction[];
-      const badDir = dirs.find((d) => !(ALL_DIRECTIONS as readonly string[]).includes(d) || !isDirectionForType(d, isBasic ? "basic" : "word"));
-      if (badDir) return errors.push({ row, reason: `"${badDir}" is not a ${isBasic ? "basic" : "word"} direction`, data: r });
+      const badDir = dirs.find(
+        (d) => !(ALL_DIRECTIONS as readonly string[]).includes(d) || !isDirectionForType(d, isBasic ? "basic" : "word"),
+      );
+      if (badDir)
+        return errors.push({ row, reason: `"${badDir}" is not a ${isBasic ? "basic" : "word"} direction`, data: r });
       let schedule: SchedState | null = null;
       if (r.schedule) {
         try {
@@ -1046,28 +1281,64 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         }
       }
       if (isBasic) {
-        if (!clean(r.front) || !clean(r.back)) return errors.push({ row, reason: "basic row needs front and back", data: r });
+        if (!clean(r.front) || !clean(r.back))
+          return errors.push({ row, reason: "basic row needs front and back", data: r });
         basics.push({
-          row, deck, directions: dirs.length ? dirs : undefined,
-          input: withAccept({ front: r.front!, back: r.back!, notes: r.notes, tags, trap: r.trap, accept: splitTags(r.accept ?? undefined), schedule: schedule as never }),
+          row,
+          deck,
+          directions: dirs.length ? dirs : undefined,
+          input: withAccept({
+            front: r.front!,
+            back: r.back!,
+            notes: r.notes,
+            tags,
+            trap: r.trap,
+            accept: splitTags(r.accept ?? undefined),
+            schedule: schedule as never,
+          }),
         });
         return;
       }
       if (!clean(r.kana) || !clean(r.meaning)) return errors.push({ row, reason: "needs kana and meaning", data: r });
       words.push({
-        row, deck,
-        input: { kanji: r.kanji, kana: r.kana!, meaning: r.meaning!, notes: r.notes, tags, trap: r.trap, directions: dirs.length ? dirs : undefined, schedule: schedule as never },
+        row,
+        deck,
+        input: {
+          kanji: r.kanji,
+          kana: r.kana!,
+          meaning: r.meaning!,
+          notes: r.notes,
+          tags,
+          trap: r.trap,
+          directions: dirs.length ? dirs : undefined,
+          schedule: schedule as never,
+        },
       });
     });
 
-    const furiW = await this.resolveFurigana(words.map((x) => x.input), words.map((x) => x.input));
-    const furiB = await this.resolveFurigana(basics.map((x) => x.input), words.map((x) => x.input));
+    const furiW = await this.resolveFurigana(
+      words.map((x) => x.input),
+      words.map((x) => x.input),
+    );
+    const furiB = await this.resolveFurigana(
+      basics.map((x) => x.input),
+      words.map((x) => x.input),
+    );
     const w = this.writes();
     const deckFor = this.deckResolver(w, await this.loadDecks());
     const onConflict = opts.on_conflict ?? "skip";
-    const parsedWords = words.map((x, i) => ({ row: x.row, ...this.parseWord(furiW.items[i]!)!, schedule: x.input.schedule as SchedState | null, deck: deckFor(x.deck) }));
+    const parsedWords = words.map((x, i) => ({
+      row: x.row,
+      ...this.parseWord(furiW.items[i]!)!,
+      schedule: x.input.schedule as SchedState | null,
+      deck: deckFor(x.deck),
+    }));
     const parsedBasics = basics.map((x, i) => ({
-      row: x.row, ...this.parseBasic(furiB.items[i]!)!, schedule: x.input.schedule as SchedState | null, directions: x.directions, deck: deckFor(x.deck),
+      row: x.row,
+      ...this.parseBasic(furiB.items[i]!)!,
+      schedule: x.input.schedule as SchedState | null,
+      directions: x.directions,
+      deck: deckFor(x.deck),
     }));
     const [existingW, existingB, merge] = await Promise.all([
       this.existingWords(words.map((x) => x.input)),
@@ -1079,7 +1350,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const statements = await this.commit(w);
     const all = [
       ...wOut.map((o, i) => ({
-        row: parsedWords[i]!.row, note_id: o.note_id, kanji: o.kanji, kana: o.kana, status: o.status,
+        row: parsedWords[i]!.row,
+        note_id: o.note_id,
+        kanji: o.kanji,
+        kana: o.kana,
+        status: o.status,
         ...(o.status === "merged" ? { cards: o.cards, merged_into: o.merged_into } : {}),
         ...(o.candidates ? { candidates: o.candidates } : {}),
       })),
@@ -1130,18 +1405,41 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   }) {
     const now = this.clock();
     const mode = opts.ask_mode ?? "grouped";
-    const due = await this.dueRows<{ kanji: string | null; kana: string | null; meaning: string | null; front: string | null; back: string | null }>(opts, now);
+    const due = await this.dueRows<{
+      kanji: string | null;
+      kana: string | null;
+      meaning: string | null;
+      front: string | null;
+      back: string | null;
+    }>(opts, now);
     const { ahead, results } = due;
     const unknownDecks = await this.unknownDecks(opts.decks);
     const limit = opts.limit ?? 20;
     const newLimit = opts.new_limit ?? 10;
     const byNote = groupBy(results, (r) => r.note_id);
     const items: {
-      note_id: string; type: NoteType; deck: string; faces: Record<string, string | null>;
+      note_id: string;
+      type: NoteType;
+      deck: string;
+      faces: Record<string, string | null>;
       notes: string | null;
-      after_answer: { trap: string | null; notes: string | null; example?: string | null; feedback?: { direction: Direction; feedback: string; rating: string; answer: string | null; reviewed_at: string | null }[] };
-      display?: Record<string, string>; ruby?: Record<string, RubySpan[]>;
-      is_new: boolean; ahead_of_schedule?: boolean; prompts: Prompt[];
+      after_answer: {
+        trap: string | null;
+        notes: string | null;
+        example?: string | null;
+        feedback?: {
+          direction: Direction;
+          feedback: string;
+          rating: string;
+          answer: string | null;
+          reviewed_at: string | null;
+        }[];
+      };
+      display?: Record<string, string>;
+      ruby?: Record<string, RubySpan[]>;
+      is_new: boolean;
+      ahead_of_schedule?: boolean;
+      prompts: Prompt[];
     }[] = [];
     let newCount = 0;
     for (const [noteId, rows] of byNote) {
@@ -1151,7 +1449,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       if (isNew && newCount >= newLimit) continue;
       if (isNew) newCount++;
       const extra = parseJson<Record<string, unknown> | null>(first.extra, null);
-      const prompts = groupPrompts({ ...first, extra }, rows.map((r) => ({ card_id: r.card_id, direction: r.direction })), mode);
+      const prompts = groupPrompts(
+        { ...first, extra },
+        rows.map((r) => ({ card_id: r.card_id, direction: r.direction })),
+        mode,
+      );
       items.push({
         note_id: noteId,
         type: first.type,
@@ -1161,7 +1463,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
             ? { kanji: first.kanji, kana: first.kana, meaning: first.meaning }
             : { front: first.front, back: first.back },
         notes: first.notes,
-        after_answer: { trap: first.trap, notes: first.notes, ...(typeof extra?.example === "string" ? { example: extra.example } : {}) },
+        after_answer: {
+          trap: first.trap,
+          notes: first.notes,
+          ...(typeof extra?.example === "string" ? { example: extra.example } : {}),
+        },
         is_new: isNew,
         ...(ahead && rows.every((r) => r.due > now) ? { ahead_of_schedule: true } : {}),
         // Without all_prompts: every prompt that shows the best face (one in grouped mode,
@@ -1171,13 +1477,23 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }
     // Furigana: display text + ruby spans for every marked-up field.
     const render = await this.furiganaRenderer(
-      items.flatMap((i) => [...Object.values(i.faces), i.after_answer.trap, i.after_answer.notes, i.after_answer.example]),
+      items.flatMap((i) => [
+        ...Object.values(i.faces),
+        i.after_answer.trap,
+        i.after_answer.notes,
+        i.after_answer.example,
+      ]),
     );
     // Teacher feedback from the latest review of each asked card (show after the answer).
     const askedIds = items.flatMap((i) => i.prompts.flatMap((p) => p.ask.map((a) => a.card_id)));
     const fb = await this.latestFeedback(askedIds);
     for (const it of items) {
-      const r = render({ ...it.faces, trap: it.after_answer.trap, notes: it.after_answer.notes, example: it.after_answer.example });
+      const r = render({
+        ...it.faces,
+        trap: it.after_answer.trap,
+        notes: it.after_answer.notes,
+        example: it.after_answer.example,
+      });
       if (r) Object.assign(it, r);
       const ids = new Set(it.prompts.flatMap((p) => p.ask.map((a) => a.card_id)));
       const mine = fb.filter((f) => ids.has(f.card_id));
@@ -1226,8 +1542,23 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
            ${sql} ORDER BY p.answered_at LIMIT ?`,
         )
         .bind(...vals, Math.min(opts.limit ?? 50, 200))
-        .all<NoteRow & { pending_id: string; card_id: string; answer: string | null; answered_at: number; source: string; direction: Direction; state: number; note_id: string; deck_name: string }>(),
-      this.db.prepare(`SELECT COUNT(*) AS n ${sql}`).bind(...vals).first<{ n: number }>(),
+        .all<
+          NoteRow & {
+            pending_id: string;
+            card_id: string;
+            answer: string | null;
+            answered_at: number;
+            source: string;
+            direction: Direction;
+            state: number;
+            note_id: string;
+            deck_name: string;
+          }
+        >(),
+      this.db
+        .prepare(`SELECT COUNT(*) AS n ${sql}`)
+        .bind(...vals)
+        .first<{ n: number }>(),
     ]);
     const render = await this.furiganaRenderer(results.flatMap((r) => [r.front, r.back, r.notes, r.trap]));
     return {
@@ -1235,7 +1566,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       items: results.map((r) => {
         const extra = parseJson<Record<string, unknown> | null>(r.extra, null);
         const [show, ask] = splitDirection(r.direction);
-        const faces = r.type === "word" ? { kanji: r.kanji, kana: r.kana, meaning: r.meaning } : { front: r.front, back: r.back };
+        const faces =
+          r.type === "word" ? { kanji: r.kanji, kana: r.kana, meaning: r.meaning } : { front: r.front, back: r.back };
         return {
           card_id: r.card_id,
           note_id: r.note_id,
@@ -1270,9 +1602,27 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
          ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
       )
       .bind(this.userId, Math.min(opts.limit ?? 30, 100))
-      .all<{ review_id: string; card_id: string; direction: Direction; rating: number; answer: string | null; feedback: string; reviewed_at: number; feedback_seen_at: number | null; note_id: string; type: NoteType; kanji: string | null; kana: string | null; meaning: string | null; front: string | null; back: string | null }>();
+      .all<{
+        review_id: string;
+        card_id: string;
+        direction: Direction;
+        rating: number;
+        answer: string | null;
+        feedback: string;
+        reviewed_at: number;
+        feedback_seen_at: number | null;
+        note_id: string;
+        type: NoteType;
+        kanji: string | null;
+        kana: string | null;
+        meaning: string | null;
+        front: string | null;
+        back: string | null;
+      }>();
     const unseen = await this.db
-      .prepare(`SELECT COUNT(*) AS n FROM review_log WHERE user_id = ? AND feedback IS NOT NULL AND feedback_seen_at IS NULL`)
+      .prepare(
+        `SELECT COUNT(*) AS n FROM review_log WHERE user_id = ? AND feedback IS NOT NULL AND feedback_seen_at IS NULL`,
+      )
       .bind(this.userId)
       .first<{ n: number }>();
     return {
@@ -1282,7 +1632,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         card_id: r.card_id,
         note_id: r.note_id,
         direction: r.direction,
-        faces: r.type === "word" ? { kanji: r.kanji, kana: r.kana, meaning: r.meaning } : { front: r.front, back: r.back },
+        faces:
+          r.type === "word" ? { kanji: r.kanji, kana: r.kana, meaning: r.meaning } : { front: r.front, back: r.back },
         rating: RATING_NAMES[r.rating],
         answer: r.answer,
         feedback: r.feedback,
@@ -1368,7 +1719,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     let addWords = input.add_words ?? [];
     let addBasic = input.add_basic ?? [];
     if (reviews.length > 300) throw new UserError("At most 300 reviews per session_end");
-    if (addWords.length > 200 || addBasic.length > 200) throw new UserError("At most 200 add_words and 200 add_basic per session_end");
+    if (addWords.length > 200 || addBasic.length > 200)
+      throw new UserError("At most 200 add_words and 200 add_basic per session_end");
 
     const { session, requestHash, appending, duplicate } = await this.beginSessionEnd(sessionId, input, input.append);
     if (duplicate) return { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
@@ -1385,16 +1737,19 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         throw new UserError(`reviews[${i}]: ${(e as Error).message}`);
       }
       const kind = r.card_id ? "card" : clean(r.front) ? "basic" : clean(r.kana) ? "word" : null;
-      if (!kind) throw new UserError(`reviews[${i}]: give card_id, kana (+kanji) for a word, or front for a basic note`);
+      if (!kind)
+        throw new UserError(`reviews[${i}]: give card_id, kana (+kanji) for a word, or front for a basic note`);
       let direction = r.direction;
       if (direction) this.checkDirection(direction);
       if (kind === "word") {
         if (!direction) throw new UserError(`reviews[${i}]: direction is required for a word (e.g. "kanji>kana")`);
-        if (!isDirectionForType(direction, "word")) throw new UserError(`reviews[${i}]: ${direction} is not a word direction`);
+        if (!isDirectionForType(direction, "word"))
+          throw new UserError(`reviews[${i}]: ${direction} is not a word direction`);
       }
       if (kind === "basic") {
         direction ??= "front>back";
-        if (!isDirectionForType(direction, "basic")) throw new UserError(`reviews[${i}]: ${direction} is not a basic direction`);
+        if (!isDirectionForType(direction, "basic"))
+          throw new UserError(`reviews[${i}]: ${direction} is not a basic direction`);
       }
       return { i, r, rating, at, timeGiven: r.reviewed_at != null && r.reviewed_at !== "", kind, direction };
     });
@@ -1409,7 +1764,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const [furiW, furiB, furiR] = await Promise.all([
       this.resolveFurigana(addWords, newWords),
       this.resolveFurigana(addBasic.map(withAccept), newWords),
-      this.resolveFurigana(reviews.map((r) => ({ back: r.back, notes: r.notes, trap: r.trap })), newWords),
+      this.resolveFurigana(
+        reviews.map((r) => ({ back: r.back, notes: r.notes, trap: r.trap })),
+        newWords,
+      ),
     ]);
     addWords = furiW.items;
     addBasic = furiB.items;
@@ -1426,7 +1784,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const deckFor = this.deckResolver(w, decks);
     const sessionDecks = parseJson<string[] | null>(session.decks, null);
     const defaultDeckName =
-      clean(input.deck) ?? (sessionDecks?.length === 1 ? sessionDecks[0]! : decks.size === 1 ? [...decks.keys()][0]! : null);
+      clean(input.deck) ??
+      (sessionDecks?.length === 1 ? sessionDecks[0]! : decks.size === 1 ? [...decks.keys()][0]! : null);
     const needDeck = (name: string | null, what: string) => {
       const n = name ?? defaultDeckName;
       if (!n) throw new UserError(`${what}: no deck given (set deck on the entry or session_end.deck)`);
@@ -1473,18 +1832,38 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const index = new NoteIndex<NoteWithDeck>(notes.values());
     // Backstop for creation: existence is checked per user (like the unique index), never per deck.
     const globalKeys = new Map<string, NoteWithDeck>();
-    const keyOf = (n: NoteRow) => (n.type === "word" ? `w:${wordKey(n.kanji, n.kana)}` : `b:${basicKey(n.front, n.back)}`);
+    const keyOf = (n: NoteRow) =>
+      n.type === "word" ? `w:${wordKey(n.kanji, n.kana)}` : `b:${basicKey(n.front, n.back)}`;
     for (const n of notes.values()) globalKeys.set(keyOf(n), n);
-    const createdNotes: { note_id: string; deck: string; via: string; kanji?: string | null; kana?: string | null; meaning?: string | null; front?: string | null; cards: Direction[] }[] = [];
+    const createdNotes: {
+      note_id: string;
+      deck: string;
+      via: string;
+      kanji?: string | null;
+      kana?: string | null;
+      meaning?: string | null;
+      front?: string | null;
+      cards: Direction[];
+    }[] = [];
     const plannedInserts = new Map<string, NoteInsert>();
-    const registerPlanned = (p: { insert: NoteInsert; cardIds: Map<Direction, string>; deck: DeckInfo }, via: string) => {
+    const registerPlanned = (
+      p: { insert: NoteInsert; cardIds: Map<Direction, string>; deck: DeckInfo },
+      via: string,
+    ) => {
       const row: NoteWithDeck = { ...p.insert, deck_name: p.deck.name, created_at: now, updated_at: now };
       notes.set(row.id, row);
       index.add(row);
       globalKeys.set(keyOf(row), row);
       plannedInserts.set(row.id, p.insert);
       for (const [d, cid] of p.cardIds) {
-        const c: CardRow = { ...emptyState(now), id: cid, note_id: row.id, direction: d, suspended: 0, created_at: now };
+        const c: CardRow = {
+          ...emptyState(now),
+          id: cid,
+          note_id: row.id,
+          direction: d,
+          suspended: 0,
+          created_at: now,
+        };
         addCard(c);
         cardById.set(cid, c);
       }
@@ -1498,14 +1877,35 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     basicsOut.forEach((o) => o.planned && registerPlanned(o.planned, "add_basic"));
 
     // ---- resolve reviews ----
-    type Problem = { index: number; status: string; reason: string; input: Record<string, unknown>; candidates?: unknown[] };
+    type Problem = {
+      index: number;
+      status: string;
+      reason: string;
+      input: Record<string, unknown>;
+      candidates?: unknown[];
+    };
     const problems: Problem[] = [];
     const resolved: {
-      p: (typeof parsedReviews)[number]; card: CardRow; note: NoteWithDeck; noteCreated: boolean; cardCreated: boolean; deckMismatch?: boolean;
+      p: (typeof parsedReviews)[number];
+      card: CardRow;
+      note: NoteWithDeck;
+      noteCreated: boolean;
+      cardCreated: boolean;
+      deckMismatch?: boolean;
     }[] = [];
     const enabledPatch = new Map<string, Set<Direction>>();
     const echo = (r: SessionReviewInput) =>
-      Object.fromEntries(Object.entries({ card_id: r.card_id, deck: r.deck, kanji: r.kanji, kana: r.kana, front: r.front, direction: r.direction, rating: r.rating }).filter(([, v]) => v != null));
+      Object.fromEntries(
+        Object.entries({
+          card_id: r.card_id,
+          deck: r.deck,
+          kanji: r.kanji,
+          kana: r.kana,
+          front: r.front,
+          direction: r.direction,
+          rating: r.rating,
+        }).filter(([, v]) => v != null),
+      );
 
     for (const p of parsedReviews) {
       const { r } = p;
@@ -1520,9 +1920,18 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         resolved.push({ p, card: c, note: notes.get(c.note_id)!, noteCreated: false, cardCreated: false });
         continue;
       }
-      const m = p.kind === "word" ? index.matchWord({ kanji: r.kanji, kana: r.kana!, deck: r.deck, meaning: r.meaning }) : index.matchBasic({ front: r.front!, deck: r.deck });
+      const m =
+        p.kind === "word"
+          ? index.matchWord({ kanji: r.kanji, kana: r.kana!, deck: r.deck, meaning: r.meaning })
+          : index.matchBasic({ front: r.front!, deck: r.deck });
       if (m.status === "ambiguous") {
-        problems.push({ index: p.i, status: "ambiguous", reason: "several notes match; retry with kanji, deck or card_id", input: echo(r), candidates: m.candidates.map(brief) });
+        problems.push({
+          index: p.i,
+          status: "ambiguous",
+          reason: "several notes match; retry with kanji, deck or card_id",
+          input: echo(r),
+          candidates: m.candidates.map(brief),
+        });
         continue;
       }
       let deckMismatch = false;
@@ -1553,9 +1962,19 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         const deck = deckFor(deckName);
         const dir = p.direction!;
         if (p.kind === "word") {
-          const faces = { type: "word" as const, kanji: cleanJa(r.kanji), kana: cleanJa(r.kana)!, meaning: clean(r.meaning)! };
+          const faces = {
+            type: "word" as const,
+            kanji: cleanJa(r.kanji),
+            kana: cleanJa(r.kana)!,
+            meaning: clean(r.meaning)!,
+          };
           if (!isApplicable(faces, dir)) {
-            problems.push({ index: p.i, status: "not_applicable", reason: `${dir} needs a face this word doesn't have`, input: echo(r) });
+            problems.push({
+              index: p.i,
+              status: "not_applicable",
+              reason: `${dir} needs a face this word doesn't have`,
+              input: echo(r),
+            });
             continue;
           }
           const defaults = deck.default_directions ?? DEFAULT_WORD_DIRECTIONS;
@@ -1575,7 +1994,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       let cardCreated = false;
       if (!card) {
         if (!isApplicable(note, dir)) {
-          problems.push({ index: p.i, status: "not_applicable", reason: `${dir} needs a face this note doesn't have`, input: echo(r), candidates: [brief(note)] });
+          problems.push({
+            index: p.i,
+            status: "not_applicable",
+            reason: `${dir} needs a face this note doesn't have`,
+            input: echo(r),
+            candidates: [brief(note)],
+          });
           continue;
         }
         card = { ...emptyState(now), id: this.id(), note_id: note.id, direction: dir, suspended: 0, created_at: now };
@@ -1602,7 +2027,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       for (let k = resolved.length - 1; k >= 0; k--) {
         const x = resolved[k]!;
         if (x.p.timeGiven && seen.has(`${x.card.id}|${x.p.rating}|${x.p.at}`)) {
-          problems.push({ index: x.p.i, status: "duplicate", reason: "already saved in this session (same card, rating and time); skipped", input: echo(x.p.r) });
+          problems.push({
+            index: x.p.i,
+            status: "duplicate",
+            reason: "already saved in this session (same card, rating and time); skipped",
+            input: echo(x.p.r),
+          });
           resolved.splice(k, 1);
         }
       }
@@ -1667,7 +2097,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           state: STATE_NAMES[state.state],
           next_due: iso(state.due),
           interval_days: intervalDays(state, e.at),
-          ...(e.graded ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } } : {}),
+          ...(e.graded
+            ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } }
+            : {}),
           ...(p.r.feedback ? { feedback: p.r.feedback } : {}),
           ...(noteCreated ? { note_created: true } : {}),
           ...(cardCreated && !noteCreated ? { card_created: true } : {}),
@@ -1701,7 +2133,6 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }
     return map;
   }
-
 }
 
 /** Name the constraint behind a UNIQUE failure (nothing was written). */
@@ -1709,7 +2140,13 @@ export function uniqueMessage(msg: string) {
   return coreUniqueMessage(msg, JA_SCHEMA);
 }
 
-function faceFields(n: { type: NoteType; kanji: string | null; kana: string | null; meaning: string | null; front: string | null }) {
+function faceFields(n: {
+  type: NoteType;
+  kanji: string | null;
+  kana: string | null;
+  meaning: string | null;
+  front: string | null;
+}) {
   return n.type === "word" ? { kanji: n.kanji, kana: n.kana, meaning: n.meaning } : { front: n.front };
 }
 
@@ -1722,7 +2159,8 @@ interface MergeContext {
   enabled: Map<string, Set<Direction>>;
 }
 
-const normMeaningLoose = (m: string | null | undefined) => (m ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+const normMeaningLoose = (m: string | null | undefined) =>
+  (m ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 
 /** BasicInput.accept → extra.alt_backs. */
 function withAccept<T extends { accept?: string[] | null; extra?: Record<string, unknown> | null }>(b: T): T {

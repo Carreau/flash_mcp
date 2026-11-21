@@ -70,7 +70,8 @@ const WARN = {
   romaji: "Typed in romaji: try answering in kana.",
   ime: "Japanese completion turned this into kanji: make sure you know the reading.",
   jaKeyboard: "Japanese keyboard still on? Read back as romaji.",
-  sameAsPrompt: "Autocompleted back to the kanji shown, so the reading can't be checked: type kana (or romaji) to make sure.",
+  sameAsPrompt:
+    "Autocompleted back to the kanji shown, so the reading can't be checked: type kana (or romaji) to make sure.",
 };
 
 /** Long-vowel mark → the vowel it lengthens, so かーど == かあど. */
@@ -82,7 +83,7 @@ function expandChoon(s: string): string {
   "えけせてねへめれげぜでべぺぇ".split("").forEach((c) => (vowelOf[c] = "え"));
   "おこそとのほもよろをごぞどぼぽぉょ".split("").forEach((c) => (vowelOf[c] = "お"));
   let out = "";
-  for (const ch of s) out += ch === "ー" ? vowelOf[out.slice(-1)] ?? "ー" : ch;
+  for (const ch of s) out += ch === "ー" ? (vowelOf[out.slice(-1)] ?? "ー") : ch;
   return out;
 }
 
@@ -104,7 +105,8 @@ export function checkAnswer(face: string, answer: string, accept: string[], show
       if (v.correct || v.close) return { ...v, warning: WARN.jaKeyboard };
       // The read-back is lossy (IME turned "ca" into か → "ka"), so allow one edit even on short words.
       const r = normalizeMeaning(romaji);
-      if (meaningAlternatives(accept).some((a) => levenshtein(r, a) <= 1)) return { correct: false, close: true, warning: WARN.jaKeyboard };
+      if (meaningAlternatives(accept).some((a) => levenshtein(r, a) <= 1))
+        return { correct: false, close: true, warning: WARN.jaKeyboard };
       return v;
     }
     const alts = meaningAlternatives(accept);
@@ -126,8 +128,10 @@ export function checkAnswer(face: string, answer: string, accept: string[], show
   const forms = accept.flatMap((a) => [a, stripParens(a), ...stripParens(a).split(/\s+\/\s+|／/)]);
   const alts = [...new Set(forms.map(normalizeJa).filter(Boolean))];
   if (alts.includes(g)) {
-    const viaIme = face === "kana" && HAS_KANJI.test(answer) && !alts.some((a) => a === g && !HAS_KANJI.test(a)) ;
-    return viaIme ? { correct: true, close: false, warning: WARN.ime, verified: false } : { correct: true, close: false };
+    const viaIme = face === "kana" && HAS_KANJI.test(answer) && !alts.some((a) => a === g && !HAS_KANJI.test(a));
+    return viaIme
+      ? { correct: true, close: false, warning: WARN.ime, verified: false }
+      : { correct: true, close: false };
   }
   if ((face === "kana" || face === "back" || face === "front") && isRomaji(answer)) {
     const kanaAlts = alts.filter((a) => !HAS_KANJI.test(a)).map(expandChoon);

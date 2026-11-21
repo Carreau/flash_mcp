@@ -150,8 +150,21 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
 
   get empty() {
     return ![
-      this.first, this.decks, this.pre, [...this.noteUpdates.values()], this.clearTags, this.untag, this.notes,
-      this.cards, this.cardFlags, this.tags, this.logs, this.states, this.imported, this.graded, this.post,
+      this.first,
+      this.decks,
+      this.pre,
+      [...this.noteUpdates.values()],
+      this.clearTags,
+      this.untag,
+      this.notes,
+      this.cards,
+      this.cardFlags,
+      this.tags,
+      this.logs,
+      this.states,
+      this.imported,
+      this.graded,
+      this.post,
     ].some((a) => a.length);
   }
 
@@ -179,7 +192,8 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
     for (const c of chunks([...this.noteUpdates.values()])) {
       // A column is set only when its key is present in the JSON object.
       const sets = updatable.map(
-        (k) => `${k} = CASE WHEN json_type(j.value, '$.${k}') IS NULL THEN ${k} ELSE json_extract(j.value, '$.${k}') END`,
+        (k) =>
+          `${k} = CASE WHEN json_type(j.value, '$.${k}') IS NULL THEN ${k} ELSE json_extract(j.value, '$.${k}') END`,
       );
       sets.push(
         `extra = CASE WHEN json_type(j.value, '$.extra') IS NOT NULL THEN json_extract(j.value, '$.extra')
@@ -198,7 +212,11 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
       );
     }
     for (const c of chunks(this.clearTags)) {
-      s.push(db.prepare(`DELETE FROM ${t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(c)));
+      s.push(
+        db
+          .prepare(`DELETE FROM ${t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?))`)
+          .bind(JSON.stringify(c)),
+      );
     }
     for (const c of chunks(this.untag)) {
       s.push(
@@ -233,12 +251,34 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
              FROM json_each(?1) ORDER BY key`,
           )
           .bind(
-            JSON.stringify(c), u, this.now,
-            e.due, e.stability, e.difficulty, e.elapsed_days, e.scheduled_days, e.learning_steps, e.reps, e.lapses, e.state, e.last_review,
+            JSON.stringify(c),
+            u,
+            this.now,
+            e.due,
+            e.stability,
+            e.difficulty,
+            e.elapsed_days,
+            e.scheduled_days,
+            e.learning_steps,
+            e.reps,
+            e.lapses,
+            e.state,
+            e.last_review,
           ),
       );
     }
-    const cols = ["due", "stability", "difficulty", "elapsed_days", "scheduled_days", "learning_steps", "reps", "lapses", "state", "last_review"];
+    const cols = [
+      "due",
+      "stability",
+      "difficulty",
+      "elapsed_days",
+      "scheduled_days",
+      "learning_steps",
+      "reps",
+      "lapses",
+      "state",
+      "last_review",
+    ];
     for (const c of chunks(this.imported)) {
       s.push(
         db

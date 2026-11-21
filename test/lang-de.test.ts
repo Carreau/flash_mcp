@@ -15,7 +15,13 @@ import {
 
 const schluessel: DeNote = { lemma: "Schlüssel", article: "der", plural: "die Schlüssel", pos: "noun", meaning: "key" };
 const milch: DeNote = { lemma: "Milch", article: "die", meaning: "milk" };
-const kuehlschrank: DeNote = { lemma: "Kühlschrank", article: "der", plural: "die Kühlschränke", meaning: "fridge, refrigerator (kitchen)", extra: { alt_meanings: ["cooler; icebox"] } };
+const kuehlschrank: DeNote = {
+  lemma: "Kühlschrank",
+  article: "der",
+  plural: "die Kühlschränke",
+  meaning: "fridge, refrigerator (kitchen)",
+  extra: { alt_meanings: ["cooler; icebox"] },
+};
 const lenient = { spelling: "lenient" } as const;
 const strict = { spelling: "strict" } as const;
 
@@ -60,8 +66,15 @@ describe("parseGermanEntry", () => {
     const r = parseGermanEntry("der Kuchen, die Kuchen");
     expect(r).toMatchObject({ lemma: "Kuchen", article: "der", plural: "die Kuchen", pos: "noun" });
     expect(r.related).toEqual([]);
-    expect(parseGermanEntry("das Schloss, die Schlösser")).toMatchObject({ lemma: "Schloss", article: "das", plural: "die Schlösser" });
-    expect(parseGermanEntry("die Freundin, die Freundinnen")).toMatchObject({ article: "die", plural: "die Freundinnen" });
+    expect(parseGermanEntry("das Schloss, die Schlösser")).toMatchObject({
+      lemma: "Schloss",
+      article: "das",
+      plural: "die Schlösser",
+    });
+    expect(parseGermanEntry("die Freundin, die Freundinnen")).toMatchObject({
+      article: "die",
+      plural: "die Freundinnen",
+    });
   });
   it("noun without plural", () => {
     const r = parseGermanEntry("die Milch");
@@ -100,7 +113,10 @@ describe("parseGermanEntry", () => {
   });
   it("verbs", () => {
     expect(parseGermanEntry("lesen, gelesen")).toMatchObject({ lemma: "lesen", pos: "verb", verb_forms: "gelesen" });
-    expect(parseGermanEntry("backen, er backt, hat gebacken")).toMatchObject({ lemma: "backen", verb_forms: "er backt, hat gebacken" });
+    expect(parseGermanEntry("backen, er backt, hat gebacken")).toMatchObject({
+      lemma: "backen",
+      verb_forms: "er backt, hat gebacken",
+    });
   });
   it("separable verbs", () => {
     expect(parseGermanEntry("auf|stehen")).toMatchObject({ lemma: "aufstehen", separable: "auf|stehen", pos: "verb" });
@@ -114,7 +130,11 @@ describe("parseGermanEntry", () => {
   });
   it("parenthetical usage notes", () => {
     expect(parseGermanEntry("noch (sie schläft noch)")).toMatchObject({ lemma: "noch", example: "sie schläft noch" });
-    expect(parseGermanEntry("das Schloss (castle)")).toMatchObject({ lemma: "Schloss", article: "das", extra_meaning_hint: "castle" });
+    expect(parseGermanEntry("das Schloss (castle)")).toMatchObject({
+      lemma: "Schloss",
+      article: "das",
+      extra_meaning_hint: "castle",
+    });
   });
   it("phrases", () => {
     expect(parseGermanEntry("aus dem Haus gehen")).toMatchObject({ lemma: "aus dem Haus gehen", pos: "phrase" });
@@ -181,7 +201,11 @@ describe("checkAnswerDe: simple words", () => {
     expect(checkAnswerDe("de", "Schlüssel", acc, lenient)).toEqual({ correct: true, close: false, warnings: [] });
     expect(checkAnswerDe("de", "schlüssel", acc, strict).correct).toBe(true);
     expect(checkAnswerDe("de", "SCHLÜSSEL", acc, strict).warnings).toEqual([]);
-    expect(checkAnswerDe("de", "Schluessel", acc, strict)).toEqual({ correct: true, close: false, warnings: ["ue for ü accepted"] });
+    expect(checkAnswerDe("de", "Schluessel", acc, strict)).toEqual({
+      correct: true,
+      close: false,
+      warnings: ["ue for ü accepted"],
+    });
     expect(checkAnswerDe("de", "Strasse", ["Straße"], strict).warnings).toEqual(["ss for ß accepted"]);
     expect(checkAnswerDe("de", "Aepfel", ["Äpfel"], strict).warnings).toEqual(["ae for ä accepted"]);
     expect(checkAnswerDe("de", "Boese", ["Böse"], strict).warnings).toEqual(["oe for ö accepted"]);
@@ -192,7 +216,10 @@ describe("checkAnswerDe: simple words", () => {
   });
   it("compounds ignore spaces and hyphens", () => {
     expect(checkAnswerDe("de", "Kühl-Schrank", ["Kühlschrank"], strict).correct).toBe(true);
-    expect(checkAnswerDe("de", "kuehl schrank", ["Kühlschrank"], strict)).toMatchObject({ correct: true, warnings: ["ue for ü accepted"] });
+    expect(checkAnswerDe("de", "kuehl schrank", ["Kühlschrank"], strict)).toMatchObject({
+      correct: true,
+      warnings: ["ue for ü accepted"],
+    });
   });
   it("wrong word", () => {
     expect(checkAnswerDe("de", "Tisch", acc, lenient)).toEqual({ correct: false, close: false, warnings: [] });
@@ -201,7 +228,11 @@ describe("checkAnswerDe: simple words", () => {
     expect(checkAnswerDe("de", "x", [], lenient).correct).toBe(false);
   });
   it("near misses: lenient accepts with the right spelling, strict says close", () => {
-    expect(checkAnswerDe("de", "Schlüssl", acc, lenient)).toEqual({ correct: true, close: false, warnings: ["spelling: Schlüssel"] });
+    expect(checkAnswerDe("de", "Schlüssl", acc, lenient)).toEqual({
+      correct: true,
+      close: false,
+      warnings: ["spelling: Schlüssel"],
+    });
     expect(checkAnswerDe("de", "Schlüssl", acc, strict)).toMatchObject({ correct: false, close: true });
     // length >= 8 allows two edits
     expect(checkAnswerDe("de", "Kuehlschrnk", ["Kühlschrank"], lenient).correct).toBe(true);
@@ -219,7 +250,8 @@ describe("checkAnswerDe: simple words", () => {
 
 describe("checkAnswerDe: noun parts", () => {
   const parts = answerPartsDe(schluessel);
-  const check = (a: string, o: { spelling: "strict" | "lenient" } = lenient) => checkAnswerDe("de", a, [], { ...o, parts });
+  const check = (a: string, o: { spelling: "strict" | "lenient" } = lenient) =>
+    checkAnswerDe("de", a, [], { ...o, parts });
 
   it("all right", () => {
     expect(check("der Schlüssel, die Schlüssel")).toEqual({
@@ -242,29 +274,57 @@ describe("checkAnswerDe: noun parts", () => {
     expect(check("Schlüssel, die Schlüssel")).toMatchObject({ correct: false, close: true, parts: { article: false } });
   });
   it("wrong plural or missing plural is close", () => {
-    expect(check("der Schlüssel, die Schlüsseln")).toMatchObject({ correct: false, close: true, parts: { plural: false } });
-    expect(check("der Schlüssel")).toMatchObject({ correct: false, close: true, parts: { word: true, article: true, plural: false } });
+    expect(check("der Schlüssel, die Schlüsseln")).toMatchObject({
+      correct: false,
+      close: true,
+      parts: { plural: false },
+    });
+    expect(check("der Schlüssel")).toMatchObject({
+      correct: false,
+      close: true,
+      parts: { word: true, article: true, plural: false },
+    });
   });
   it("wrong word is again, even with the right article", () => {
-    expect(check("der Tisch, die Tische")).toMatchObject({ correct: false, close: false, parts: { word: false, article: true } });
+    expect(check("der Tisch, die Tische")).toMatchObject({
+      correct: false,
+      close: false,
+      parts: { word: false, article: true },
+    });
   });
   it("near-miss word: lenient correct with warning, strict close", () => {
     const l = check("der Schlüssl, die Schlüssel");
     expect(l).toMatchObject({ correct: true, warnings: ["spelling: Schlüssel"] });
-    expect(check("der Schlüssl, die Schlüssel", strict)).toMatchObject({ correct: false, close: true, parts: { word: false } });
+    expect(check("der Schlüssl, die Schlüssel", strict)).toMatchObject({
+      correct: false,
+      close: true,
+      parts: { word: false },
+    });
   });
   it("no plural variants", () => {
     const p = answerPartsDe({ ...milch, plural: "–" });
     for (const a of ["kein Plural", "-", "–", "keine Mehrzahl", "Kein plural"]) {
       expect(checkAnswerDe("de", `die Milch, ${a}`, [], { ...lenient, parts: p }).correct, a).toBe(true);
     }
-    expect(checkAnswerDe("de", "die Milch", [], { ...lenient, parts: p })).toMatchObject({ correct: false, close: true });
-    expect(checkAnswerDe("de", "die Milch, die Milche", [], { ...lenient, parts: p })).toMatchObject({ correct: false, close: true });
+    expect(checkAnswerDe("de", "die Milch", [], { ...lenient, parts: p })).toMatchObject({
+      correct: false,
+      close: true,
+    });
+    expect(checkAnswerDe("de", "die Milch, die Milche", [], { ...lenient, parts: p })).toMatchObject({
+      correct: false,
+      close: true,
+    });
   });
   it("no plural part asked: article and word only", () => {
     const p = answerPartsDe(milch);
-    expect(checkAnswerDe("de", "die Milch", [], { ...strict, parts: p })).toMatchObject({ correct: true, parts: { word: true, article: true } });
-    expect(checkAnswerDe("de", "der Milch", [], { ...strict, parts: p })).toMatchObject({ correct: false, close: true });
+    expect(checkAnswerDe("de", "die Milch", [], { ...strict, parts: p })).toMatchObject({
+      correct: true,
+      parts: { word: true, article: true },
+    });
+    expect(checkAnswerDe("de", "der Milch", [], { ...strict, parts: p })).toMatchObject({
+      correct: false,
+      close: true,
+    });
   });
   it("compound spacing in parts mode", () => {
     const p = answerPartsDe(kuehlschrank);

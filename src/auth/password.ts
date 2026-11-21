@@ -31,5 +31,4 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 
 // A real hash of a random string, so unknown emails cost the same time as known ones.
-export const DUMMY_HASH =
-  "pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$wJm1C1uY5wq2m0HcK0v2t8m1rF1QqgS0b7mI7nYw7ZQ=";
+export const DUMMY_HASH = "pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$wJm1C1uY5wq2m0HcK0v2t8m1rF1QqgS0b7mI7nYw7ZQ=";

@@ -16,7 +16,10 @@ const SECURITY_HEADERS = {
 };
 
 const html = (body: string, status = 200, extra: Record<string, string> = {}) =>
-  new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...extra } });
+  new Response(body, {
+    status,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...extra },
+  });
 
 /** Only same-site paths, never "//host" or a scheme. */
 function safeNext(next: string | null) {
@@ -47,7 +50,8 @@ ${error ? `<p class="error">${escape(error)}</p>` : ""}
 </body></html>`;
 }
 
-const redirect = (to: string, headers: Record<string, string> = {}) => new Response(null, { status: 303, headers: { Location: to, ...headers } });
+const redirect = (to: string, headers: Record<string, string> = {}) =>
+  new Response(null, { status: 303, headers: { Location: to, ...headers } });
 
 export async function handleWeb(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
@@ -74,7 +78,11 @@ export async function handleWeb(request: Request, env: Env): Promise<Response | 
   if (path === "/app" || path.startsWith("/api/")) {
     const user = await sessionUser(env, request);
     if (path === "/app") return user ? html(appHtml) : redirect(`/login?next=${encodeURIComponent("/app")}`);
-    if (!user) return new Response(JSON.stringify({ error: "unauthenticated" }), { status: 401, headers: { "Content-Type": "application/json" } });
+    if (!user)
+      return new Response(JSON.stringify({ error: "unauthenticated" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
     return handleApi(request, env, user);
   }
 

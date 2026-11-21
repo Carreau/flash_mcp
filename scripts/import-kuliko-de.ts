@@ -27,7 +27,7 @@ export const DEFAULT_TRAPS: Record<string, string> = {
   immer: "immer = always (not 'only': that's nur)",
   will: "ich will / er will = I want / he wants (not the future 'will': that's werden)",
   bekommen: "bekommen = to get, receive (not 'become': that's werden)",
-  "gluecklich": "glücklich = happy (lucky is Glück haben)",
+  gluecklich: "glücklich = happy (lucky is Glück haben)",
   "mein freund": "mein Freund = my (boy)friend: one man, 'he' (not 'they' / 'friends': meine Freunde)",
 };
 
@@ -45,7 +45,14 @@ export interface BulkRowOut {
 
 export interface ConvertResult {
   payload: { deck: string; on_conflict: "merge"; rows: BulkRowOut[] };
-  report: { words: number; basic: number; traps: string[]; warnings: string[]; duplicates: string[]; scheduled: number };
+  report: {
+    words: number;
+    basic: number;
+    traps: string[];
+    warnings: string[];
+    duplicates: string[];
+    scheduled: number;
+  };
 }
 
 const isSentence = (s: string) => /[.?!]\s*$/.test(s.trim()) || s.trim().split(/\s+/).length > 4;
@@ -70,7 +77,8 @@ function scheduleOf(raw: Record<string, unknown> | undefined): BulkRowOut["sched
 function rawById(text: string) {
   const out = new Map<string, Record<string, unknown>>();
   let v: unknown = JSON.parse(text);
-  if (v && typeof v === "object" && "result" in v && typeof (v).result === "string") v = JSON.parse((v as { result: string }).result);
+  if (v && typeof v === "object" && "result" in v && typeof v.result === "string")
+    v = JSON.parse((v as { result: string }).result);
   const items: unknown[] = Array.isArray(v) ? v : ((v as { data?: unknown[] })?.data ?? []);
   for (const it of items) {
     const o = it as { type?: string; data?: unknown };
@@ -80,15 +88,24 @@ function rawById(text: string) {
   return out;
 }
 
-export function convert(cards: KulikoCard[], opts: { deck?: string; traps?: Record<string, string>; raw?: Map<string, Record<string, unknown>> } = {}): ConvertResult {
+export function convert(
+  cards: KulikoCard[],
+  opts: { deck?: string; traps?: Record<string, string>; raw?: Map<string, Record<string, unknown>> } = {},
+): ConvertResult {
   const deck = opts.deck ?? "German";
-  const traps = Object.fromEntries(Object.entries({ ...DEFAULT_TRAPS, ...(opts.traps ?? {}) }).map(([k, v]) => [foldDe(k), v]));
+  const traps = Object.fromEntries(
+    Object.entries({ ...DEFAULT_TRAPS, ...(opts.traps ?? {}) }).map(([k, v]) => [foldDe(k), v]),
+  );
   const rows: BulkRowOut[] = [];
   const report: ConvertResult["report"] = { words: 0, basic: 0, traps: [], warnings: [], duplicates: [], scheduled: 0 };
   const byKey = new Map<string, BulkRowOut>();
   const trapFor = (text: string, lemma?: string) => {
     const f = foldDe(text);
-    const hit = (lemma ? traps[foldDe(lemma)] : undefined) ?? Object.entries(traps).find(([k]) => new RegExp(`(^|[^\\p{L}])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "u").test(f))?.[1];
+    const hit =
+      (lemma ? traps[foldDe(lemma)] : undefined) ??
+      Object.entries(traps).find(([k]) =>
+        new RegExp(`(^|[^\\p{L}])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "u").test(f),
+      )?.[1];
     return hit;
   };
   for (const c of cards) {
@@ -138,14 +155,20 @@ function main(argv: string[]) {
     else pos.push(a);
   }
   if (pos.length !== 2) {
-    console.error("usage: import-kuliko-de.ts <kuliko-raw.json> <bulk-import.json> [--deck German] [--traps traps.json]");
+    console.error(
+      "usage: import-kuliko-de.ts <kuliko-raw.json> <bulk-import.json> [--deck German] [--traps traps.json]",
+    );
     process.exit(2);
   }
   const text = readFileSync(pos[0]!, "utf8");
-  const traps = flags.get("traps") ? (JSON.parse(readFileSync(flags.get("traps")!, "utf8")) as Record<string, string>) : undefined;
+  const traps = flags.get("traps")
+    ? (JSON.parse(readFileSync(flags.get("traps")!, "utf8")) as Record<string, string>)
+    : undefined;
   const { payload, report } = convert(parseKulikoDump(text), { deck: flags.get("deck"), traps, raw: rawById(text) });
   writeFileSync(pos[1]!, JSON.stringify(payload, null, 2) + "\n");
-  console.log(`wrote ${pos[1]}: ${payload.rows.length} rows (${report.words} words, ${report.basic} sentences) for deck "${payload.deck}"`);
+  console.log(
+    `wrote ${pos[1]}: ${payload.rows.length} rows (${report.words} words, ${report.basic} sentences) for deck "${payload.deck}"`,
+  );
   console.log(`with Kuliko schedule (→ de>meaning): ${report.scheduled}`);
   console.log(`traps: ${report.traps.length}`);
   report.traps.forEach((t) => console.log(`  ${t}`));

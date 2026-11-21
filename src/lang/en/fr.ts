@@ -8,7 +8,11 @@ export function meaningPartsFr(m: string): string[] {
     if (t && !out.includes(t)) out.push(t);
   };
   const strip = (v: string) =>
-    v.replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/\s+([,;])/g, "$1").replace(/\s{2,}/g, " ").trim();
+    v
+      .replace(/\([^)]*\)|（[^）]*）/g, " ")
+      .replace(/\s+([,;])/g, "$1")
+      .replace(/\s{2,}/g, " ")
+      .trim();
   const parts = m.split(/[,;/、；]/);
   if (parts.length > 1) parts.forEach(add);
   add(strip(m));

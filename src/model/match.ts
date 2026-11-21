@@ -47,7 +47,8 @@ export class NoteIndex<N extends MatchNote> {
   }
 
   add(n: N) {
-    const [map, key] = n.type === "word" ? [this.byKana, normJa(n.kana)] : [this.byFront, normJa(plainText(n.front ?? ""))];
+    const [map, key] =
+      n.type === "word" ? [this.byKana, normJa(n.kana)] : [this.byFront, normJa(plainText(n.front ?? ""))];
     const list = map.get(key) ?? [];
     if (!list.some((x) => x.id === n.id)) list.push(n);
     map.set(key, list);
@@ -68,7 +69,11 @@ export class NoteIndex<N extends MatchNote> {
     // Fronts compare without furigana markup ({今日|きょう} == 今日).
     const all = this.byFront.get(normJa(plainText(q.front))) ?? [];
     return this.narrow(all, q.deck, (c) =>
-      c.length === 1 ? { status: "found", note: c[0]! } : c.length > 1 ? { status: "ambiguous", candidates: c } : { status: "not_found", candidates: [] },
+      c.length === 1
+        ? { status: "found", note: c[0]! }
+        : c.length > 1
+          ? { status: "ambiguous", candidates: c }
+          : { status: "not_found", candidates: [] },
     );
   }
 
@@ -82,7 +87,10 @@ export class NoteIndex<N extends MatchNote> {
   }
 }
 
-function matchWordIn<N extends MatchNote>(c: N[], q: { kanji?: string | null; meaning?: string | null }): MatchResult<N> {
+function matchWordIn<N extends MatchNote>(
+  c: N[],
+  q: { kanji?: string | null; meaning?: string | null },
+): MatchResult<N> {
   const kanji = normJa(q.kanji);
   if (kanji) {
     const exact = c.filter((n) => normJa(n.kanji) === kanji);

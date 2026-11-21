@@ -297,13 +297,19 @@ function matchWord<D extends string>(
     if (hits.length === 1) {
       const note = hits[0]!;
       return {
-        status: "found", note, candidates: [],
+        status: "found",
+        note,
+        candidates: [],
         ...(fuzzy ? { fuzzy: true } : {}),
         ...(q.deck && note.deck_name !== q.deck ? { deck_mismatch: true } : {}),
         ...(qualifierMismatch ? { qualifier_mismatch: true } : {}),
       };
     }
-    return { status: hits.length ? "ambiguous" : "not_found", candidates: hits, ...(fuzzy && hits.length ? { fuzzy: true } : {}) };
+    return {
+      status: hits.length ? "ambiguous" : "not_found",
+      candidates: hits,
+      ...(fuzzy && hits.length ? { fuzzy: true } : {}),
+    };
   };
   const exact = words.filter((n) => lang.noteKeys(n).some((k) => keys.has(k)));
   if (exact.length) return narrow(exact, false);
@@ -359,7 +365,11 @@ export class WordStore<
   }
   /** Basic notes compare folded, letters and digits only. */
   private textKey(s: string | null | undefined) {
-    return this.lang.fold(s ?? "").replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
+    return this.lang
+      .fold(s ?? "")
+      .replace(/[^\p{L}\p{N} ]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
   }
   private basicKey(front: string | null | undefined, back: string | null | undefined) {
     return `${this.textKey(front)}\t${this.textKey(back)}`;
@@ -380,7 +390,10 @@ export class WordStore<
   }
   private wordDirections(dirs: readonly string[]): D[] {
     const bad = dirs.filter((d) => !this.isWordDir(d));
-    if (bad.length) throw new UserError(`Not ${this.lang.name} word directions: ${bad.join(", ")} (use ${this.lang.wordDirections.join(", ")})`);
+    if (bad.length)
+      throw new UserError(
+        `Not ${this.lang.name} word directions: ${bad.join(", ")} (use ${this.lang.wordDirections.join(", ")})`,
+      );
     if (!dirs.length) throw new UserError("Give at least one direction");
     return [...new Set(dirs)] as D[];
   }
@@ -396,13 +409,23 @@ export class WordStore<
         `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, created_at)
          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
       )
-      .bind(this.id(), this.userId, name, clean(description), defaultDirections ? JSON.stringify(defaultDirections) : null, this.clock())
+      .bind(
+        this.id(),
+        this.userId,
+        name,
+        clean(description),
+        defaultDirections ? JSON.stringify(defaultDirections) : null,
+        this.clock(),
+      )
       .run();
     return (await this.listDecks()).find((d) => d.name === name);
   }
 
   /** Description / default directions; apply_to_existing also switches every word note in the deck (suspends, never deletes). */
-  async updateDeck(name: string, opts: { default_directions?: string[] | null; description?: string | null; apply_to_existing?: boolean }) {
+  async updateDeck(
+    name: string,
+    opts: { default_directions?: string[] | null; description?: string | null; apply_to_existing?: boolean },
+  ) {
     const deck = await this.getDeck(name);
     if (!deck) throw new UserError(`No deck "${name}"`);
     if (opts.default_directions) this.wordDirections(opts.default_directions);
@@ -422,7 +445,12 @@ export class WordStore<
           this.userId,
         ),
     );
-    let applied: { word_notes: number; cards_created: number; cards_suspended: number; cards_reactivated: number } | null = null;
+    let applied: {
+      word_notes: number;
+      cards_created: number;
+      cards_suspended: number;
+      cards_reactivated: number;
+    } | null = null;
     if (opts.apply_to_existing) {
       const enabled = (opts.default_directions ?? deck.default_directions ?? this.lang.defaultWordDirections) as D[];
       const { results: notes } = await this.db
@@ -453,9 +481,15 @@ export class WordStore<
     const schedule = tz && w.schedule ? this.parseSchedule(w.schedule, tz) : null;
     const qualifier = (p.fields[this.qc] as string | null | undefined) ?? null;
     return {
-      input: w, word: p.word, qualifier, meaning: p.meaning,
+      input: w,
+      word: p.word,
+      qualifier,
+      meaning: p.meaning,
       fields: { ...p.fields, [this.wc]: p.word, meaning: p.meaning },
-      extra: p.extra, warnings: p.warnings, keys: this.lang.keys(p.word, qualifier), schedule,
+      extra: p.extra,
+      warnings: p.warnings,
+      keys: this.lang.keys(p.word, qualifier),
+      schedule,
     };
   }
 
@@ -482,7 +516,9 @@ export class WordStore<
     }
     if (!folds.size) return [];
     const { fold, phon, variants } = this.lang.cols;
-    const variantSql = variants ? ` OR EXISTS (SELECT 1 FROM json_each(n.${variants}) v WHERE lower(trim(v.value)) IN (SELECT value FROM json_each(?2)))` : "";
+    const variantSql = variants
+      ? ` OR EXISTS (SELECT 1 FROM json_each(n.${variants}) v WHERE lower(trim(v.value)) IN (SELECT value FROM json_each(?2)))`
+      : "";
     const { results } = await this.db
       .prepare(
         `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
@@ -496,7 +532,9 @@ export class WordStore<
   /** All basic notes (compared folded in the app). */
   private async basicNotes() {
     const { results } = await this.db
-      .prepare(`SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id WHERE n.user_id = ? AND n.type = 'basic' LIMIT 20000`)
+      .prepare(
+        `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id WHERE n.user_id = ? AND n.type = 'basic' LIMIT 20000`,
+      )
       .bind(this.userId)
       .all<WordRowWithDeck>();
     return results;
@@ -537,7 +575,14 @@ export class WordStore<
     deck: DeckInfo<D>,
     faces: Rec & { type: NoteType },
     enabled: readonly D[],
-    rest: { notes?: string | null; tags?: string[]; extra?: Record<string, unknown> | null; external_id?: string | null; trap?: string | null; schedule?: SchedState | null },
+    rest: {
+      notes?: string | null;
+      tags?: string[];
+      extra?: Record<string, unknown> | null;
+      external_id?: string | null;
+      trap?: string | null;
+      schedule?: SchedState | null;
+    },
   ) {
     const insert: Rec = {
       id: this.id(),
@@ -560,7 +605,8 @@ export class WordStore<
       const cid = this.id();
       cardIds.set(d, cid);
       w.cards.push([cid, ni.id, d]);
-      if (rest.schedule && (d === this.lang.recognitionDirection || d === "front>back")) w.imported.push({ id: cid, ...rest.schedule });
+      if (rest.schedule && (d === this.lang.recognitionDirection || d === "front>back"))
+        w.imported.push({ id: cid, ...rest.schedule });
     }
     return { insert: ni, cardIds };
   }
@@ -583,21 +629,34 @@ export class WordStore<
     onConflict: OnConflict,
   ) {
     type Out = Rec & {
-      note_id: string | null; status: "created" | "exists" | "updated" | "merged" | "ambiguous";
-      cards: D[]; warnings?: string[]; candidates?: ReturnType<WordStore<D, NI, NU, WI, RI, BR, UI, LQ>["brief"]>[];
+      note_id: string | null;
+      status: "created" | "exists" | "updated" | "merged" | "ambiguous";
+      cards: D[];
+      warnings?: string[];
+      candidates?: ReturnType<WordStore<D, NI, NU, WI, RI, BR, UI, LQ>["brief"]>[];
       planned?: { insert: NI; cardIds: Map<D, string>; deck: DeckInfo<D> };
     };
     const out: Out[] = [];
     const planned = new Set<string>();
     const fold = this.lang.cols.fold;
     for (const it of items) {
-      const base = { [this.wc]: it.word, [this.qc]: it.qualifier, ...(it.warnings.length ? { warnings: it.warnings } : {}) };
+      const base = {
+        [this.wc]: it.word,
+        [this.qc]: it.qualifier,
+        ...(it.warnings.length ? { warnings: it.warnings } : {}),
+      };
       const byForm = pool.filter((n) => n.type === "word" && n.form_key === it.keys.form_key);
       let target: WordRowWithDeck | undefined = byForm[0];
       if (!target && !it.qualifier) {
         const same = pool.filter((n) => n.type === "word" && n[fold] === it.keys[fold]);
         if (same.length > 1) {
-          out.push({ note_id: null, ...base, status: "ambiguous", cards: [], candidates: dedupe(same.map((n) => this.brief(n))) });
+          out.push({
+            note_id: null,
+            ...base,
+            status: "ambiguous",
+            cards: [],
+            candidates: dedupe(same.map((n) => this.brief(n))),
+          });
           continue;
         }
         target = same[0];
@@ -617,18 +676,30 @@ export class WordStore<
           w.addTags(target.id, it.input.tags);
           out.push({ note_id: target.id, ...base, status: "updated", cards: [] });
         } else if (onConflict === "merge") {
-          const requested = this.wordDirections(it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections);
+          const requested = this.wordDirections(
+            it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections,
+          );
           const enabled = [...new Set([...parseJson<D[]>(target.enabled_directions, []), ...requested])];
           target.enabled_directions = JSON.stringify(enabled);
           const u: Rec = { id: target.id, enabled_directions: target.enabled_directions };
-          if (!target.notes && this.lang.cleanText(it.input.notes)) u.notes = target.notes = this.lang.cleanText(it.input.notes);
-          if (!target.trap && this.lang.cleanText(it.input.trap)) u.trap = target.trap = this.lang.cleanText(it.input.trap);
+          if (!target.notes && this.lang.cleanText(it.input.notes))
+            u.notes = target.notes = this.lang.cleanText(it.input.notes);
+          if (!target.trap && this.lang.cleanText(it.input.trap))
+            u.trap = target.trap = this.lang.cleanText(it.input.trap);
           for (const k of this.lang.fillIfEmpty) if (!target[k] && it.fields[k]) u[k] = target[k] = it.fields[k];
           w.patchNote(u as unknown as NU);
           w.addTags(target.id, it.input.tags);
           const existing = cards.get(target.id) ?? [];
           const plan = this.planReconcile(w, target.id, enabled, existing);
-          for (const d of plan.create) existing.push({ ...emptyState(this.clock()), id: "", note_id: target.id, direction: d, suspended: 0, created_at: this.clock() });
+          for (const d of plan.create)
+            existing.push({
+              ...emptyState(this.clock()),
+              id: "",
+              note_id: target.id,
+              direction: d,
+              suspended: 0,
+              created_at: this.clock(),
+            });
           for (const c of existing) if (plan.activate.includes(c.direction)) c.suspended = 0;
           cards.set(target.id, existing);
           out.push({ note_id: target.id, ...base, status: "merged", cards: [...plan.create, ...plan.activate] });
@@ -637,32 +708,70 @@ export class WordStore<
         }
         continue;
       }
-      const enabled = this.wordDirections(it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections);
-      const n = this.planNewNote(w, it.deck, { type: "word", ...it.fields, ...it.keys }, enabled, { ...it.input, extra: it.extra, schedule: it.schedule });
+      const enabled = this.wordDirections(
+        it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections,
+      );
+      const n = this.planNewNote(w, it.deck, { type: "word", ...it.fields, ...it.keys }, enabled, {
+        ...it.input,
+        extra: it.extra,
+        schedule: it.schedule,
+      });
       const row = this.rowOf(n.insert, it.deck.name, this.clock());
       pool.push(row);
       planned.add(row.id);
-      out.push({ note_id: row.id, ...base, status: "created", cards: [...n.cardIds.keys()], planned: { ...n, deck: it.deck } });
+      out.push({
+        note_id: row.id,
+        ...base,
+        status: "created",
+        cards: [...n.cardIds.keys()],
+        planned: { ...n, deck: it.deck },
+      });
     }
     return out;
   }
 
   private planBasics(
     w: CoreWrites<NI, NU>,
-    items: { deck: DeckInfo<D>; input: BasicInput; front: string; back: string; key: string; schedule?: SchedState | null; directions?: D[] }[],
+    items: {
+      deck: DeckInfo<D>;
+      input: BasicInput;
+      front: string;
+      back: string;
+      key: string;
+      schedule?: SchedState | null;
+      directions?: D[];
+    }[],
     existing: Map<string, { id: string }>,
   ) {
-    const out: { note_id: string; front: string; status: "created" | "exists"; cards: D[]; planned?: { insert: NI; cardIds: Map<D, string>; deck: DeckInfo<D> } }[] = [];
+    const out: {
+      note_id: string;
+      front: string;
+      status: "created" | "exists";
+      cards: D[];
+      planned?: { insert: NI; cardIds: Map<D, string>; deck: DeckInfo<D> };
+    }[] = [];
     for (const it of items) {
-      const ex = existing.get(it.key) ?? (it.input.external_id ? existing.get(`ext:${it.input.external_id}`) : undefined);
+      const ex =
+        existing.get(it.key) ?? (it.input.external_id ? existing.get(`ext:${it.input.external_id}`) : undefined);
       if (ex) {
         out.push({ note_id: ex.id, front: it.front, status: "exists", cards: [] });
         continue;
       }
-      const enabled = (it.directions?.length ? it.directions : it.input.reversible ? ["front>back", "back>front"] : ["front>back"]) as D[];
-      const n = this.planNewNote(w, it.deck, { type: "basic", front: it.front, back: it.back }, enabled, { ...it.input, schedule: it.schedule });
+      const enabled = (
+        it.directions?.length ? it.directions : it.input.reversible ? ["front>back", "back>front"] : ["front>back"]
+      ) as D[];
+      const n = this.planNewNote(w, it.deck, { type: "basic", front: it.front, back: it.back }, enabled, {
+        ...it.input,
+        schedule: it.schedule,
+      });
       existing.set(it.key, { id: n.insert.id });
-      out.push({ note_id: n.insert.id, front: it.front, status: "created", cards: [...n.cardIds.keys()], planned: { ...n, deck: it.deck } });
+      out.push({
+        note_id: n.insert.id,
+        front: it.front,
+        status: "created",
+        cards: [...n.cardIds.keys()],
+        planned: { ...n, deck: it.deck },
+      });
     }
     return out;
   }
@@ -690,8 +799,15 @@ export class WordStore<
     const w = this.writes();
     const deck = this.deckResolver(w, await this.loadDecks())(deckName);
     const pool = await this.wordCandidates(parsed.map((p) => p.word));
-    const cards = opts.on_conflict === "merge" ? await this.cardsOfNotes(pool.map((n) => n.id)) : new Map<string, CardRow<D>[]>();
-    const out = this.planWords(w, parsed.map((p) => ({ ...p, deck })), pool, cards, opts.on_conflict ?? "skip");
+    const cards =
+      opts.on_conflict === "merge" ? await this.cardsOfNotes(pool.map((n) => n.id)) : new Map<string, CardRow<D>[]>();
+    const out = this.planWords(
+      w,
+      parsed.map((p) => ({ ...p, deck })),
+      pool,
+      cards,
+      opts.on_conflict ?? "skip",
+    );
     await this.commit(w);
     return out.map(({ planned: _, ...r }) => r);
   }
@@ -707,7 +823,11 @@ export class WordStore<
     });
     const w = this.writes();
     const deck = this.deckResolver(w, await this.loadDecks())(deckName);
-    const out = this.planBasics(w, parsed.map((p) => ({ ...p, deck })), this.basicIndex(await this.basicNotes()));
+    const out = this.planBasics(
+      w,
+      parsed.map((p) => ({ ...p, deck })),
+      this.basicIndex(await this.basicNotes()),
+    );
     await this.commit(w);
     return out.map(({ planned: _, ...r }) => r);
   }
@@ -724,27 +844,50 @@ export class WordStore<
     const tz = this.tz(opts.tz);
     const errors: { row: number; reason: string; data: BR }[] = [];
     const words: { row: number; deck: string; parsed: ParsedWord<WI> }[] = [];
-    const basics: { row: number; deck: string; input: BasicInput; directions?: D[]; schedule: SchedState | null }[] = [];
+    const basics: { row: number; deck: string; input: BasicInput; directions?: D[]; schedule: SchedState | null }[] =
+      [];
     raw.forEach((r, i) => {
       const row = i + 1;
       const rr = r as unknown as Rec;
       const deck = clean(r.deck) ?? clean(opts.deck);
       if (!deck) return errors.push({ row, reason: "no deck (give deck per row or as the default)", data: r });
-      const tooLong = Object.keys(rr).find((k) => typeof rr[k] === "string" && (rr[k]).length > FIELD_MAX);
-      if (tooLong) return errors.push({ row, reason: `${tooLong} longer than ${FIELD_MAX} characters`, data: { ...r, [tooLong]: `${(rr[tooLong] as string).slice(0, 50)}…` } });
+      const tooLong = Object.keys(rr).find((k) => typeof rr[k] === "string" && rr[k].length > FIELD_MAX);
+      if (tooLong)
+        return errors.push({
+          row,
+          reason: `${tooLong} longer than ${FIELD_MAX} characters`,
+          data: { ...r, [tooLong]: `${(rr[tooLong] as string).slice(0, 50)}…` },
+        });
       const isBasic = !!(clean(r.front) || clean(r.back));
       const dirs = splitTags(r.directions ?? undefined);
       const badDir = dirs.find((d) => !this.dirForType(d, isBasic ? "basic" : "word"));
-      if (badDir) return errors.push({ row, reason: `"${badDir}" is not a ${isBasic ? "basic" : "word"} direction`, data: r });
+      if (badDir)
+        return errors.push({ row, reason: `"${badDir}" is not a ${isBasic ? "basic" : "word"} direction`, data: r });
       let schedule: SchedState | null = null;
       try {
-        if (r.schedule) schedule = this.parseSchedule(typeof r.schedule === "string" ? (JSON.parse(r.schedule) as ScheduleArg) : r.schedule, tz);
+        if (r.schedule)
+          schedule = this.parseSchedule(
+            typeof r.schedule === "string" ? (JSON.parse(r.schedule) as ScheduleArg) : r.schedule,
+            tz,
+          );
         const tags = splitTags(r.tags);
         if (isBasic) {
-          if (!clean(r.front) || !clean(r.back)) return errors.push({ row, reason: "basic row needs front and back", data: r });
+          if (!clean(r.front) || !clean(r.back))
+            return errors.push({ row, reason: "basic row needs front and back", data: r });
           basics.push({
-            row, deck, schedule, directions: dirs.length ? (dirs as D[]) : undefined,
-            input: withAccept({ front: r.front!, back: r.back!, notes: r.notes, trap: r.trap, tags, external_id: clean(r.external_id), accept: splitTags(r.accept ?? undefined) }),
+            row,
+            deck,
+            schedule,
+            directions: dirs.length ? (dirs as D[]) : undefined,
+            input: withAccept({
+              front: r.front!,
+              back: r.back!,
+              notes: r.notes,
+              trap: r.trap,
+              tags,
+              external_id: clean(r.external_id),
+              accept: splitTags(r.accept ?? undefined),
+            }),
           });
           return;
         }
@@ -755,30 +898,56 @@ export class WordStore<
         const input: Rec = {};
         for (const k of this.lang.bulkWordFields) input[k] = rr[k];
         const parsed = this.parseWord({
-          ...input, meaning: r.meaning ?? "", notes: r.notes, trap: r.trap, tags, directions: dirs.length ? (dirs as D[]) : undefined,
-          extra: Object.keys(extra).length ? extra : null, external_id: clean(r.external_id),
+          ...input,
+          meaning: r.meaning ?? "",
+          notes: r.notes,
+          trap: r.trap,
+          tags,
+          directions: dirs.length ? (dirs as D[]) : undefined,
+          extra: Object.keys(extra).length ? extra : null,
+          external_id: clean(r.external_id),
         } as unknown as WI);
         if (!parsed) return errors.push({ row, reason: `needs ${this.wc} (or entry) and meaning`, data: r });
         words.push({ row, deck, parsed: { ...parsed, schedule } });
       } catch (e) {
         if (!(e instanceof UserError) && !(e instanceof SyntaxError)) throw e;
-        return errors.push({ row, reason: (e).message, data: r });
+        return errors.push({ row, reason: e.message, data: r });
       }
     });
 
     const w = this.writes();
     const deckFor = this.deckResolver(w, await this.loadDecks());
     const onConflict = opts.on_conflict ?? "skip";
-    const [pool, basicNotes] = await Promise.all([this.wordCandidates(words.map((x) => x.parsed.word)), basics.length ? this.basicNotes() : Promise.resolve([])]);
-    const cards = onConflict === "merge" ? await this.cardsOfNotes(pool.map((n) => n.id)) : new Map<string, CardRow<D>[]>();
-    const wOut = this.planWords(w, words.map((x) => ({ ...x.parsed, deck: deckFor(x.deck) })), pool, cards, onConflict);
-    const parsedBasics = basics.map((x) => ({ ...this.parseBasic(x.input)!, schedule: x.schedule, directions: x.directions, deck: deckFor(x.deck) }));
+    const [pool, basicNotes] = await Promise.all([
+      this.wordCandidates(words.map((x) => x.parsed.word)),
+      basics.length ? this.basicNotes() : Promise.resolve([]),
+    ]);
+    const cards =
+      onConflict === "merge" ? await this.cardsOfNotes(pool.map((n) => n.id)) : new Map<string, CardRow<D>[]>();
+    const wOut = this.planWords(
+      w,
+      words.map((x) => ({ ...x.parsed, deck: deckFor(x.deck) })),
+      pool,
+      cards,
+      onConflict,
+    );
+    const parsedBasics = basics.map((x) => ({
+      ...this.parseBasic(x.input)!,
+      schedule: x.schedule,
+      directions: x.directions,
+      deck: deckFor(x.deck),
+    }));
     const bOut = this.planBasics(w, parsedBasics, this.basicIndex(basicNotes));
     const statements = await this.commit(w);
     const all: (Rec & { row: number; status: string })[] = [
       ...wOut.map((o, i) => ({
-        row: words[i]!.row, note_id: o.note_id, [this.wc]: o[this.wc], [this.qc]: o[this.qc], status: o.status,
-        ...(o.status === "merged" ? { cards: o.cards } : {}), ...(o.candidates ? { candidates: o.candidates } : {}),
+        row: words[i]!.row,
+        note_id: o.note_id,
+        [this.wc]: o[this.wc],
+        [this.qc]: o[this.qc],
+        status: o.status,
+        ...(o.status === "merged" ? { cards: o.cards } : {}),
+        ...(o.candidates ? { candidates: o.candidates } : {}),
         ...(o.warnings ? { warnings: o.warnings } : {}),
       })),
       ...bOut.map((o, i) => ({ row: basics[i]!.row, note_id: o.note_id, front: o.front, status: o.status })),
@@ -837,7 +1006,9 @@ export class WordStore<
       this.notesByIds(ids),
       this.cardsOfNotes(ids),
       this.db
-        .prepare(`SELECT note_id, tag FROM ${this.t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?)) ORDER BY tag`)
+        .prepare(
+          `SELECT note_id, tag FROM ${this.t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?)) ORDER BY tag`,
+        )
         .bind(JSON.stringify(ids))
         .all<{ note_id: string; tag: string }>(),
     ]);
@@ -847,7 +1018,12 @@ export class WordStore<
       .filter((id) => byId.has(id))
       .map((id) => {
         const n = byId.get(id)!;
-        return this.presentNote(n, n.deck_name, (tagsBy.get(id) ?? []).map((t) => t.tag), cards.get(id) ?? []);
+        return this.presentNote(
+          n,
+          n.deck_name,
+          (tagsBy.get(id) ?? []).map((t) => t.tag),
+          cards.get(id) ?? [],
+        );
       });
   }
 
@@ -901,7 +1077,9 @@ export class WordStore<
       if (u.trap !== undefined) upd.trap = this.lang.cleanText(u.trap);
       const alts = u.accept ? u.accept.map((a) => String(a).trim()).filter(Boolean) : null;
       if (alts && n.type !== "basic") throw new UserError("accept is for basic notes (words use extra.alt_meanings)");
-      if (u.extra !== undefined) upd.extra = u.extra || alts ? JSON.stringify({ ...(u.extra ?? {}), ...(alts ? { alt_backs: alts } : {}) }) : null;
+      if (u.extra !== undefined)
+        upd.extra =
+          u.extra || alts ? JSON.stringify({ ...(u.extra ?? {}), ...(alts ? { alt_backs: alts } : {}) }) : null;
       else if (alts) upd.extra_merge = JSON.stringify({ alt_backs: alts });
       if (u.deck) upd.deck_id = deckFor(u.deck).id;
       w.patchNote(upd as unknown as NU);
@@ -931,7 +1109,8 @@ export class WordStore<
   }
 
   async deleteNotes(noteIds: string[], opts: { confirm?: boolean } = {}) {
-    if (opts.confirm !== true) throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
+    if (opts.confirm !== true)
+      throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
     if (!noteIds.length) throw new UserError("Give note_ids");
     if (noteIds.length > 100) throw new UserError("At most 100 notes per call");
     const ids = [...new Set(noteIds)];
@@ -953,18 +1132,30 @@ export class WordStore<
         .run();
     }
     const found = new Set(results.map((r) => r.id));
-    return { deleted: results.map((r) => ({ ...this.brief(r), cards: r.cards, reviews: r.reviews })), not_found: ids.filter((id) => !found.has(id)) };
+    return {
+      deleted: results.map((r) => ({ ...this.brief(r), cards: r.cards, reviews: r.reviews })),
+      not_found: ids.filter((id) => !found.has(id)),
+    };
   }
 
   /** Text search over lang.searchColumns and the folded word. */
-  async searchNotes(opts: { query?: string; deck?: string; tag?: string; type?: NoteType; limit?: number; offset?: number }) {
+  async searchNotes(opts: {
+    query?: string;
+    deck?: string;
+    tag?: string;
+    type?: NoteType;
+    limit?: number;
+    offset?: number;
+  }) {
     const where = ["n.user_id = ?"];
     const vals: unknown[] = [this.userId];
     if (opts.query) {
       const pat = `%${opts.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       const fold = `%${this.lang.matchKey(opts.query).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       const cols = this.lang.searchColumns.map((c) => `n.${c}`);
-      where.push(`(${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(" OR ")} OR n.${this.lang.cols.fold} LIKE ? ESCAPE '\\')`);
+      where.push(
+        `(${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(" OR ")} OR n.${this.lang.cols.fold} LIKE ? ESCAPE '\\')`,
+      );
       vals.push(...cols.map(() => pat), fold);
     }
     if (opts.deck) {
@@ -981,7 +1172,9 @@ export class WordStore<
     }
     vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
     const { results } = await this.db
-      .prepare(`SELECT n.id FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`)
+      .prepare(
+        `SELECT n.id FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`,
+      )
       .bind(...vals)
       .all<{ id: string }>();
     return this.presentNotes(results.map((r) => r.id));
@@ -1005,13 +1198,31 @@ export class WordStore<
       if (m.status === "found") {
         const n = m.note!;
         return {
-          query, found: true, status: "found", ...this.brief(n), ...this.lang.lookupExtra(n), trap: n.trap, cards: cards.get(n.id) ?? [],
-          ...(m.fuzzy ? { fuzzy: true } : {}), ...(m.deck_mismatch ? { deck_mismatch: true } : {}), ...(m.qualifier_mismatch ? { [this.lang.qualifierMismatch]: true } : {}),
+          query,
+          found: true,
+          status: "found",
+          ...this.brief(n),
+          ...this.lang.lookupExtra(n),
+          trap: n.trap,
+          cards: cards.get(n.id) ?? [],
+          ...(m.fuzzy ? { fuzzy: true } : {}),
+          ...(m.deck_mismatch ? { deck_mismatch: true } : {}),
+          ...(m.qualifier_mismatch ? { [this.lang.qualifierMismatch]: true } : {}),
         };
       }
-      return { query, found: false, status: m.status, ...(m.fuzzy ? { fuzzy: true } : {}), ...(m.candidates.length ? { candidates: dedupe(m.candidates.map((n) => this.brief(n))) } : {}) };
+      return {
+        query,
+        found: false,
+        status: m.status,
+        ...(m.fuzzy ? { fuzzy: true } : {}),
+        ...(m.candidates.length ? { candidates: dedupe(m.candidates.map((n) => this.brief(n))) } : {}),
+      };
     });
-    return { found: items.filter((i) => i.found).length, not_found: items.filter((i) => !i.found).length, words: items };
+    return {
+      found: items.filter((i) => i.found).length,
+      not_found: items.filter((i) => !i.found).length,
+      words: items,
+    };
   }
 
   // ---------- review ----------
@@ -1025,10 +1236,18 @@ export class WordStore<
       let g = groups.get(show);
       if (!g) groups.set(show, (g = { show, ask: [] }));
       const parts = n.type === "word" && face === this.lang.targetFace ? this.lang.parts(n, extra) : [];
-      g.ask.push({ face, card_id: c.card_id, direction: c.direction, accept: this.acceptFor(n, face, extra), ...(parts.length ? { parts } : {}) });
+      g.ask.push({
+        face,
+        card_id: c.card_id,
+        direction: c.direction,
+        accept: this.acceptFor(n, face, extra),
+        ...(parts.length ? { parts } : {}),
+      });
     }
     const order = [this.lang.targetFace, "meaning", "front", "back"];
-    const sorted = [...groups.values()].sort((a, b) => b.ask.length - a.ask.length || order.indexOf(a.show) - order.indexOf(b.show));
+    const sorted = [...groups.values()].sort(
+      (a, b) => b.ask.length - a.ask.length || order.indexOf(a.show) - order.indexOf(b.show),
+    );
     return mode === "single" ? sorted.flatMap((g) => g.ask.map((a) => ({ show: g.show, ask: [a] }))) : sorted;
   }
 
@@ -1063,7 +1282,12 @@ export class WordStore<
       if (isNew) newCount++;
       const extra = parseJson<Rec | null>(first.extra, null);
       const n = { ...first, id: noteId } as unknown as WordRow;
-      const prompts = this.groupPrompts(n, extra, rows.map((r) => ({ card_id: r.card_id, direction: r.direction })), mode);
+      const prompts = this.groupPrompts(
+        n,
+        extra,
+        rows.map((r) => ({ card_id: r.card_id, direction: r.direction })),
+        mode,
+      );
       const shown = opts.all_prompts ? prompts : prompts.filter((p) => p.show === prompts[0]!.show);
       asked.push(shown.flatMap((p) => p.ask.map((a) => a.card_id)));
       const word = first.type === "word";
@@ -1115,10 +1339,25 @@ export class WordStore<
                  WHERE ${where.join(" AND ")}`;
     const [{ results }, total] = await Promise.all([
       this.db
-        .prepare(`SELECT p.id AS pending_id, p.card_id, p.answer, p.answered_at, p.source, c.direction, c.state, n.*, d.name AS deck_name ${sql} ORDER BY p.answered_at LIMIT ?`)
+        .prepare(
+          `SELECT p.id AS pending_id, p.card_id, p.answer, p.answered_at, p.source, c.direction, c.state, n.*, d.name AS deck_name ${sql} ORDER BY p.answered_at LIMIT ?`,
+        )
         .bind(...vals, Math.min(opts.limit ?? 50, 200))
-        .all<WordRowWithDeck & { pending_id: string; card_id: string; answer: string | null; answered_at: number; source: string; direction: D; state: number }>(),
-      this.db.prepare(`SELECT COUNT(*) AS n ${sql}`).bind(...vals).first<{ n: number }>(),
+        .all<
+          WordRowWithDeck & {
+            pending_id: string;
+            card_id: string;
+            answer: string | null;
+            answered_at: number;
+            source: string;
+            direction: D;
+            state: number;
+          }
+        >(),
+      this.db
+        .prepare(`SELECT COUNT(*) AS n ${sql}`)
+        .bind(...vals)
+        .first<{ n: number }>(),
     ]);
     return {
       pending: total?.n ?? 0,
@@ -1127,13 +1366,24 @@ export class WordStore<
         const [shown, asked] = r.direction.split(">") as [string, string];
         const parts = r.type === "word" && asked === this.lang.targetFace ? this.lang.parts(r, extra) : [];
         return {
-          card_id: r.card_id, note_id: r.id, deck: r.deck_name, type: r.type, direction: r.direction, shown, asked,
+          card_id: r.card_id,
+          note_id: r.id,
+          deck: r.deck_name,
+          type: r.type,
+          direction: r.direction,
+          shown,
+          asked,
           faces: r.type === "word" ? this.lang.dueFaces(r) : { front: r.front, back: r.back },
           ...(r.type === "word" ? this.lang.afterAnswer(r) : {}),
           accept: this.acceptFor(r, asked, extra),
           ...(parts.length ? { parts } : {}),
-          trap: r.trap, notes: r.notes, ...(extra ? { extra } : {}),
-          answer: r.answer, answered_at: iso(r.answered_at), source: r.source, is_new: r.state === 0,
+          trap: r.trap,
+          notes: r.notes,
+          ...(extra ? { extra } : {}),
+          answer: r.answer,
+          answered_at: iso(r.answered_at),
+          source: r.source,
+          is_new: r.state === 0,
         };
       }),
     };
@@ -1141,16 +1391,30 @@ export class WordStore<
 
   // ---------- sessions ----------
 
-  async sessionStart(opts: { decks?: string[]; since?: string | number; tz?: string; kind?: "text" | "voice"; include_due?: boolean; due_limit?: number; ask_mode?: AskMode }) {
+  async sessionStart(opts: {
+    decks?: string[];
+    since?: string | number;
+    tz?: string;
+    kind?: "text" | "voice";
+    include_due?: boolean;
+    due_limit?: number;
+    ask_mode?: AskMode;
+  }) {
     const now = this.clock();
     const tz = this.tz(opts.tz);
     const allDecks = await this.listDecks();
     const wanted = opts.decks?.length ? opts.decks.map((d) => d.trim()) : null;
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
-    const { sessionId, since, sinceSource, openSessions, recentlyClosed } = await this.openSession({ since: opts.since, tz, kind: opts.kind, decks: wanted }, now);
+    const { sessionId, since, sinceSource, openSessions, recentlyClosed } = await this.openSession(
+      { since: opts.since, tz, kind: opts.kind, decks: wanted },
+      now,
+    );
     const perDeck = await this.deckOverview(decks, since, now, this.lang.defaultWordDirections);
-    const due = (opts.include_due ?? true) ? await this.getDue({ decks: decks.map((d) => d.name), limit: opts.due_limit ?? 20, ask_mode: opts.ask_mode }) : null;
+    const due =
+      (opts.include_due ?? true)
+        ? await this.getDue({ decks: decks.map((d) => d.name), limit: opts.due_limit ?? 20, ask_mode: opts.ask_mode })
+        : null;
     return {
       session_id: sessionId,
       now: iso(now),
@@ -1193,7 +1457,8 @@ export class WordStore<
     const qc = this.qc;
     const L = this.lang;
     if (reviews.length > 300) throw new UserError("At most 300 reviews per session_end");
-    if (addWords.length > 200 || addBasic.length > 200) throw new UserError("At most 200 add_words and 200 add_basic per session_end");
+    if (addWords.length > 200 || addBasic.length > 200)
+      throw new UserError("At most 200 add_words and 200 add_basic per session_end");
 
     const { session, requestHash, appending, duplicate } = await this.beginSessionEnd(sessionId, input, input.append);
     if (duplicate) return { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
@@ -1213,11 +1478,14 @@ export class WordStore<
         throw new UserError(`reviews[${i}]: ${(e as Error).message}`);
       }
       const kind = r.card_id ? "card" : clean(r.front) ? "basic" : wordOf(r) ? "word" : null;
-      if (!kind) throw new UserError(`reviews[${i}]: give card_id, ${wc} (+${qc}) for a word, or front for a basic note`);
+      if (!kind)
+        throw new UserError(`reviews[${i}]: give card_id, ${wc} (+${qc}) for a word, or front for a basic note`);
       let direction = r.direction;
-      if (direction && !allDirs.includes(direction)) throw new UserError(`reviews[${i}]: unknown direction "${direction}" (${allDirs.join(", ")})`);
+      if (direction && !allDirs.includes(direction))
+        throw new UserError(`reviews[${i}]: unknown direction "${direction}" (${allDirs.join(", ")})`);
       if (kind === "word") {
-        if (!direction) throw new UserError(`reviews[${i}]: direction is required for a word (${L.wordDirections.join(" or ")})`);
+        if (!direction)
+          throw new UserError(`reviews[${i}]: direction is required for a word (${L.wordDirections.join(" or ")})`);
         if (!this.isWordDir(direction)) throw new UserError(`reviews[${i}]: ${direction} is not a word direction`);
       }
       if (kind === "basic") {
@@ -1242,7 +1510,9 @@ export class WordStore<
     const w = this.writes(now);
     const deckFor = this.deckResolver(w, decks);
     const sessionDecks = parseJson<string[] | null>(session.decks, null);
-    const defaultDeckName = clean(input.deck) ?? (sessionDecks?.length === 1 ? sessionDecks[0]! : decks.size === 1 ? [...decks.keys()][0]! : null);
+    const defaultDeckName =
+      clean(input.deck) ??
+      (sessionDecks?.length === 1 ? sessionDecks[0]! : decks.size === 1 ? [...decks.keys()][0]! : null);
     const needDeck = (name: string | null, what: string) => {
       const n = name ?? defaultDeckName;
       if (!n) throw new UserError(`${what}: no deck given (set deck on the entry or session_end.deck)`);
@@ -1253,12 +1523,16 @@ export class WordStore<
     const cardIds = parsedReviews.filter((p) => p.kind === "card").map((p) => p.r.card_id!);
     const needBasics = basics.length > 0 || parsedReviews.some((p) => p.kind === "basic");
     const [pool, basicPool, idCards] = await Promise.all([
-      this.wordCandidates([...parsedReviews.filter((p) => p.kind === "word").map((p) => wordOf(p.r)!), ...words.map((x) => x.word)]),
+      this.wordCandidates([
+        ...parsedReviews.filter((p) => p.kind === "word").map((p) => wordOf(p.r)!),
+        ...words.map((x) => x.word),
+      ]),
       needBasics ? this.basicNotes() : Promise.resolve([] as WordRowWithDeck[]),
       cardIds.length ? this.cardsByIds(cardIds) : Promise.resolve([] as CardRow<D>[]),
     ]);
     const notes = new Map<string, WordRowWithDeck>([...pool, ...basicPool].map((n) => [n.id, n]));
-    for (const n of await this.notesByIds([...new Set(idCards.map((c) => c.note_id))].filter((id) => !notes.has(id)))) notes.set(n.id, n);
+    for (const n of await this.notesByIds([...new Set(idCards.map((c) => c.note_id))].filter((id) => !notes.has(id))))
+      notes.set(n.id, n);
     const cardsList = await this.cardsOfNotes([...notes.keys()]);
     const cardsByNote = new Map<string, Map<D, CardRow<D>>>();
     const cardById = new Map<string, CardRow<D>>();
@@ -1278,8 +1552,15 @@ export class WordStore<
       notes.set(row.id, row);
       if (row.type === "basic") basicPool.push(row);
       plannedInserts.set(row.id, p.insert);
-      for (const [d, cid] of p.cardIds) addCard({ ...emptyState(now), id: cid, note_id: row.id, direction: d, suspended: 0, created_at: now });
-      createdNotes.push({ note_id: row.id, deck: p.deck.name, via, ...this.faceFields(row), cards: [...p.cardIds.keys()] });
+      for (const [d, cid] of p.cardIds)
+        addCard({ ...emptyState(now), id: cid, note_id: row.id, direction: d, suspended: 0, created_at: now });
+      createdNotes.push({
+        note_id: row.id,
+        deck: p.deck.name,
+        via,
+        ...this.faceFields(row),
+        cards: [...p.cardIds.keys()],
+      });
       return row;
     };
     const wordPool = [...pool];
@@ -1290,16 +1571,36 @@ export class WordStore<
     basicsOut.forEach((o) => o.planned && registerPlanned(o.planned, "add_basic"));
 
     // ---- resolve reviews ----
-    type Problem = { index: number; status: string; reason: string; input: Record<string, unknown>; candidates?: unknown[] };
+    type Problem = {
+      index: number;
+      status: string;
+      reason: string;
+      input: Record<string, unknown>;
+      candidates?: unknown[];
+    };
     const problems: Problem[] = [];
     const resolved: {
-      p: (typeof parsedReviews)[number]; card: CardRow<D>; note: WordRowWithDeck; noteCreated: boolean; cardCreated: boolean;
-      deckMismatch?: boolean; fuzzy?: boolean; qualifierMismatch?: boolean;
+      p: (typeof parsedReviews)[number];
+      card: CardRow<D>;
+      note: WordRowWithDeck;
+      noteCreated: boolean;
+      cardCreated: boolean;
+      deckMismatch?: boolean;
+      fuzzy?: boolean;
+      qualifierMismatch?: boolean;
     }[] = [];
     const enabledPatch = new Map<string, Set<D>>();
     const echo = (r: RI) =>
       Object.fromEntries(
-        Object.entries({ card_id: r.card_id, deck: r.deck, [wc]: rw(r)[wc], [qc]: rw(r)[qc], front: r.front, direction: r.direction, rating: r.rating }).filter(([, v]) => v != null),
+        Object.entries({
+          card_id: r.card_id,
+          deck: r.deck,
+          [wc]: rw(r)[wc],
+          [qc]: rw(r)[qc],
+          front: r.front,
+          direction: r.direction,
+          rating: r.rating,
+        }).filter(([, v]) => v != null),
       );
     const wordNotes = () => [...notes.values()].filter((n) => n.type === "word");
 
@@ -1318,9 +1619,20 @@ export class WordStore<
       let qualifierMismatch = false;
       let candidates: WordRowWithDeck[] = [];
       if (p.kind === "word") {
-        const m = matchWord(L, wordNotes(), { word: wordOf(r)!, qualifier: rw(r)[qc] as string | null | undefined, deck: r.deck, meaning: r.meaning });
+        const m = matchWord(L, wordNotes(), {
+          word: wordOf(r)!,
+          qualifier: rw(r)[qc] as string | null | undefined,
+          deck: r.deck,
+          meaning: r.meaning,
+        });
         if (m.status === "ambiguous") {
-          problems.push({ index: p.i, status: "ambiguous", reason: `several notes match; retry with ${qc}, deck, meaning or card_id`, input: echo(r), candidates: m.candidates.map((n) => this.brief(n)) });
+          problems.push({
+            index: p.i,
+            status: "ambiguous",
+            reason: `several notes match; retry with ${qc}, deck, meaning or card_id`,
+            input: echo(r),
+            candidates: m.candidates.map((n) => this.brief(n)),
+          });
           continue;
         }
         if (m.status === "found") {
@@ -1333,9 +1645,16 @@ export class WordStore<
       } else {
         const key = this.textKey(r.front);
         let hits = basicPool.filter((n) => this.textKey(n.front) === key);
-        if (hits.length > 1 && r.deck) hits = hits.filter((n) => n.deck_name === r.deck).length ? hits.filter((n) => n.deck_name === r.deck) : hits;
+        if (hits.length > 1 && r.deck)
+          hits = hits.filter((n) => n.deck_name === r.deck).length ? hits.filter((n) => n.deck_name === r.deck) : hits;
         if (hits.length > 1) {
-          problems.push({ index: p.i, status: "ambiguous", reason: "several notes match; retry with deck or card_id", input: echo(r), candidates: hits.map((n) => this.brief(n)) });
+          problems.push({
+            index: p.i,
+            status: "ambiguous",
+            reason: "several notes match; retry with deck or card_id",
+            input: echo(r),
+            candidates: hits.map((n) => this.brief(n)),
+          });
           continue;
         }
         if (hits[0]) {
@@ -1348,9 +1667,11 @@ export class WordStore<
         const missing = p.kind === "word" ? (!clean(r.meaning) ? "meaning" : null) : !clean(r.back) ? "back" : null;
         if (missing || !deckName) {
           problems.push({
-            index: p.i, status: "unmatched",
+            index: p.i,
+            status: "unmatched",
             reason: missing ? `no such note; give ${missing} to create it` : "no such note and no deck to create it in",
-            input: echo(r), ...(candidates.length ? { candidates: candidates.map((n) => this.brief(n)) } : {}),
+            input: echo(r),
+            ...(candidates.length ? { candidates: candidates.map((n) => this.brief(n)) } : {}),
           });
           continue;
         }
@@ -1359,12 +1680,36 @@ export class WordStore<
         if (p.kind === "word") {
           const winput: Rec = {};
           for (const k of L.reviewCreateFields) winput[k] = rw(r)[k];
-          const pw = this.parseWord({ ...winput, meaning: r.meaning!, notes: r.notes, trap: r.trap, tags: r.tags } as unknown as WI)!;
+          const pw = this.parseWord({
+            ...winput,
+            meaning: r.meaning!,
+            notes: r.notes,
+            trap: r.trap,
+            tags: r.tags,
+          } as unknown as WI)!;
           const enabled = [...new Set([...(deck.default_directions ?? L.defaultWordDirections), dir])];
-          note = registerPlanned({ ...this.planNewNote(w, deck, { type: "word", ...pw.fields, ...pw.keys }, enabled, { ...r, extra: pw.extra }), deck }, "review");
+          note = registerPlanned(
+            {
+              ...this.planNewNote(w, deck, { type: "word", ...pw.fields, ...pw.keys }, enabled, {
+                ...r,
+                extra: pw.extra,
+              }),
+              deck,
+            },
+            "review",
+          );
         } else {
           note = registerPlanned(
-            { ...this.planNewNote(w, deck, { type: "basic", front: L.cleanText(r.front), back: L.cleanText(r.back) }, [...new Set<D>(["front>back" as D, dir])], r), deck },
+            {
+              ...this.planNewNote(
+                w,
+                deck,
+                { type: "basic", front: L.cleanText(r.front), back: L.cleanText(r.back) },
+                [...new Set<D>(["front>back" as D, dir])],
+                r,
+              ),
+              deck,
+            },
             "review",
           );
         }
@@ -1372,7 +1717,13 @@ export class WordStore<
       }
       const dir = p.direction!;
       if (!this.dirForType(dir, note.type)) {
-        problems.push({ index: p.i, status: "not_applicable", reason: `${dir} is not a ${note.type} direction`, input: echo(r), candidates: [this.brief(note)] });
+        problems.push({
+          index: p.i,
+          status: "not_applicable",
+          reason: `${dir} is not a ${note.type} direction`,
+          input: echo(r),
+          candidates: [this.brief(note)],
+        });
         continue;
       }
       let card = cardsByNote.get(note.id)?.get(dir);
@@ -1383,7 +1734,8 @@ export class WordStore<
         addCard(card);
         cardCreated = true;
         const planned = plannedInserts.get(note.id);
-        if (planned) planned.enabled_directions = JSON.stringify([...new Set([...JSON.parse(planned.enabled_directions), dir])]);
+        if (planned)
+          planned.enabled_directions = JSON.stringify([...new Set([...JSON.parse(planned.enabled_directions), dir])]);
         else {
           const set = enabledPatch.get(note.id) ?? new Set(parseJson<D[]>(note.enabled_directions, []));
           set.add(dir);
@@ -1399,7 +1751,12 @@ export class WordStore<
       for (let k = resolved.length - 1; k >= 0; k--) {
         const x = resolved[k]!;
         if (x.p.timeGiven && seen.has(`${x.card.id}|${x.p.rating}|${x.p.at}`)) {
-          problems.push({ index: x.p.i, status: "duplicate", reason: "already saved in this session (same card, rating and time); skipped", input: echo(x.p.r) });
+          problems.push({
+            index: x.p.i,
+            status: "duplicate",
+            reason: "already saved in this session (same card, rating and time); skipped",
+            input: echo(x.p.r),
+          });
           resolved.splice(k, 1);
         }
       }
@@ -1409,8 +1766,18 @@ export class WordStore<
     const { final, entries } = await this.planRatings(
       w,
       resolved.map(({ p, card }) => ({
-        card, rating: p.rating, at: p.at, timeGiven: p.timeGiven, source: p.r.source ?? input.source, defaultSource,
-        answer: p.r.answer ?? null, session_id: sessionId, verified: p.r.verified, early: p.r.early, feedback: p.r.feedback, parts: p.r.parts,
+        card,
+        rating: p.rating,
+        at: p.at,
+        timeGiven: p.timeGiven,
+        source: p.r.source ?? input.source,
+        defaultSource,
+        answer: p.r.answer ?? null,
+        session_id: sessionId,
+        verified: p.r.verified,
+        early: p.r.early,
+        feedback: p.r.feedback,
+        parts: p.r.parts,
       })),
     );
     const ratingCounts = { again: 0, hard: 0, good: 0, easy: 0 };
@@ -1435,35 +1802,41 @@ export class WordStore<
       ...(appending ? { appended_to_ended_session: true } : {}),
       ...(session.closed_by === "auto" ? { was_auto_closed: true } : {}),
       summary,
-      reviews: resolved.map(({ p, card, note, noteCreated, cardCreated, deckMismatch, fuzzy, qualifierMismatch }, k) => {
-        const { state, replayed } = final.get(card.id)!;
-        const e = entries[k]!;
-        return {
-          index: p.i,
-          card_id: card.id,
-          ...this.faceFields(note),
-          note_id: note.id,
-          direction: card.direction,
-          rating: p.r.rating,
-          reviewed_at: iso(e.at),
-          replayed_history: replayed,
-          state: STATE_NAMES[state.state],
-          next_due: iso(state.due),
-          interval_days: intervalDays(state, e.at),
-          ...(p.r.parts ? { parts: p.r.parts } : {}),
-          ...(e.graded ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } } : {}),
-          ...(p.r.feedback ? { feedback: p.r.feedback } : {}),
-          ...(noteCreated ? { note_created: true } : {}),
-          ...(cardCreated && !noteCreated ? { card_created: true } : {}),
-          ...(card.suspended ? { suspended: true } : {}),
-          ...(p.r.verified === false ? { verified: false } : {}),
-          ...(p.r.early ? { early: true, schedule_changed: false } : {}),
-          // Matched by sound only (speech-to-text spelling): check it's the intended word.
-          ...(fuzzy ? { fuzzy: true, [`matched_${wc}`]: note[wc] } : {}),
-          ...(qualifierMismatch ? { [L.qualifierMismatch]: { given: rw(p.r)[qc] ?? rw(p.r)[wc], stored: note[qc] } } : {}),
-          ...(deckMismatch ? { deck_mismatch: { requested: p.r.deck, actual: note.deck_name } } : {}),
-        };
-      }),
+      reviews: resolved.map(
+        ({ p, card, note, noteCreated, cardCreated, deckMismatch, fuzzy, qualifierMismatch }, k) => {
+          const { state, replayed } = final.get(card.id)!;
+          const e = entries[k]!;
+          return {
+            index: p.i,
+            card_id: card.id,
+            ...this.faceFields(note),
+            note_id: note.id,
+            direction: card.direction,
+            rating: p.r.rating,
+            reviewed_at: iso(e.at),
+            replayed_history: replayed,
+            state: STATE_NAMES[state.state],
+            next_due: iso(state.due),
+            interval_days: intervalDays(state, e.at),
+            ...(p.r.parts ? { parts: p.r.parts } : {}),
+            ...(e.graded
+              ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } }
+              : {}),
+            ...(p.r.feedback ? { feedback: p.r.feedback } : {}),
+            ...(noteCreated ? { note_created: true } : {}),
+            ...(cardCreated && !noteCreated ? { card_created: true } : {}),
+            ...(card.suspended ? { suspended: true } : {}),
+            ...(p.r.verified === false ? { verified: false } : {}),
+            ...(p.r.early ? { early: true, schedule_changed: false } : {}),
+            // Matched by sound only (speech-to-text spelling): check it's the intended word.
+            ...(fuzzy ? { fuzzy: true, [`matched_${wc}`]: note[wc] } : {}),
+            ...(qualifierMismatch
+              ? { [L.qualifierMismatch]: { given: rw(p.r)[qc] ?? rw(p.r)[wc], stored: note[qc] } }
+              : {}),
+            ...(deckMismatch ? { deck_mismatch: { requested: p.r.deck, actual: note.deck_name } } : {}),
+          };
+        },
+      ),
       problems,
       notes_created: createdNotes,
       add_words: wordsOut.map(({ planned: _, ...o }) => o),

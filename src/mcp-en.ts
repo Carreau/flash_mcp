@@ -20,8 +20,16 @@ const direction = z.enum(EN_DIRECTIONS);
 const wordDirection = z.enum(EN_WORD_DIRECTIONS);
 const rating = z.enum(["again", "hard", "good", "easy"]);
 const source = z.enum(["chat", "lesson", "self", "ui"]);
-const pos = short().nullish().describe("noun | verb | adjective | adverb | phrasal verb | phrase | ... (n., v., adj. accepted). Part of the identity: record (noun) ≠ record (verb)");
-const variants = z.array(short()).max(10).nullish().describe("Other accepted spellings; UK/US pairs (colour/color) are accepted automatically");
+const pos = short()
+  .nullish()
+  .describe(
+    "noun | verb | adjective | adverb | phrasal verb | phrase | ... (n., v., adj. accepted). Part of the identity: record (noun) ≠ record (verb)",
+  );
+const variants = z
+  .array(short())
+  .max(10)
+  .nullish()
+  .describe("Other accepted spellings; UK/US pairs (colour/color) are accepted automatically");
 const parts = z
   .object({ word: z.boolean().optional(), past: z.boolean().optional(), participle: z.boolean().optional() })
   .nullish()
@@ -32,16 +40,26 @@ const onConflict = z
   .describe(
     "Existing word (same word+pos; no pos given → the single note with that word): skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty fields). Schedules are kept.",
   );
-const askMode = z.enum(EN_ASK_MODES).optional().describe("grouped (default): all due faces for the shown face at once; single: one card per prompt");
-const trap = text().nullish().describe("Short pitfall shown AFTER the answer, e.g. 'actually = en fait, pas actuellement'");
+const askMode = z
+  .enum(EN_ASK_MODES)
+  .optional()
+  .describe("grouped (default): all due faces for the shown face at once; single: one card per prompt");
+const trap = text()
+  .nullish()
+  .describe("Short pitfall shown AFTER the answer, e.g. 'actually = en fait, pas actuellement'");
 const feedback = text().nullish().describe("Short feedback for the learner on this answer");
 const reviewFlags = {
   verified: z.boolean().optional().describe("false = judged correct but couldn't be checked. Default true"),
-  early: z.boolean().optional().describe("true = volunteered answer for a card that wasn't asked: kept in history, schedule NOT changed"),
+  early: z
+    .boolean()
+    .optional()
+    .describe("true = volunteered answer for a card that wasn't asked: kept in history, schedule NOT changed"),
 };
 
 const wordFields = {
-  word: short().describe("Base form without 'to': 'go', 'give up'. Raw teacher text is parsed: 'go, went, gone', 'give up (phrasal)', 'colour (US color)', 'record (n.)'"),
+  word: short().describe(
+    "Base form without 'to': 'go', 'give up'. Raw teacher text is parsed: 'go, went, gone', 'give up (phrasal)', 'colour (US color)', 'record (n.)'",
+  ),
   pos,
   ipa: short().nullish().describe("e.g. '/ɡəʊ/'"),
   verb_forms: short().nullish().describe("Irregular verbs: 'went, gone' (past, past participle)"),
@@ -131,7 +149,11 @@ function registerTools(server: McpServer, store: StoreEn): void {
       }),
       annotations: rw,
     },
-    wrap(async (a, tz) => ({ server_version: SERVER_VERSION_EN, tools_hash: TOOLS_HASH_EN, ...(await store.sessionStart({ ...a, tz })) })),
+    wrap(async (a, tz) => ({
+      server_version: SERVER_VERSION_EN,
+      tools_hash: TOOLS_HASH_EN,
+      ...(await store.sessionStart({ ...a, tz })),
+    })),
   );
 
   server.registerTool(
@@ -170,9 +192,17 @@ function registerTools(server: McpServer, store: StoreEn): void {
           )
           .max(300)
           .optional(),
-        add_words: z.array(z.object({ deck: short().optional(), ...wordFields })).max(200).optional(),
-        add_basic: z.array(z.object({ deck: short().optional(), ...basicFields })).max(200).optional(),
-        deck: short().optional().describe("Default deck for created notes (else the session's single deck, else your only deck)"),
+        add_words: z
+          .array(z.object({ deck: short().optional(), ...wordFields }))
+          .max(200)
+          .optional(),
+        add_basic: z
+          .array(z.object({ deck: short().optional(), ...basicFields }))
+          .max(200)
+          .optional(),
+        deck: short()
+          .optional()
+          .describe("Default deck for created notes (else the session's single deck, else your only deck)"),
         on_conflict: onConflict,
         source: source.optional(),
         append: z.boolean().optional(),
@@ -185,15 +215,24 @@ function registerTools(server: McpServer, store: StoreEn): void {
 
   server.registerTool(
     "list_decks",
-    { description: "List English decks with note, card and due counts and default directions.", inputSchema: z.object({ tz: tzSchema() }), annotations: ro },
+    {
+      description: "List English decks with note, card and due counts and default directions.",
+      inputSchema: z.object({ tz: tzSchema() }),
+      annotations: ro,
+    },
     wrap(async () => store.listDecks()),
   );
 
   server.registerTool(
     "create_deck",
     {
-      description: "Create a deck (also created on first add). default_directions for new word notes: default en>meaning + meaning>en; ['en>meaning'] = recognition only.",
-      inputSchema: z.object({ name: short(), description: text().optional(), default_directions: z.array(wordDirection).min(1).optional() }),
+      description:
+        "Create a deck (also created on first add). default_directions for new word notes: default en>meaning + meaning>en; ['en>meaning'] = recognition only.",
+      inputSchema: z.object({
+        name: short(),
+        description: text().optional(),
+        default_directions: z.array(wordDirection).min(1).optional(),
+      }),
       annotations: rw,
     },
     wrap(async (a) => store.createDeck(a.name, a.description, a.default_directions)),
@@ -202,8 +241,14 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "update_deck",
     {
-      description: "Change a deck's description or default_directions. apply_to_existing: also switch every word note in the deck (switched-off cards are suspended, never deleted).",
-      inputSchema: z.object({ name: short(), default_directions: z.array(wordDirection).min(1).optional(), description: text().nullish(), apply_to_existing: z.boolean().optional() }),
+      description:
+        "Change a deck's description or default_directions. apply_to_existing: also switch every word note in the deck (switched-off cards are suspended, never deleted).",
+      inputSchema: z.object({
+        name: short(),
+        default_directions: z.array(wordDirection).min(1).optional(),
+        description: text().nullish(),
+        apply_to_existing: z.boolean().optional(),
+      }),
       annotations: rw,
     },
     wrap(async ({ name, ...a }) => store.updateDeck(name, a)),
@@ -212,8 +257,14 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "add_words",
     {
-      description: "Add English words (irregular verbs with their forms, phrasal verbs, nouns, adjectives, expressions) with French meanings. Fields given explicitly win over what is parsed from raw text in word. Returns status per word and parse warnings.",
-      inputSchema: z.object({ deck: short(), words: z.array(z.object(wordFields)).min(1).max(100), on_conflict: onConflict, tz: tzSchema() }),
+      description:
+        "Add English words (irregular verbs with their forms, phrasal verbs, nouns, adjectives, expressions) with French meanings. Fields given explicitly win over what is parsed from raw text in word. Returns status per word and parse warnings.",
+      inputSchema: z.object({
+        deck: short(),
+        words: z.array(z.object(wordFields)).min(1).max(100),
+        on_conflict: onConflict,
+        tz: tzSchema(),
+      }),
       annotations: rw,
     },
     wrap(async (a, tz) => store.addWords(a.deck, a.words, { on_conflict: a.on_conflict, tz })),
@@ -222,7 +273,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "add_basic",
     {
-      description: "Add sentences or other front/back notes (English front → French back). Same front+back (folded) is not duplicated.",
+      description:
+        "Add sentences or other front/back notes (English front → French back). Same front+back (folded) is not duplicated.",
       inputSchema: z.object({ deck: short(), cards: z.array(z.object(basicFields)).min(1).max(100), tz: tzSchema() }),
       annotations: rw,
     },
@@ -282,7 +334,10 @@ function registerTools(server: McpServer, store: StoreEn): void {
       inputSchema: z.object({
         deck: short().optional(),
         deck_only: z.boolean().optional(),
-        words: z.array(z.object({ word: short(), pos, meaning: text().nullish() })).min(1).max(500),
+        words: z
+          .array(z.object({ word: short(), pos, meaning: text().nullish() }))
+          .min(1)
+          .max(500),
         tz: tzSchema(),
       }),
       annotations: ro,
@@ -293,7 +348,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "search_notes",
     {
-      description: "Find notes by text (word, meaning, verb forms, variants, front, back, notes), deck, tag or type. Returns cards with their schedule.",
+      description:
+        "Find notes by text (word, meaning, verb forms, variants, front, back, notes), deck, tag or type. Returns cards with their schedule.",
       inputSchema: z.object({
         query: z.string().optional(),
         deck: short().optional(),
@@ -311,7 +367,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "update_note",
     {
-      description: "Edit a note (fields, deck, tags). Changing word/pos changes the word's identity. tags merge unless replace_tags.",
+      description:
+        "Edit a note (fields, deck, tags). Changing word/pos changes the word's identity. tags merge unless replace_tags.",
       inputSchema: z.object({ note_id: z.string(), ...noteEdit, tz: tzSchema() }),
       annotations: rw,
     },
@@ -322,7 +379,13 @@ function registerTools(server: McpServer, store: StoreEn): void {
     "update_notes",
     {
       description: "Edit several notes in one atomic call (same fields as update_note).",
-      inputSchema: z.object({ updates: z.array(z.object({ note_id: z.string(), ...noteEdit })).min(1).max(100), tz: tzSchema() }),
+      inputSchema: z.object({
+        updates: z
+          .array(z.object({ note_id: z.string(), ...noteEdit }))
+          .min(1)
+          .max(100),
+        tz: tzSchema(),
+      }),
       annotations: rw,
     },
     wrap(async (a) => store.updateNotes(a.updates)),
@@ -332,7 +395,12 @@ function registerTools(server: McpServer, store: StoreEn): void {
     "set_directions",
     {
       description: `Switch directions on/off for a note (off = suspended, history kept). Word: ${EN_WORD_DIRECTIONS.join(", ")}. Basic: ${EN_BASIC_DIRECTIONS.join(", ")}.`,
-      inputSchema: z.object({ note_id: z.string(), enable: z.array(direction).optional(), disable: z.array(direction).optional(), tz: tzSchema() }),
+      inputSchema: z.object({
+        note_id: z.string(),
+        enable: z.array(direction).optional(),
+        disable: z.array(direction).optional(),
+        tz: tzSchema(),
+      }),
       annotations: rw,
     },
     wrap(async (a) => store.setDirections(a.note_id, a.enable, a.disable)),
@@ -341,7 +409,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "delete_note",
     {
-      description: "Permanently delete notes with their cards and history. ONLY when the learner explicitly asks; requires confirm: true.",
+      description:
+        "Permanently delete notes with their cards and history. ONLY when the learner explicitly asks; requires confirm: true.",
       inputSchema: z.object({ note_ids: z.array(z.string()).min(1).max(100), confirm: z.boolean() }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
@@ -377,7 +446,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "rate",
     {
-      description: "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. interval_days = next due − reviewed_at.",
+      description:
+        "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. interval_days = next due − reviewed_at.",
       inputSchema: z.object({
         reviews: z
           .array(
@@ -405,8 +475,13 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "stats",
     {
-      description: "Progress per direction (due, new, learning, review, lapses, retention), reviews by source, hardest notes.",
-      inputSchema: z.object({ deck: short().optional(), days: z.number().int().min(1).max(3650).optional(), tz: tzSchema() }),
+      description:
+        "Progress per direction (due, new, learning, review, lapses, retention), reviews by source, hardest notes.",
+      inputSchema: z.object({
+        deck: short().optional(),
+        days: z.number().int().min(1).max(3650).optional(),
+        tz: tzSchema(),
+      }),
       annotations: ro,
     },
     wrap(async ({ tz: _, ...a }) => store.stats(a)),
@@ -414,15 +489,24 @@ function registerTools(server: McpServer, store: StoreEn): void {
 
   server.registerTool(
     "note_history",
-    { description: "A note with its cards and full review history (with parts).", inputSchema: z.object({ note_id: z.string(), tz: tzSchema() }), annotations: ro },
+    {
+      description: "A note with its cards and full review history (with parts).",
+      inputSchema: z.object({ note_id: z.string(), tz: tzSchema() }),
+      annotations: ro,
+    },
     wrap(async (a) => store.noteHistory(a.note_id)),
   );
 
   server.registerTool(
     "get_pending_grading",
     {
-      description: "Answers typed in the phone UI with 'Grade later', oldest first, with faces, accept, parts, trap and the learner's answer. Grade with rate.",
-      inputSchema: z.object({ deck: short().optional(), limit: z.number().int().min(1).max(200).optional(), tz: tzSchema() }),
+      description:
+        "Answers typed in the phone UI with 'Grade later', oldest first, with faces, accept, parts, trap and the learner's answer. Grade with rate.",
+      inputSchema: z.object({
+        deck: short().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        tz: tzSchema(),
+      }),
       annotations: ro,
     },
     wrap(async (a) => store.pendingGrading(a)),
@@ -431,9 +515,19 @@ function registerTools(server: McpServer, store: StoreEn): void {
   server.registerTool(
     "set_schedule",
     {
-      description: "Set existing cards' schedules from another tool (migration). Reviews logged after its last_review are applied on top unless discard_existing_reviews.",
+      description:
+        "Set existing cards' schedules from another tool (migration). Reviews logged after its last_review are applied on top unless discard_existing_reviews.",
       inputSchema: z.object({
-        cards: z.array(z.object({ card_id: z.string(), schedule: scheduleSchema, discard_existing_reviews: z.boolean().optional() })).min(1).max(500),
+        cards: z
+          .array(
+            z.object({
+              card_id: z.string(),
+              schedule: scheduleSchema,
+              discard_existing_reviews: z.boolean().optional(),
+            }),
+          )
+          .min(1)
+          .max(500),
         tz: tzSchema(),
       }),
       annotations: rw,

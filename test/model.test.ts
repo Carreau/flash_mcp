@@ -71,7 +71,10 @@ describe("directions", () => {
   it("kana answers accept kanji (IME) except when the kanji is the prompt", () => {
     expect(acceptedAnswers(inu, "kana", "meaning")).toEqual(["いぬ", "犬"]);
     expect(acceptedAnswers(inu, "kana", "kanji")).toEqual(["いぬ"]);
-    expect(acceptedAnswers({ ...inu, extra: { alt_meanings: ["hound"] } }, "meaning", "kanji")).toEqual(["dog", "hound"]);
+    expect(acceptedAnswers({ ...inu, extra: { alt_meanings: ["hound"] } }, "meaning", "kanji")).toEqual([
+      "dog",
+      "hound",
+    ]);
   });
 });
 
@@ -130,9 +133,22 @@ describe("ask modes", () => {
 });
 
 describe("matching", () => {
-  const n = (id: string, kanji: string | null, kana: string, meaning: string, deck = "A") =>
-    ({ id, type: "word" as const, kanji, kana, meaning, front: null, back: null, deck_name: deck });
-  const idx = new NoteIndex([n("1", "紙", "かみ", "paper"), n("2", "髪", "かみ", "hair"), n("3", null, "さとう", "sugar"), n("4", "砂糖", "さとう", "sugar", "B")]);
+  const n = (id: string, kanji: string | null, kana: string, meaning: string, deck = "A") => ({
+    id,
+    type: "word" as const,
+    kanji,
+    kana,
+    meaning,
+    front: null,
+    back: null,
+    deck_name: deck,
+  });
+  const idx = new NoteIndex([
+    n("1", "紙", "かみ", "paper"),
+    n("2", "髪", "かみ", "hair"),
+    n("3", null, "さとう", "sugar"),
+    n("4", "砂糖", "さとう", "sugar", "B"),
+  ]);
   it("kanji+kana exact, kana-only note preferred, ambiguity, meaning and deck narrowing", () => {
     expect(idx.matchWord({ kanji: "紙", kana: "かみ" })).toMatchObject({ status: "found", note: { id: "1" } });
     expect(idx.matchWord({ kana: "かみ" }).status).toBe("ambiguous");
@@ -149,7 +165,9 @@ describe("times", () => {
     expect(formatLocal(Date.parse("2026-11-20T14:04:00Z"), "Europe/Paris")).toBe("2026-11-20 15:04 (Europe/Paris)");
     expect(new Date(parseTime("2026-11-20 15:04", "Europe/Paris")).toISOString()).toBe("2026-11-20T14:04:00.000Z");
     expect(new Date(parseTime("2026-07-01 15:04", "Europe/Paris")).toISOString()).toBe("2026-07-01T13:04:00.000Z");
-    expect(new Date(parseTime("2026-11-20T15:04:00+09:00", "Europe/Paris")).toISOString()).toBe("2026-11-20T06:04:00.000Z");
+    expect(new Date(parseTime("2026-11-20T15:04:00+09:00", "Europe/Paris")).toISOString()).toBe(
+      "2026-11-20T06:04:00.000Z",
+    );
     expect(parseTime("nope", "Europe/Paris")).toBeNaN();
     expect(addLocalTimes({ a: [{ due: "2026-11-20T14:04:00.000Z" }] }, "Asia/Tokyo")).toEqual({
       a: [{ due: "2026-11-20T14:04:00.000Z", due_local: "2026-11-20 23:04 (Asia/Tokyo)" }],
@@ -159,7 +177,10 @@ describe("times", () => {
 
 describe("csv", () => {
   it("handles quotes, CRLF and tag separators", () => {
-    expect(parseCsv('a,b\r\n"x, ""y""",z\n')).toEqual([["a", "b"], ['x, "y"', "z"]]);
+    expect(parseCsv('a,b\r\n"x, ""y""",z\n')).toEqual([
+      ["a", "b"],
+      ['x, "y"', "z"],
+    ]);
     expect(splitTags("a; b|c")).toEqual(["a", "b", "c"]);
   });
 });
@@ -168,7 +189,10 @@ import { chunks } from "../src/db/writes";
 
 describe("IME answers and chunking", () => {
   it("kanji>kana accepts the shown kanji with a warning", () => {
-    const [p] = groupPrompts(inu, [{ card_id: "a", direction: "kanji>kana" }, { card_id: "b", direction: "kanji>meaning" }]);
+    const [p] = groupPrompts(inu, [
+      { card_id: "a", direction: "kanji>kana" },
+      { card_id: "b", direction: "kanji>meaning" },
+    ]);
     expect(p!.ask.find((a) => a.face === "kana")).toMatchObject({ accept: ["いぬ"], accept_with_warning: ["犬"] });
     expect(p!.ask.find((a) => a.face === "meaning")!.accept_with_warning).toBeUndefined();
     const [m] = groupPrompts(inu, [{ card_id: "c", direction: "meaning>kana" }]);
@@ -186,12 +210,31 @@ describe("multi-answer meanings", () => {
   it("accepts the whole meaning and each part", () => {
     const shizuka = { type: "word" as const, kanji: "静か", kana: "しずか", meaning: "quiet, calm" };
     expect(acceptedAnswers(shizuka, "meaning", "kanji")).toEqual(["quiet, calm", "quiet", "calm"]);
-    const taberu = { type: "word" as const, kanji: "食べる", kana: "たべる", meaning: "(to) eat; consume", extra: { alt_meanings: ["dine"] } };
-    expect(acceptedAnswers(taberu, "meaning", "kanji")).toEqual(["(to) eat; consume", "(to) eat", "consume", "eat; consume", "eat", "dine"]);
+    const taberu = {
+      type: "word" as const,
+      kanji: "食べる",
+      kana: "たべる",
+      meaning: "(to) eat; consume",
+      extra: { alt_meanings: ["dine"] },
+    };
+    expect(acceptedAnswers(taberu, "meaning", "kanji")).toEqual([
+      "(to) eat; consume",
+      "(to) eat",
+      "consume",
+      "eat; consume",
+      "eat",
+      "dine",
+    ]);
   });
 
   it("normalises alt meanings like the main one and never leaks readings in parentheses", () => {
-    const kyou = { type: "word" as const, kanji: "今日", kana: "きょう", meaning: "today", extra: { alt_meanings: ["these days (こんにち)"] } };
+    const kyou = {
+      type: "word" as const,
+      kanji: "今日",
+      kana: "きょう",
+      meaning: "today",
+      extra: { alt_meanings: ["these days (こんにち)"] },
+    };
     const accept = acceptedAnswers(kyou, "meaning", "kanji");
     expect(accept).toContain("these days");
     expect(accept).toContain("today");
@@ -199,7 +242,13 @@ describe("multi-answer meanings", () => {
     expect(accept.some((a) => /[ぁ-んァ-ン一-龥]/.test(a))).toBe(false);
     // Alt meanings are split on , and ; too, and keep no un-stripped whole.
     const alt = { ...kyou, extra: { alt_meanings: ["train (electric), tram"] } };
-    expect(acceptedAnswers(alt, "meaning", "kanji")).toEqual(["today", "train (electric)", "tram", "train, tram", "train"]);
+    expect(acceptedAnswers(alt, "meaning", "kanji")).toEqual([
+      "today",
+      "train (electric)",
+      "tram",
+      "train, tram",
+      "train",
+    ]);
     // Main meaning: whole string with an English parenthetical is preserved.
     const densha = { type: "word" as const, kanji: "電車", kana: "でんしゃ", meaning: "train (electric)" };
     expect(acceptedAnswers(densha, "meaning", "kanji")).toEqual(["train (electric)", "train"]);

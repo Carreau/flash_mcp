@@ -174,7 +174,11 @@ function meaningParts(m: string): string[] {
   };
   // Remove (…) and tidy the spaces it leaves: "train (electric), tram" → "train, tram".
   const strip = (v: string) =>
-    v.replace(/\([^)]*\)|（[^）]*）/g, " ").replace(/\s+([,;])/g, "$1").replace(/\s{2,}/g, " ").trim();
+    v
+      .replace(/\([^)]*\)|（[^）]*）/g, " ")
+      .replace(/\s+([,;])/g, "$1")
+      .replace(/\s{2,}/g, " ")
+      .trim();
   const parts = m.split(/[,;、；]/);
   if (parts.length > 1) parts.forEach(add);
   add(strip(m));

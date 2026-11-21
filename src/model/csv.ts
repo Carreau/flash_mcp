@@ -22,8 +22,7 @@ export function parseCsv(text: string): string[][] {
     else if (ch === sep) {
       row.push(field);
       field = "";
-    }
-    else if (ch === "\n" || ch === "\r") {
+    } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && src[i + 1] === "\n") i++;
       row.push(field);
       rows.push(row);
@@ -48,7 +47,14 @@ export function csvObjects(text: string): Record<string, string>[] {
 
 /** "a; b | c" -> ["a", "b", "c"] */
 export function splitTags(v: unknown): string[] {
-  if (Array.isArray(v)) return v.map(String).map((t) => t.trim()).filter(Boolean);
+  if (Array.isArray(v))
+    return v
+      .map(String)
+      .map((t) => t.trim())
+      .filter(Boolean);
   if (typeof v !== "string") return [];
-  return v.split(/[;|]/).map((t) => t.trim()).filter(Boolean);
+  return v
+    .split(/[;|]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 }

@@ -33,7 +33,9 @@ function byContent<T extends object>(xs: T[]): T[] {
 
 async function makeUser() {
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`).bind(id, `${id}@example.com`).run();
+  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
+    .bind(id, `${id}@example.com`)
+    .run();
   return new Store(env.DB, id, clock);
 }
 
@@ -48,13 +50,27 @@ let store: Store;
 async function seed() {
   await store.createDeck("JP", "Golden deck", null);
   await store.addWords("JP", [
-    { kanji: "犬", kana: "いぬ", meaning: "dog", trap: "犬 dog, not 大 big", notes: "counter: 匹", extra: { example: "{犬|いぬ}がいます" } },
+    {
+      kanji: "犬",
+      kana: "いぬ",
+      meaning: "dog",
+      trap: "犬 dog, not 大 big",
+      notes: "counter: 匹",
+      extra: { example: "{犬|いぬ}がいます" },
+    },
     { kanji: "紙", kana: "かみ", meaning: "paper" },
     { kanji: "髪", kana: "かみ", meaning: "hair" },
     { kana: "さとう", meaning: "sugar" },
     { kanji: "今日", kana: "きょう", meaning: "today" },
   ]);
-  await store.addBasic("JP", [{ front: "It rains today", back: "{今日}は{雨|あめ}です", accept: ["{今日}、{雨|あめ}が{降|ふ}ります"], reversible: true }]);
+  await store.addBasic("JP", [
+    {
+      front: "It rains today",
+      back: "{今日}は{雨|あめ}です",
+      accept: ["{今日}、{雨|あめ}が{降|ふ}ります"],
+      reversible: true,
+    },
+  ]);
   const due = await store.getDue({ deck: "JP", limit: 50, new_limit: 50, all_prompts: true });
   const inu = due.items.find((i) => i.faces.kanji === "犬")!;
   const kk = inu.prompts.flatMap((p) => p.ask).find((a) => a.direction === "kanji>kana")!;
@@ -121,7 +137,9 @@ describe("golden: sessions", () => {
     }
     expect(norm(next)).toMatchSnapshot();
     // The same request again: duplicate.
-    const again = await store.sessionEnd(s.session_id, { reviews: [{ kana: "さとう", direction: "kana>meaning", rating: "good" }] }).catch((e: Error) => e.message);
+    const again = await store
+      .sessionEnd(s.session_id, { reviews: [{ kana: "さとう", direction: "kana>meaning", rating: "good" }] })
+      .catch((e: Error) => e.message);
     expect(norm(again)).toMatchSnapshot();
   });
 });
@@ -164,12 +182,32 @@ describe("golden: add_words on_conflict", () => {
       { kanji: "猫", kana: "ねこ", meaning: "cat" },
     ]);
     expect(norm(skip)).toMatchSnapshot();
-    const update = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog (animal)", notes: "n", trap: "t", tags: ["pets"], extra: { pos: "noun" } }], { on_conflict: "update" });
+    const update = await store.addWords(
+      "JP",
+      [
+        {
+          kanji: "犬",
+          kana: "いぬ",
+          meaning: "dog (animal)",
+          notes: "n",
+          trap: "t",
+          tags: ["pets"],
+          extra: { pos: "noun" },
+        },
+      ],
+      { on_conflict: "update" },
+    );
     expect(norm(update)).toMatchSnapshot();
     const merge = await store.addWords(
       "JP",
       [
-        { kanji: "犬", kana: "いぬ", meaning: "hound", directions: ["meaning>kana"], notes: "ignored: notes already set" },
+        {
+          kanji: "犬",
+          kana: "いぬ",
+          meaning: "hound",
+          directions: ["meaning>kana"],
+          notes: "ignored: notes already set",
+        },
         { kana: "かみ", meaning: "?" },
         { kana: "さとう", meaning: "sugar", directions: ["meaning>kana"], trap: "not salt" },
         { kanji: "鳥", kana: "とり", meaning: "bird" },
@@ -178,7 +216,9 @@ describe("golden: add_words on_conflict", () => {
     );
     expect(norm(merge)).toMatchSnapshot();
     const notes = await store.searchNotes({ deck: "JP" });
-    expect(norm(notes.map(({ cards, ...n }) => ({ ...n, cards: cards.map((c) => [c.direction, c.suspended, c.state]) })))).toMatchSnapshot();
+    expect(
+      norm(notes.map(({ cards, ...n }) => ({ ...n, cards: cards.map((c) => [c.direction, c.suspended, c.state]) }))),
+    ).toMatchSnapshot();
   });
 });
 
@@ -200,7 +240,10 @@ describe("golden: bulk_import", () => {
     expect(norm(res)).toMatchSnapshot();
     const merged = await store.bulkImport({
       deck: "JP",
-      rows: [{ kanji: "猫", kana: "ねこ", meaning: "cat", directions: ["meaning>kana"] }, { kana: "ほん", meaning: "book" }],
+      rows: [
+        { kanji: "猫", kana: "ねこ", meaning: "cat", directions: ["meaning>kana"] },
+        { kana: "ほん", meaning: "book" },
+      ],
       on_conflict: "merge",
     });
     expect(norm(merged)).toMatchSnapshot();
@@ -241,12 +284,28 @@ describe("golden: checkAnswer", () => {
       ["meaning", "きゃt", ["cat"]],
       ["meaning", "ぺん", ["ペン"]],
       ["meaning", "a dog, a hound", ["hound"]],
-      ["back", "にちようび りょうしんは うちに きました", ["にちようび、りょうしんは うちに きました。 (plain past; きていました = were over at the house)"]],
-      ["back", "ドキュメントの こうしんを おねがいします", ["ドキュメントを こうしんして ください。 / ドキュメントの こうしんを おねがいします。"]],
+      [
+        "back",
+        "にちようび りょうしんは うちに きました",
+        ["にちようび、りょうしんは うちに きました。 (plain past; きていました = were over at the house)"],
+      ],
+      [
+        "back",
+        "ドキュメントの こうしんを おねがいします",
+        ["ドキュメントを こうしんして ください。 / ドキュメントの こうしんを おねがいします。"],
+      ],
       ["back", "kyou wa ame desu", ["きょうはあめです", "今日は雨です"]],
       ["back", "きょうはあめでした", ["きょうはあめです"]],
       ["front", "Good mornin", ["Good morning"]],
     ];
-    expect(cases.map(([face, answer, accept, shown]) => ({ face, answer, accept, shown, verdict: checkAnswer(face, answer, accept, shown) }))).toMatchSnapshot();
+    expect(
+      cases.map(([face, answer, accept, shown]) => ({
+        face,
+        answer,
+        accept,
+        shown,
+        verdict: checkAnswer(face, answer, accept, shown),
+      })),
+    ).toMatchSnapshot();
   });
 });

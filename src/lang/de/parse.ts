@@ -13,8 +13,31 @@ const SEP_NOTE_RE = /^(sep\.?|separable|trennbar)$/i;
 const VERB_FORMS_PAREN_RE = /\b(hat|ist)\s+\S+/i;
 // Prefixes that are usually separable, longest first.
 const SEP_PREFIXES = [
-  "zusammen", "zurück", "voran", "weiter", "heraus", "hinaus", "herein", "hinein", "heim", "fest", "fort", "statt",
-  "nach", "mit", "vor", "weg", "auf", "aus", "ein", "bei", "her", "hin", "ab", "an", "zu",
+  "zusammen",
+  "zurück",
+  "voran",
+  "weiter",
+  "heraus",
+  "hinaus",
+  "herein",
+  "hinein",
+  "heim",
+  "fest",
+  "fort",
+  "statt",
+  "nach",
+  "mit",
+  "vor",
+  "weg",
+  "auf",
+  "aus",
+  "ein",
+  "bei",
+  "her",
+  "hin",
+  "ab",
+  "an",
+  "zu",
 ].sort((a, b) => b.length - a.length);
 
 type Shape = Omit<ParsedEntryDe, "related" | "warnings">;
@@ -32,7 +55,10 @@ export function umlautLast(word: string): { word: string; candidates: number } |
   if (!last) return null;
   const map: Record<string, string> = { a: "ä", o: "ö", u: "ü", au: "äu", A: "Ä", O: "Ö", U: "Ü", Au: "Äu", AU: "ÄU" };
   const rep = map[last.text] ?? last.text;
-  return { word: word.slice(0, last.index) + rep + word.slice(last.index + last.text.length), candidates: found.length };
+  return {
+    word: word.slice(0, last.index) + rep + word.slice(last.index + last.text.length),
+    candidates: found.length,
+  };
 }
 
 /** Top-level split that ignores separators inside (…). */
@@ -97,7 +123,10 @@ function parseOne(seg: string, warnings: string[]): Shape {
       warnings.push(`parenthetical "${p}" kept as a hint`);
     }
   }
-  text = text.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  text = text
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
   const [head = "", ...tail] = splitTop(text, ",");
   let lemma = head;
@@ -182,6 +211,7 @@ export function parseGermanEntry(input: string): ParsedEntryDe {
   }
   if (!entry.lemma) warnings.push("empty entry");
   // Drop undefined keys so results compare cleanly.
-  for (const e of [entry, ...entry.related]) for (const k of Object.keys(e)) if ((e as never)[k] === undefined) delete (e as never)[k];
+  for (const e of [entry, ...entry.related])
+    for (const k of Object.keys(e)) if ((e as never)[k] === undefined) delete (e as never)[k];
   return entry;
 }

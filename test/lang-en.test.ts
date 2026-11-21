@@ -17,7 +17,13 @@ import {
 
 const go: EnNote = { word: "go", pos: "verb", verb_forms: "went, gone", meaning: "aller" };
 const be: EnNote = { word: "be", pos: "verb", verb_forms: "was/were, been", meaning: "être" };
-const giveUp: EnNote = { word: "give up", pos: "phrasal verb", particle: "up", verb_forms: "gave, given", meaning: "abandonner, renoncer" };
+const giveUp: EnNote = {
+  word: "give up",
+  pos: "phrasal verb",
+  particle: "up",
+  verb_forms: "gave, given",
+  meaning: "abandonner, renoncer",
+};
 const colour: EnNote = { word: "colour", pos: "noun", variants: ["color"], meaning: "couleur" };
 const write: EnNote = { word: "write", pos: "verb", meaning: "écrire (un texte)" };
 const lenient = { spelling: "lenient" } as const;
@@ -65,7 +71,22 @@ describe("spellingVariantsEn", () => {
   ])("%s → %j", (w, v) => expect(spellingVariantsEn(w)).toEqual(v));
 
   it("leaves look-alikes alone", () => {
-    for (const w of ["acre", "genre", "ogre", "massacre", "advise", "exercise", "surprise", "size", "prize", "hour", "doctor", "error", "dog", "table"]) {
+    for (const w of [
+      "acre",
+      "genre",
+      "ogre",
+      "massacre",
+      "advise",
+      "exercise",
+      "surprise",
+      "size",
+      "prize",
+      "hour",
+      "doctor",
+      "error",
+      "dog",
+      "table",
+    ]) {
       expect(spellingVariantsEn(w)).toEqual([]);
     }
   });
@@ -91,7 +112,12 @@ describe("parseEnglishEntry", () => {
     expect(r.warnings).toEqual([]);
   });
   it("phrasal verb with forms", () => {
-    expect(parseEnglishEntry("give up, gave, given")).toMatchObject({ word: "give up", verb_forms: "gave, given", pos: "phrasal verb", particle: "up" });
+    expect(parseEnglishEntry("give up, gave, given")).toMatchObject({
+      word: "give up",
+      verb_forms: "gave, given",
+      pos: "phrasal verb",
+      particle: "up",
+    });
   });
   it("variants from a parenthetical", () => {
     expect(parseEnglishEntry("colour (US color)")).toMatchObject({ word: "colour", variants: ["color"] });
@@ -156,7 +182,12 @@ describe("acceptedAnswersEn", () => {
   });
   it("meaning face: French parts and alt meanings", () => {
     expect(acceptedAnswersEn(giveUp, "meaning")).toContain("renoncer");
-    expect(acceptedAnswersEn({ ...colour, extra: { alt_meanings: ["teinte; nuance"] } }, "meaning")).toEqual(["couleur", "teinte", "nuance", "teinte; nuance"]);
+    expect(acceptedAnswersEn({ ...colour, extra: { alt_meanings: ["teinte; nuance"] } }, "meaning")).toEqual([
+      "couleur",
+      "teinte",
+      "nuance",
+      "teinte; nuance",
+    ]);
   });
 });
 
@@ -188,7 +219,11 @@ describe("checkAnswerEn: en face", () => {
   });
   it("UK/US spelling accepted with a warning", () => {
     const a = acceptedAnswersEn(colour, "en");
-    expect(checkAnswerEn("en", "color", a, strict)).toEqual({ correct: true, close: false, warnings: ["US spelling accepted"] });
+    expect(checkAnswerEn("en", "color", a, strict)).toEqual({
+      correct: true,
+      close: false,
+      warnings: ["US spelling accepted"],
+    });
     expect(checkAnswerEn("en", "colour", a, strict).warnings).toEqual([]);
     expect(checkAnswerEn("en", "colour", ["color", "colour"], strict).warnings).toEqual(["UK spelling accepted"]);
   });
@@ -201,8 +236,16 @@ describe("checkAnswerEn: en face", () => {
     expect(checkAnswerEn("en", "give it in", a, lenient).correct).toBe(false);
   });
   it("lenient accepts a typo with a warning; strict says close", () => {
-    expect(checkAnswerEn("en", "begining", ["beginning"], lenient)).toEqual({ correct: true, close: false, warnings: ["spelling: beginning"] });
-    expect(checkAnswerEn("en", "begining", ["beginning"], strict)).toEqual({ correct: false, close: true, warnings: [] });
+    expect(checkAnswerEn("en", "begining", ["beginning"], lenient)).toEqual({
+      correct: true,
+      close: false,
+      warnings: ["spelling: beginning"],
+    });
+    expect(checkAnswerEn("en", "begining", ["beginning"], strict)).toEqual({
+      correct: false,
+      close: true,
+      warnings: [],
+    });
     expect(checkAnswerEn("en", "recieve", ["receive"], lenient).correct).toBe(false); // 2 edits on a short word
     expect(checkAnswerEn("en", "acommodation", ["accommodation"], lenient).correct).toBe(true);
   });
@@ -214,10 +257,15 @@ describe("checkAnswerEn: en face", () => {
 describe("checkAnswerEn: verb parts", () => {
   const parts = answerPartsEn(go);
   const acc = acceptedAnswersEn(go, "en");
-  const ask = (a: string, o: { spelling: "strict" | "lenient" } = lenient) => checkAnswerEn("en", a, acc, { ...o, parts });
+  const ask = (a: string, o: { spelling: "strict" | "lenient" } = lenient) =>
+    checkAnswerEn("en", a, acc, { ...o, parts });
   it("all right, in several notations", () => {
     for (const a of ["go, went, gone", "go went gone", "go - went - gone", "to go, went, gone", "Go; Went; Gone"]) {
-      expect(ask(a), a).toMatchObject({ correct: true, close: false, parts: { word: true, past: true, participle: true } });
+      expect(ask(a), a).toMatchObject({
+        correct: true,
+        close: false,
+        parts: { word: true, past: true, participle: true },
+      });
     }
   });
   it("wrong participle is close", () => {
@@ -230,7 +278,11 @@ describe("checkAnswerEn: verb parts", () => {
     expect(ask("go, went, done").parts).toEqual({ word: true, past: true, participle: false });
   });
   it("only the base given is close", () => {
-    expect(ask("go")).toMatchObject({ correct: false, close: true, parts: { word: true, past: false, participle: false } });
+    expect(ask("go")).toMatchObject({
+      correct: false,
+      close: true,
+      parts: { word: true, past: false, participle: false },
+    });
   });
   it("wrong base is not close", () => {
     expect(ask("come, went, gone")).toMatchObject({ correct: false, close: false, parts: { word: false } });
@@ -251,8 +303,14 @@ describe("checkAnswerEn: verb parts", () => {
   it("typo in the base: lenient ok, strict close", () => {
     const w = answerPartsEn({ word: "begin", verb_forms: "began, begun", meaning: "commencer" });
     const wa = ["begin", "to begin"];
-    expect(checkAnswerEn("en", "begn, began, begun", wa, { ...lenient, parts: w })).toMatchObject({ correct: true, warnings: ["spelling: begin"] });
-    expect(checkAnswerEn("en", "begn, began, begun", wa, { ...strict, parts: w })).toMatchObject({ correct: false, close: true });
+    expect(checkAnswerEn("en", "begn, began, begun", wa, { ...lenient, parts: w })).toMatchObject({
+      correct: true,
+      warnings: ["spelling: begin"],
+    });
+    expect(checkAnswerEn("en", "begn, began, begun", wa, { ...strict, parts: w })).toMatchObject({
+      correct: false,
+      close: true,
+    });
   });
 });
 
@@ -266,10 +324,17 @@ describe("checkAnswerEn: meaning face (French)", () => {
     expect(checkAnswerEn("meaning", "asseoir", ["s'asseoir"], strict).correct).toBe(true);
   });
   it("missing accents are right with a warning, even under strict", () => {
-    expect(checkAnswerEn("meaning", "ecrire", acc, strict)).toEqual({ correct: true, close: false, warnings: ["accents: écrire"] });
+    expect(checkAnswerEn("meaning", "ecrire", acc, strict)).toEqual({
+      correct: true,
+      close: false,
+      warnings: ["accents: écrire"],
+    });
   });
   it("lenient typo vs strict close", () => {
-    expect(checkAnswerEn("meaning", "ecrir", acc, lenient)).toMatchObject({ correct: true, warnings: ["spelling: écrire"] });
+    expect(checkAnswerEn("meaning", "ecrir", acc, lenient)).toMatchObject({
+      correct: true,
+      warnings: ["spelling: écrire"],
+    });
     expect(checkAnswerEn("meaning", "ecrir", acc, strict)).toMatchObject({ correct: false, close: true });
   });
   it("wrong", () => {

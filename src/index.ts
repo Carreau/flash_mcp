@@ -14,11 +14,17 @@ type Props = { userId: string };
 
 const resource = env.MCP_RESOURCE;
 if (!URL.canParse(resource) || resource.includes("<")) {
-  throw new Error(`MCP_RESOURCE must be the public base /mcp URL (the language servers live at /mcp/ja, /mcp/de and /mcp/en) (wrangler.jsonc vars), got "${resource}"`);
+  throw new Error(
+    `MCP_RESOURCE must be the public base /mcp URL (the language servers live at /mcp/ja, /mcp/de and /mcp/en) (wrangler.jsonc vars), got "${resource}"`,
+  );
 }
 const LANGUAGE_PATHS = ["/mcp/ja", "/mcp/de", "/mcp/en"];
 
-function mcpHandler<S>(route: string, makeStore: (db: D1Database, userId: string) => S, build: (store: S) => McpServer) {
+function mcpHandler<S>(
+  route: string,
+  makeStore: (db: D1Database, userId: string) => S,
+  build: (store: S) => McpServer,
+) {
   return {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {
       // OAuthProvider only calls this with a valid token; props are what /authorize stored.

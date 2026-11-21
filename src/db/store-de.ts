@@ -1,4 +1,14 @@
-import { type DeArticle, type DeNote, acceptedAnswersDe, answerPartsDe, foldDe, formKeyDe, koelnerPhonetik, matchKeyDe, parseGermanEntry } from "../lang/de";
+import {
+  type DeArticle,
+  type DeNote,
+  acceptedAnswersDe,
+  answerPartsDe,
+  foldDe,
+  formKeyDe,
+  koelnerPhonetik,
+  matchKeyDe,
+  parseGermanEntry,
+} from "../lang/de";
 import { FALLBACK_TZ } from "../model/time";
 import { UserError, clean } from "./core";
 import { DE_SCHEMA } from "./schema";
@@ -89,7 +99,12 @@ function meaningSet(m: string | null | undefined) {
       .toLowerCase()
       .replace(/\([^)]*\)/g, " ")
       .split(/[,;/]/)
-      .map((x) => x.replace(/^\s*(to|the|a|an)\s+/, "").replace(/\s+/g, " ").trim())
+      .map((x) =>
+        x
+          .replace(/^\s*(to|the|a|an)\s+/, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
       .filter(Boolean),
   );
 }
@@ -125,7 +140,8 @@ function asDeNote(n: WordRow, extra: Rec | null): DeNote {
 function normArticle(a: unknown): DeArticle | null {
   const v = clean(a as string | null | undefined)?.toLowerCase() ?? null;
   if (v == null) return null;
-  if (v !== "der" && v !== "die" && v !== "das") throw new UserError(`article must be der, die or das (got ${JSON.stringify(a)})`);
+  if (v !== "der" && v !== "die" && v !== "das")
+    throw new UserError(`article must be der, die or das (got ${JSON.stringify(a)})`);
   return v;
 }
 /** "Kuchen" → "die Kuchen" (plural forms are stored with their article); "-"/"kein Plural" → "–". */
@@ -160,7 +176,11 @@ const GERMAN: WordLang<DeDirection> = {
   matchKey: matchKeyDe,
   phonetic: koelnerPhonetik,
   fuzzyLimit: (fold) => (fold.length >= 8 ? 2 : 1),
-  keys: (lemma, article) => ({ lemma_fold: matchKeyDe(lemma), lemma_phon: koelnerPhonetik(lemma), form_key: formKeyDe(article, lemma) }),
+  keys: (lemma, article) => ({
+    lemma_fold: matchKeyDe(lemma),
+    lemma_phon: koelnerPhonetik(lemma),
+    form_key: formKeyDe(article, lemma),
+  }),
   parseWord(input) {
     const w = input as unknown as WordInputDe;
     const raw = cleanDe(w.entry) ?? cleanDe(w.lemma);
@@ -185,14 +205,18 @@ const GERMAN: WordLang<DeDirection> = {
       separable ??= p.separable ?? null;
       if (p.example && extra.example == null) extra.example = p.example;
       warnings.push(...p.warnings);
-      for (const r of p.related) warnings.push(`related entry not added: "${r.lemma}" (add it as its own word or phrase)`);
+      for (const r of p.related)
+        warnings.push(`related entry not added: "${r.lemma}" (add it as its own word or phrase)`);
     }
     lemma = lemma.replace("|", "").trim();
     if (!lemma) return null;
     if (lemma.length > 200) throw new UserError(`lemma too long: ${lemma.slice(0, 40)}…`);
     pos ??= article ? "noun" : null;
     return {
-      word: lemma, meaning, warnings, extra: Object.keys(extra).length ? extra : null,
+      word: lemma,
+      meaning,
+      warnings,
+      extra: Object.keys(extra).length ? extra : null,
       fields: { article, plural: normPlural(plural), pos, verb_forms, separable },
     };
   },
@@ -221,7 +245,16 @@ const GERMAN: WordLang<DeDirection> = {
 };
 
 /** The German store (de_* tables). rate, gradeLater, setSchedule, listDecks and stats come from StoreCore. */
-export class StoreDe extends WordStore<DeDirection, DeNoteInsert, DeNoteUpdate, WordInputDe, SessionReviewDe, BulkRowDe, NoteUpdateDe, LookupDe> {
+export class StoreDe extends WordStore<
+  DeDirection,
+  DeNoteInsert,
+  DeNoteUpdate,
+  WordInputDe,
+  SessionReviewDe,
+  BulkRowDe,
+  NoteUpdateDe,
+  LookupDe
+> {
   constructor(db: D1Database, userId: string, clock: () => number = Date.now, defaultTz: string = FALLBACK_TZ) {
     super(db, userId, clock, defaultTz, GERMAN);
   }

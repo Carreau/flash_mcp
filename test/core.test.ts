@@ -47,14 +47,30 @@ class XxStore extends StoreCore<"word>meaning" | "meaning>word", XxNote> {
     const w = this.writes();
     const d = this.deckResolver(w, await this.loadDecks())(deck);
     const id = this.id();
-    w.notes.push({ id, deck_id: d.id, type: "word", word, meaning, front: null, back: null, enabled_directions: '["word>meaning","meaning>word"]', notes: null, extra: null, external_id: null, trap: "a trap" });
+    w.notes.push({
+      id,
+      deck_id: d.id,
+      type: "word",
+      word,
+      meaning,
+      front: null,
+      back: null,
+      enabled_directions: '["word>meaning","meaning>word"]',
+      notes: null,
+      extra: null,
+      external_id: null,
+      trap: "a trap",
+    });
     const cards = { "word>meaning": this.id(), "meaning>word": this.id() };
     for (const [dir, cid] of Object.entries(cards)) w.cards.push([cid, id, dir]);
     await this.commit(w);
     return { id, cards };
   }
   due(opts: { deck?: string } = {}) {
-    return this.dueRows<{ word: string | null; meaning: string | null }>(opts, clock()).then((d) => ({ ...d, counts: this.dueCounts(d, clock()) }));
+    return this.dueRows<{ word: string | null; meaning: string | null }>(opts, clock()).then((d) => ({
+      ...d,
+      counts: this.dueCounts(d, clock()),
+    }));
   }
   start() {
     return this.openSession({ tz: "Europe/Paris", decks: null, kind: "text" }, clock());
@@ -64,7 +80,9 @@ class XxStore extends StoreCore<"word>meaning" | "meaning>word", XxNote> {
     if (b.duplicate) return b.duplicate;
     const w = this.writes();
     const card = (await this.cardsByIds([cardId]))[0]!;
-    await this.planRatings(w, [{ card, rating: 1, at: clock(), timeGiven: false, defaultSource: "chat", answer: "x", session_id: sessionId }]);
+    await this.planRatings(w, [
+      { card, rating: 1, at: clock(), timeGiven: false, defaultSource: "chat", answer: "x", session_id: sessionId },
+    ]);
     this.closeSession(w, b.session, { reviews: 1 }, b.requestHash, clock());
     await this.commit(w);
     return { ok: true };
@@ -101,18 +119,25 @@ let userId: string;
 beforeEach(async () => {
   now = Date.parse("2026-11-20T09:00:00Z");
   userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`).bind(userId, `${userId}@example.com`).run();
+  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
+    .bind(userId, `${userId}@example.com`)
+    .run();
   store = new XxStore(env.DB, userId);
 });
 
-const count = async (sql: string, ...args: unknown[]) => (await env.DB.prepare(sql).bind(...args).first<{ n: number }>())!.n;
+const count = async (sql: string, ...args: unknown[]) =>
+  (await env.DB.prepare(sql)
+    .bind(...args)
+    .first<{ n: number }>())!.n;
 
 describe("store core on another language's tables", () => {
   it("writes, rates, holds back siblings, grades later and reports stats only in its own tables", async () => {
     const { id, cards } = await store.addWord("Deutsch", "Hund", "dog");
     expect(await count(`SELECT COUNT(*) AS n FROM xx_cards WHERE note_id = ?`, id)).toBe(2);
     expect(await count(`SELECT COUNT(*) AS n FROM notes WHERE user_id = ?`, userId)).toBe(0);
-    expect(await store.listDecks()).toMatchObject([{ name: "Deutsch", notes: 1, cards: 2, new_cards: 2, due_reviews: 0 }]);
+    expect(await store.listDecks()).toMatchObject([
+      { name: "Deutsch", notes: 1, cards: 2, new_cards: 2, due_reviews: 0 },
+    ]);
 
     const [r] = await store.rate([{ card_id: cards["word>meaning"], rating: "good" }]);
     expect(r).toMatchObject({ direction: "word>meaning", state: "learning" });
@@ -138,16 +163,23 @@ describe("store core on another language's tables", () => {
     const { cards } = await store.addWord("Deutsch", "Katze", "cat");
     const s = await store.start();
     expect(s.sinceSource).toBe("default_7_days");
-    expect(await count(`SELECT COUNT(*) AS n FROM xx_study_sessions WHERE id = ? AND language = 'xx'`, s.sessionId)).toBe(1);
+    expect(
+      await count(`SELECT COUNT(*) AS n FROM xx_study_sessions WHERE id = ? AND language = 'xx'`, s.sessionId),
+    ).toBe(1);
     expect(await count(`SELECT COUNT(*) AS n FROM study_sessions WHERE user_id = ?`, userId)).toBe(0);
     now += HOUR;
     expect(await store.end(s.sessionId, cards["word>meaning"])).toEqual({ ok: true });
-    expect(await store.end(s.sessionId, cards["word>meaning"])).toMatchObject({ duplicate_request: true, ended_by: "session_end" });
+    expect(await store.end(s.sessionId, cards["word>meaning"])).toMatchObject({
+      duplicate_request: true,
+      ended_by: "session_end",
+    });
     await expect(store.end(s.sessionId, cards["meaning>word"])).rejects.toThrow(UserError);
     const next = await store.start();
     expect(next.sinceSource).toBe("last_session_end");
     const [deck] = await store.overview(next.since - HOUR);
-    expect(deck!.struggled_since).toEqual([expect.objectContaining({ word: "Katze", meaning: "cat", direction: "word>meaning", again: 1 })]);
+    expect(deck!.struggled_since).toEqual([
+      expect.objectContaining({ word: "Katze", meaning: "cat", direction: "word>meaning", again: 1 }),
+    ]);
     expect(deck!.default_directions).toEqual(["word>meaning"]);
   });
 });

@@ -21,7 +21,13 @@ describe("tools_hash", () => {
 
   it("changes when a schema, description or tool name changes", async () => {
     const h = await hashToolDefs(defs);
-    const withField = [defs[0]!, { ...defs[1]!, inputSchema: z.toJSONSchema(z.object({ y: z.number().optional(), verified: z.boolean().optional() })) }];
+    const withField = [
+      defs[0]!,
+      {
+        ...defs[1]!,
+        inputSchema: z.toJSONSchema(z.object({ y: z.number().optional(), verified: z.boolean().optional() })),
+      },
+    ];
     expect(await hashToolDefs(withField)).not.toBe(h);
     expect(await hashToolDefs([{ ...defs[0]!, description: "changed" }, defs[1]!])).not.toBe(h);
     expect(await hashToolDefs([defs[0]!, { ...defs[1]!, name: "c" }])).not.toBe(h);

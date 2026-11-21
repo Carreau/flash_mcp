@@ -23,8 +23,9 @@ Needs `wrangler.jsonc` (copy `wrangler.example.jsonc`) and `npm run cf-typegen` 
   DROP TABLE old_thing -- allow-destructive: replaced by new_thing in 0012
   ;
   ```
+
 - **CI** (`.github/workflows/ci.yml`): read-only permissions, Node 22, npm cache. `npm audit
-  --omit=dev --audit-level=high` runs as a non-blocking step.
+--omit=dev --audit-level=high` runs as a non-blocking step.
 
 ## Rule choices
 
@@ -44,6 +45,7 @@ responses); `no-empty-object-type` and `consistent-type-imports` in `*.d.ts` (de
 
 The temporary `TODO(lint-sweep)` overrides (an ESLint block downgrading five rules, and knip `ignoreIssues`
 for the multi-language files) are gone; every file is linted with the same rules. What the sweep changed:
+
 - Untyped row fields (`Record<string, unknown>`) are read with `text()` (src/db/store-word.ts) instead of
   `String(x ?? "")`, which would print `[object Object]` for a non-string value (no-base-to-string).
 - Comma-expression statements (`if (x) a.push(1), b.push(2)`) became blocks.

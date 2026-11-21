@@ -124,8 +124,17 @@ export interface DueQuery<D extends string = string> {
 
 /** A due-card row: card fields, note type, notes/trap/extra, deck name (plus the face columns, see dueRows). */
 export interface DueRow<D extends string = string> {
-  card_id: string; direction: D; state: number; due: number; note_id: string; type: "word" | "basic";
-  notes: string | null; trap: string | null; extra: string | null; deck_name: string; held_since: number | null;
+  card_id: string;
+  direction: D;
+  state: number;
+  due: number;
+  note_id: string;
+  type: "word" | "basic";
+  notes: string | null;
+  trap: string | null;
+  extra: string | null;
+  deck_name: string;
+  held_since: number | null;
 }
 
 // ---------- small helpers (shared with language stores) ----------
@@ -149,7 +158,11 @@ function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
   if (v && typeof v === "object") {
     const o = v as Record<string, unknown>;
-    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(",")}}`;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(v) ?? "null";
 }
@@ -162,9 +175,17 @@ async function sha256Hex(s: string) {
 /** How a study session was closed, for the agent. */
 function endedBy(closedBy: string | null) {
   return closedBy === "auto"
-    ? { ended_by: "auto", ended_reason: "auto-closed by a later session_start: open for more than 12 h without session_end (closed at its last logged review); one session_end is still accepted" }
+    ? {
+        ended_by: "auto",
+        ended_reason:
+          "auto-closed by a later session_start: open for more than 12 h without session_end (closed at its last logged review); one session_end is still accepted",
+      }
     : closedBy === "session_end"
-      ? { ended_by: "session_end", ended_reason: "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)" }
+      ? {
+          ended_by: "session_end",
+          ended_reason:
+            "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)",
+        }
       : { ended_by: "unknown", ended_reason: "closed before the close reason was recorded" };
 }
 
@@ -299,7 +320,9 @@ export class StoreCore<
   }
 
   /** Split a row with `type` + summary columns into [faces, the remaining fields]. */
-  protected splitSummary<R extends Record<string, unknown>>(row: R): [Record<string, unknown>, Record<string, unknown>] {
+  protected splitSummary<R extends Record<string, unknown>>(
+    row: R,
+  ): [Record<string, unknown>, Record<string, unknown>] {
     const rest: Record<string, unknown> = { ...row };
     delete rest.type;
     for (const c of this.schema.notes.summaryColumns) delete rest[c];
@@ -309,7 +332,9 @@ export class StoreCore<
   /** `AND <alias>language = ?` when sessions are shared between languages, with its binding. */
   private sessLang(alias = "") {
     const l = this.schema.sessionLanguage;
-    return l == null ? { sql: "", vals: [] as unknown[] } : { sql: ` AND ${alias}language = ?`, vals: [l] as unknown[] };
+    return l == null
+      ? { sql: "", vals: [] as unknown[] }
+      : { sql: ` AND ${alias}language = ?`, vals: [l] as unknown[] };
   }
 
   // ---------- decks ----------
@@ -388,7 +413,10 @@ export class StoreCore<
       return t;
     };
     try {
-      return importedState({ ...s, due: time(s.due, "due")!, last_review: time(s.last_review, "last_review") }, this.clock());
+      return importedState(
+        { ...s, due: time(s.due, "due")!, last_review: time(s.last_review, "last_review") },
+        this.clock(),
+      );
     } catch (e) {
       if (e instanceof UserError) throw e;
       throw new UserError(`${what}: ${(e as Error).message}`);
@@ -435,7 +463,12 @@ export class StoreCore<
     const parsed = reviews.map((r) => {
       const rating = RATINGS[r.rating];
       if (!rating) throw new UserError(`Unknown rating "${r.rating}" (again|hard|good|easy)`);
-      return { r, rating, at: this.parseReviewTime(r.reviewed_at, now, tz), timeGiven: r.reviewed_at != null && r.reviewed_at !== "" };
+      return {
+        r,
+        rating,
+        at: this.parseReviewTime(r.reviewed_at, now, tz),
+        timeGiven: r.reviewed_at != null && r.reviewed_at !== "",
+      };
     });
 
     const ids = [...new Set(parsed.map((p) => p.r.card_id))];
@@ -476,7 +509,9 @@ export class StoreCore<
         state: STATE_NAMES[state.state],
         next_due: iso(state.due),
         interval_days: intervalDays(state, e.at),
-        ...(e.graded ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } } : {}),
+        ...(e.graded
+          ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } }
+          : {}),
         ...(r.feedback ? { feedback: r.feedback } : {}),
         ...(r.verified === false ? { verified: false } : {}),
         ...(r.early ? { early: true, schedule_changed: false } : {}),
@@ -516,14 +551,17 @@ export class StoreCore<
         ...e,
         at: p && !e.timeGiven ? p.answered_at : e.at,
         answer: e.answer ?? (p ? p.answer : null),
-        source: e.source ?? ((p?.source as ReviewSource | undefined) ?? e.defaultSource),
+        source: e.source ?? (p?.source as ReviewSource | undefined) ?? e.defaultSource,
         graded: undefined as undefined | { id: string; answer: string | null; answered_at: number },
         logId: this.id(),
       };
     });
     // The latest scheduling review of each card grades its waiting answer.
     for (const [cardId, p] of pending) {
-      const last = entries.filter((e) => e.card.id === cardId && !e.early).sort((x, y) => x.at - y.at).at(-1);
+      const last = entries
+        .filter((e) => e.card.id === cardId && !e.early)
+        .sort((x, y) => x.at - y.at)
+        .at(-1);
       if (!last) continue;
       last.graded = { id: p.id, answer: p.answer, answered_at: p.answered_at };
       w.graded.push([p.id, last.logId]);
@@ -561,7 +599,11 @@ export class StoreCore<
       let state: SchedState;
       if (replayed) {
         const initial = parseJson<SchedState | null>(card.initial_state ?? null, null);
-        state = replay(card.created_at, [...(history.get(id) ?? []), ...sched.map((p) => ({ rating: p.rating, reviewed_at: p.at }))], initial);
+        state = replay(
+          card.created_at,
+          [...(history.get(id) ?? []), ...sched.map((p) => ({ rating: p.rating, reviewed_at: p.at }))],
+          initial,
+        );
       } else {
         state = card;
         for (const p of sched) state = applyReview(state, p.rating, p.at);
@@ -569,11 +611,19 @@ export class StoreCore<
       final.set(id, { state, replayed });
       for (const p of list) {
         w.logs.push({
-          id: p.logId, card_id: id, rating: p.rating, reviewed_at: p.at, source: p.source, answer: p.answer, session_id: p.session_id,
+          id: p.logId,
+          card_id: id,
+          rating: p.rating,
+          reviewed_at: p.at,
+          source: p.source,
+          answer: p.answer,
+          session_id: p.session_id,
           verified: p.verified === false ? 0 : 1,
           affects_schedule: p.early ? 0 : 1,
           feedback: clean(p.feedback),
-          ...(this.schema.reviewParts && p.parts && Object.keys(p.parts).length ? { parts: JSON.stringify(p.parts) } : {}),
+          ...(this.schema.reviewParts && p.parts && Object.keys(p.parts).length
+            ? { parts: JSON.stringify(p.parts) }
+            : {}),
         });
       }
       if (sched.length) w.states.push({ id, ...pickState(state) });
@@ -590,7 +640,17 @@ export class StoreCore<
          JOIN ${t.cards} c ON c.id = r.card_id WHERE c.note_id = ? AND r.user_id = ? ORDER BY r.reviewed_at, r.rowid`,
       )
       .bind(noteId, this.userId)
-      .all<{ direction: D; rating: number; reviewed_at: number; source: string; answer: string | null; feedback: string | null; verified: number; affects_schedule: number; parts?: string | null }>();
+      .all<{
+        direction: D;
+        rating: number;
+        reviewed_at: number;
+        source: string;
+        answer: string | null;
+        feedback: string | null;
+        verified: number;
+        affects_schedule: number;
+        parts?: string | null;
+      }>();
     const { results: waiting } = await this.db
       .prepare(
         `SELECT p.card_id, c.direction, p.answer, p.answered_at FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id
@@ -599,7 +659,9 @@ export class StoreCore<
       .bind(noteId, this.userId)
       .all<{ card_id: string; direction: D; answer: string | null; answered_at: number }>();
     return {
-      ...(waiting.length ? { waiting_for_grading: waiting.map((x) => ({ ...x, answered_at: iso(x.answered_at) })) } : {}),
+      ...(waiting.length
+        ? { waiting_for_grading: waiting.map((x) => ({ ...x, answered_at: iso(x.answered_at) })) }
+        : {}),
       history: results.map(({ verified, affects_schedule, feedback, parts, ...r }) => ({
         ...r,
         ...(feedback ? { feedback } : {}),
@@ -624,7 +686,17 @@ export class StoreCore<
          ORDER BY c.note_id, c.direction`,
       )
       .bind(this.userId, JSON.stringify(noteIds))
-      .all<{ note_id: string; direction: D; state: number; due: number; lapses: number; reps: number; suspended: number; last_review: number | null; last_rating: number | null }>();
+      .all<{
+        note_id: string;
+        direction: D;
+        state: number;
+        due: number;
+        lapses: number;
+        reps: number;
+        suspended: number;
+        last_review: number | null;
+        last_rating: number | null;
+      }>();
     for (const c of rows) {
       const list = cards.get(c.note_id) ?? [];
       list.push({
@@ -649,7 +721,10 @@ export class StoreCore<
    * not asked again until a review grades it. A second answer for a card that is still waiting
    * replaces the first.
    */
-  async gradeLater(items: { card_id: string; answer?: string | null; answered_at?: string | number }[], opts: { tz?: string; source?: ReviewSource } = {}) {
+  async gradeLater(
+    items: { card_id: string; answer?: string | null; answered_at?: string | number }[],
+    opts: { tz?: string; source?: ReviewSource } = {},
+  ) {
     if (!items.length) throw new UserError("Nothing to store");
     if (items.length > 50) throw new UserError("At most 50 answers per call");
     const now = this.clock();
@@ -686,9 +761,12 @@ export class StoreCore<
   }
 
   async markFeedbackSeen(reviewIds: string[]) {
-    if (!Array.isArray(reviewIds) || reviewIds.length > 200) throw new UserError("review_ids must be a list of at most 200");
+    if (!Array.isArray(reviewIds) || reviewIds.length > 200)
+      throw new UserError("review_ids must be a list of at most 200");
     await this.db
-      .prepare(`UPDATE ${this.t.reviewLog} SET feedback_seen_at = ? WHERE user_id = ? AND feedback_seen_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
+      .prepare(
+        `UPDATE ${this.t.reviewLog} SET feedback_seen_at = ? WHERE user_id = ? AND feedback_seen_at IS NULL AND id IN (SELECT value FROM json_each(?))`,
+      )
       .bind(this.clock(), this.userId, JSON.stringify(reviewIds))
       .run();
     return { ok: true };
@@ -698,11 +776,16 @@ export class StoreCore<
    * Set existing cards' schedules from another tool (migration). The given state becomes the
    * card's starting point; reviews logged here after its last_review are applied on top.
    */
-  async setSchedule(items: { card_id: string; schedule: ScheduleArg; discard_existing_reviews?: boolean }[], opts: { tz?: string } = {}) {
+  async setSchedule(
+    items: { card_id: string; schedule: ScheduleArg; discard_existing_reviews?: boolean }[],
+    opts: { tz?: string } = {},
+  ) {
     if (!items.length || items.length > 500) throw new UserError("Give 1 to 500 cards");
     const tz = this.tz(opts.tz);
     const parsed = items.map((it, i) => ({
-      card_id: it.card_id, discard: !!it.discard_existing_reviews, state: this.parseSchedule(it.schedule, tz, `cards[${i}].schedule`),
+      card_id: it.card_id,
+      discard: !!it.discard_existing_reviews,
+      state: this.parseSchedule(it.schedule, tz, `cards[${i}].schedule`),
     }));
     const ids = [...new Set(parsed.map((p) => p.card_id))];
     if (ids.length !== parsed.length) throw new UserError("A card is listed twice");
@@ -724,7 +807,9 @@ export class StoreCore<
       const hist = p.discard ? [] : log.filter((l) => l.card_id === p.card_id);
       if (p.discard) {
         w.post.push(
-          this.db.prepare(`UPDATE ${this.t.reviewLog} SET affects_schedule = 0 WHERE user_id = ? AND card_id = ?`).bind(this.userId, p.card_id),
+          this.db
+            .prepare(`UPDATE ${this.t.reviewLog} SET affects_schedule = 0 WHERE user_id = ? AND card_id = ?`)
+            .bind(this.userId, p.card_id),
         );
       }
       const state = replay(card.created_at, hist, p.state);
@@ -801,7 +886,12 @@ export class StoreCore<
       )
       .bind(...vals, now)
       .all<DueRow<D> & F>();
-    return { gap, ahead, results: rows.filter((r) => r.held_since == null), held: rows.filter((r) => r.held_since != null) };
+    return {
+      gap,
+      ahead,
+      results: rows.filter((r) => r.held_since == null),
+      held: rows.filter((r) => r.held_since != null),
+    };
   }
 
   /** Named decks that don't exist (an all-unknown list returns nothing, not everything). */
@@ -825,10 +915,21 @@ export class StoreCore<
            AND r.reviewed_at = (SELECT MAX(x.reviewed_at) FROM ${t.reviewLog} x WHERE x.card_id = r.card_id AND x.affects_schedule = 1)`,
       )
       .bind(this.userId, JSON.stringify(cardIds))
-      .all<{ card_id: string; direction: D; feedback: string; rating: number; answer: string | null; reviewed_at: number }>();
+      .all<{
+        card_id: string;
+        direction: D;
+        feedback: string;
+        rating: number;
+        answer: string | null;
+        reviewed_at: number;
+      }>();
     return results.map((f) => ({
       card_id: f.card_id,
-      direction: f.direction, feedback: f.feedback, rating: RATING_NAMES[f.rating]!, answer: f.answer, reviewed_at: iso(f.reviewed_at),
+      direction: f.direction,
+      feedback: f.feedback,
+      rating: RATING_NAMES[f.rating]!,
+      answer: f.answer,
+      reviewed_at: iso(f.reviewed_at),
     }));
   }
 
@@ -844,13 +945,16 @@ export class StoreCore<
         due_review_cards: held.filter((r) => r.state !== 0).length,
         new_cards: held.filter((r) => r.state === 0).length,
         // Only held-back due reviews are listed; held-back new cards are just counted (new_cards).
-        cards: held.filter((r) => r.state !== 0).slice(0, 100).map((r) => ({
-          card_id: r.card_id,
-          note_id: r.note_id,
-          direction: r.direction,
-          ...this.schema.notes.summaryFaces(r as unknown as { type: string } & Record<string, unknown>),
-          until: iso(r.held_since! + gap),
-        })),
+        cards: held
+          .filter((r) => r.state !== 0)
+          .slice(0, 100)
+          .map((r) => ({
+            card_id: r.card_id,
+            note_id: r.note_id,
+            direction: r.direction,
+            ...this.schema.notes.summaryFaces(r as unknown as { type: string } & Record<string, unknown>),
+            until: iso(r.held_since! + gap),
+          })),
       },
       ...(ahead ? { not_due_cards: results.filter((r) => r.state !== 0 && r.due > now).length } : {}),
       new_cards_available: results.filter((r) => r.state === 0).length,
@@ -864,7 +968,10 @@ export class StoreCore<
    * logged review, else their start), list open and recently closed sessions, resolve
    * `since` (given, else the last session end, else 7 days) and insert the new session.
    */
-  protected async openSession(opts: { since?: string | number; tz: string; kind?: string | null; decks: string[] | null }, now: number) {
+  protected async openSession(
+    opts: { since?: string | number; tz: string; kind?: string | null; decks: string[] | null },
+    now: number,
+  ) {
     const t = this.t;
     const lang = this.sessLang();
     const langS = this.sessLang(`${t.studySessions}.`);
@@ -877,7 +984,9 @@ export class StoreCore<
       .bind(this.userId, now - OPEN_SESSION_MAX, ...langS.vals)
       .run();
     const { results: openRows } = await this.db
-      .prepare(`SELECT id, kind, started_at FROM ${t.studySessions} WHERE user_id = ? AND ended_at IS NULL${lang.sql} ORDER BY started_at`)
+      .prepare(
+        `SELECT id, kind, started_at FROM ${t.studySessions} WHERE user_id = ? AND ended_at IS NULL${lang.sql} ORDER BY started_at`,
+      )
       .bind(this.userId, ...lang.vals)
       .all<{ id: string; kind: string | null; started_at: number }>();
     const openSessions = openRows.map((o) => ({
@@ -893,7 +1002,14 @@ export class StoreCore<
          WHERE user_id = ? AND ended_at IS NOT NULL AND ended_at >= ?${lang.sql} ORDER BY ended_at DESC LIMIT 10`,
       )
       .bind(this.userId, now - 24 * HOUR, ...lang.vals)
-      .all<{ id: string; kind: string | null; started_at: number; ended_at: number; closed_by: string | null; summary: string | null }>();
+      .all<{
+        id: string;
+        kind: string | null;
+        started_at: number;
+        ended_at: number;
+        closed_by: string | null;
+        summary: string | null;
+      }>();
     const recentlyClosed = closedRows.map((o) => ({
       session_id: o.id,
       kind: o.kind,
@@ -911,7 +1027,9 @@ export class StoreCore<
       sinceSource = "given";
     } else {
       const last = await this.db
-        .prepare(`SELECT MAX(ended_at) AS t FROM ${t.studySessions} WHERE user_id = ? AND ended_at IS NOT NULL${lang.sql}`)
+        .prepare(
+          `SELECT MAX(ended_at) AS t FROM ${t.studySessions} WHERE user_id = ? AND ended_at IS NOT NULL${lang.sql}`,
+        )
         .bind(this.userId, ...lang.vals)
         .first<{ t: number | null }>();
       since = last?.t ?? now - 7 * DAY;
@@ -924,7 +1042,15 @@ export class StoreCore<
       .prepare(
         `INSERT INTO ${t.studySessions} (id, user_id, kind, decks, since, started_at${l != null ? ", language" : ""}) VALUES (?, ?, ?, ?, ?, ?${l != null ? ", ?" : ""})`,
       )
-      .bind(sessionId, this.userId, opts.kind ?? null, opts.decks ? JSON.stringify(opts.decks) : null, since, now, ...(l != null ? [l] : []))
+      .bind(
+        sessionId,
+        this.userId,
+        opts.kind ?? null,
+        opts.decks ? JSON.stringify(opts.decks) : null,
+        since,
+        now,
+        ...(l != null ? [l] : []),
+      )
       .run();
     return { sessionId, since, sinceSource, openSessions, recentlyClosed };
   }
@@ -961,7 +1087,14 @@ export class StoreCore<
            GROUP BY d.id, c.direction ORDER BY c.direction`,
         )
         .bind(now, this.userId, deckIds, now - DEFAULT_SIBLING_GAP)
-        .all<{ deck: string; direction: D; due_reviews: number; new_available: number; learning: number; held_back: number }>(),
+        .all<{
+          deck: string;
+          direction: D;
+          due_reviews: number;
+          new_available: number;
+          learning: number;
+          held_back: number;
+        }>(),
       this.db
         .prepare(
           `SELECT d.name AS deck, n.id AS note_id, n.type, ${summary}, n.trap,
@@ -973,7 +1106,16 @@ export class StoreCore<
            GROUP BY c.id ORDER BY again DESC, last_failed_at DESC LIMIT 300`,
         )
         .bind(this.userId, since, deckIds)
-        .all<Record<string, unknown> & { deck: string; type: string; direction: D; latest_rating: number; due: number; last_failed_at: number }>(),
+        .all<
+          Record<string, unknown> & {
+            deck: string;
+            type: string;
+            direction: D;
+            latest_rating: number;
+            due: number;
+            last_failed_at: number;
+          }
+        >(),
       this.db
         .prepare(
           `SELECT * FROM (
@@ -1006,7 +1148,8 @@ export class StoreCore<
 
     return decks.map((d) => {
       const dirs = counts.results.filter((c) => c.deck === d.name).map(({ deck: _, ...c }) => c);
-      const sum = (k: "due_reviews" | "new_available" | "learning" | "held_back") => dirs.reduce((a, c) => a + (c[k] ?? 0), 0);
+      const sum = (k: "due_reviews" | "new_available" | "learning" | "held_back") =>
+        dirs.reduce((a, c) => a + (c[k] ?? 0), 0);
       return {
         deck: d.name,
         description: d.description,
@@ -1023,23 +1166,33 @@ export class StoreCore<
         struggled_since: struggled.results
           .filter((s) => s.deck === d.name)
           .slice(0, 40)
-          .map(({ deck: _, latest_rating, due, last_failed_at, ...row }): Record<string, unknown> & { last_failed_at: string | null; next_due: string | null } => {
-            const [faces, s] = this.splitSummary(row);
-            return {
-              ...faces,
-              ...s,
-              last_failed_at: iso(last_failed_at),
-              latest_rating: RATING_NAMES[latest_rating],
-              next_due: iso(due),
-            };
-          }),
+          .map(
+            ({
+              deck: _,
+              latest_rating,
+              due,
+              last_failed_at,
+              ...row
+            }): Record<string, unknown> & { last_failed_at: string | null; next_due: string | null } => {
+              const [faces, s] = this.splitSummary(row);
+              return {
+                ...faces,
+                ...s,
+                last_failed_at: iso(last_failed_at),
+                latest_rating: RATING_NAMES[latest_rating],
+                next_due: iso(due),
+              };
+            },
+          ),
         hardest_notes: hardest.results
           .filter((h) => h.deck === d.name)
           .map(({ deck: _, rk: __, ...row }): Record<string, unknown> => {
             const [faces, h] = this.splitSummary(row);
             return { ...faces, ...h };
           }),
-        reviews_since_by_source: Object.fromEntries(bySource.results.filter((s) => s.deck === d.name).map((s) => [s.source, s.reviews])),
+        reviews_since_by_source: Object.fromEntries(
+          bySource.results.filter((s) => s.deck === d.name).map((s) => [s.source, s.reviews]),
+        ),
         // Answers typed in the UI with "Grade later": read them with get_pending_grading, grade with rate/session_end.
         pending_grading: pendingRows.results.find((p) => p.deck === d.name)?.n ?? 0,
       };
@@ -1119,7 +1272,15 @@ export class StoreCore<
           `UPDATE ${t.studySessions} SET ended_at = ?1, summary = ?2, closed_by = 'session_end', end_request_hash = ?3
            WHERE id = ?4 AND user_id = ?5 AND COALESCE(ended_at, -1) = ?6 AND COALESCE(closed_by, '') = ?7`,
         )
-        .bind(now, JSON.stringify(summary), requestHash, session.id, this.userId, session.ended_at ?? -1, session.closed_by ?? ""),
+        .bind(
+          now,
+          JSON.stringify(summary),
+          requestHash,
+          session.id,
+          this.userId,
+          session.ended_at ?? -1,
+          session.closed_by ?? "",
+        ),
       this.db
         .prepare(
           l != null
@@ -1172,7 +1333,14 @@ export class StoreCore<
          GROUP BY c.direction`,
       )
       .bind(this.userId, since, ...deckVal)
-      .all<{ direction: string; reviews: number; retention: number | null; reviews_unverified: number; retention_verified: number | null; reviews_early: number }>();
+      .all<{
+        direction: string;
+        reviews: number;
+        retention: number | null;
+        reviews_unverified: number;
+        retention_verified: number | null;
+        reviews_early: number;
+      }>();
 
     const hardest = await this.db
       .prepare(

@@ -102,7 +102,12 @@ export interface ScheduleInput {
 
 /** SchedState.state is a plain number; this avoids comparing it to the enum directly. */
 const STATE_NEW: number = State.New;
-const STATE_BY_NAME: Record<string, number> = { new: State.New, learning: State.Learning, review: State.Review, relearning: State.Relearning };
+const STATE_BY_NAME: Record<string, number> = {
+  new: State.New,
+  learning: State.Learning,
+  review: State.Review,
+  relearning: State.Relearning,
+};
 
 /**
  * Turn an imported schedule into a card state. Defaults: state review, last_review = due - stability
@@ -110,8 +115,14 @@ const STATE_BY_NAME: Record<string, number> = { new: State.New, learning: State.
  * Throws an Error with a readable message on bad values.
  */
 export function importedState(s: ScheduleInput, now: number): SchedState {
-  const state = s.state == null ? State.Review : typeof s.state === "number" ? s.state : STATE_BY_NAME[String(s.state).toLowerCase()];
-  if (state == null || ![0, 1, 2, 3].includes(state)) throw new Error(`unknown state "${s.state}" (new|learning|review|relearning)`);
+  const state =
+    s.state == null
+      ? State.Review
+      : typeof s.state === "number"
+        ? s.state
+        : STATE_BY_NAME[String(s.state).toLowerCase()];
+  if (state == null || ![0, 1, 2, 3].includes(state))
+    throw new Error(`unknown state "${s.state}" (new|learning|review|relearning)`);
   if (!Number.isFinite(s.due)) throw new Error("due is required (ISO time)");
   if (state === STATE_NEW) return { ...emptyState(now), due: s.due };
   const last = s.last_review ?? Math.min(now, s.stability != null ? s.due - s.stability * 86_400_000 : s.due);

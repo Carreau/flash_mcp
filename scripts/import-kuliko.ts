@@ -13,7 +13,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { DEFAULT_BASIC_DIRECTIONS, DEFAULT_WORD_DIRECTIONS, type Direction, activeDirections } from "../src/model/directions";
+import {
+  DEFAULT_BASIC_DIRECTIONS,
+  DEFAULT_WORD_DIRECTIONS,
+  type Direction,
+  activeDirections,
+} from "../src/model/directions";
 import { emptyState } from "../src/model/scheduler";
 
 // ---------- types ----------
@@ -62,7 +67,7 @@ export interface ClassifyResult extends ImportFile {
 /** Accepts the connector dump ({result: "<json>"}), the inner object ({data: [...]}) or a plain array. */
 export function parseKulikoDump(text: string): KulikoCard[] {
   let v: unknown = JSON.parse(text);
-  if (v && typeof v === "object" && "result" in v && typeof (v).result === "string") {
+  if (v && typeof v === "object" && "result" in v && typeof v.result === "string") {
     v = JSON.parse((v as { result: string }).result);
   }
   const items: unknown[] = Array.isArray(v) ? v : ((v as { data?: unknown[] })?.data ?? []);
@@ -71,7 +76,13 @@ export function parseKulikoDump(text: string): KulikoCard[] {
     const o = it as { type?: string; data?: unknown };
     const c = (o.type === "flashcards" && o.data ? o.data : it) as Partial<KulikoCard>;
     if (typeof c.id === "string" && typeof c.question === "string" && typeof c.answer === "string") {
-      cards.push({ id: c.id, question: c.question, answer: c.answer, tags: c.tags ?? [], source_display_name: c.source_display_name });
+      cards.push({
+        id: c.id,
+        question: c.question,
+        answer: c.answer,
+        tags: c.tags ?? [],
+        source_display_name: c.source_display_name,
+      });
     }
   }
   return cards;
@@ -97,18 +108,18 @@ export function readingMatches(kanji: string, kana: string): boolean {
 /** Splits "meaning (explanation)" when the parenthetical is an explanation rather than part of the gloss. */
 function splitGloss(s: string): { meaning: string; notes?: string } {
   const m = /^(.*?)\s*\(([^()]*)\)$/u.exec(s.trim());
-  if (m && m[1] && (reJapanese.test(m[2]!) || /^also\b/i.test(m[2]!))) return { meaning: m[1].trim(), notes: m[2]!.trim() };
+  if (m && m[1] && (reJapanese.test(m[2]!) || /^also\b/i.test(m[2]!)))
+    return { meaning: m[1].trim(), notes: m[2]!.trim() };
   return { meaning: s.trim() };
 }
 
 // Glosses that read as a sentence / phrase rather than a dictionary entry.
-const PHRASE_START = /^(i|i'm|i'll|it|it's|is|let's|please|see|one|once|slowly|yesterday|how|what|where|my|the|this|on|if|\(.*?\))(\s|$)/i;
+const PHRASE_START =
+  /^(i|i'm|i'll|it|it's|is|let's|please|see|one|once|slowly|yesterday|how|what|where|my|the|this|on|if|\(.*?\))(\s|$)/i;
 // Answers in a conjugated / sentence-final form.
 const SENTENCE_END = /(ました|ません|ましょう|ですか|です|ています|ましたか)$/u;
 
-type Classified =
-  | { kind: "word"; word: Omit<ImportWord, "tags" | "external_id"> }
-  | { kind: "basic"; unsure?: string };
+type Classified = { kind: "word"; word: Omit<ImportWord, "tags" | "external_id"> } | { kind: "basic"; unsure?: string };
 
 function classifyRead(q: string, a: string): Classified {
   const kanji = q.slice("Read: ".length).trim();
@@ -136,7 +147,10 @@ function classifySay(q: string, a: string): Classified {
     /[/?!:;"]/.test(gloss) && "gloss has / ? ! : ;",
     reJapanese.test(gloss) && "gloss contains Japanese",
     PHRASE_START.test(gloss) && "gloss reads like a phrase",
-    gloss.replace(/\(.*?\)/g, "").split(",").some((p) => p.trim().split(/\s+/).length > 4) && "gloss is long",
+    gloss
+      .replace(/\(.*?\)/g, "")
+      .split(",")
+      .some((p) => p.trim().split(/\s+/).length > 4) && "gloss is long",
     SENTENCE_END.test(kana) && "answer is a conjugated form",
     kana.includes("・") && "answer contains ・",
   ].filter(Boolean);
@@ -147,14 +161,18 @@ function classifySay(q: string, a: string): Classified {
     const parts = am[2].split(/\s*;\s*/);
     const first = parts[0]!.trim();
     if (reKanjiWord.test(first)) {
-      if (!readingMatches(first, kana)) return { kind: "basic", unsure: `kanji ${first} does not line up with ${kana}` };
+      if (!readingMatches(first, kana))
+        return { kind: "basic", unsure: `kanji ${first} does not line up with ${kana}` };
       kanji = first;
       parts.shift();
     }
     if (parts.length) notes.push(parts.join("; "));
   }
   if (am[3]) notes.push(am[3].trim());
-  return { kind: "word", word: { ...(kanji ? { kanji } : {}), kana, meaning: gloss, ...(notes.length ? { notes: notes.join("; ") } : {}) } };
+  return {
+    kind: "word",
+    word: { ...(kanji ? { kanji } : {}), kana, meaning: gloss, ...(notes.length ? { notes: notes.join("; ") } : {}) },
+  };
 }
 
 function classifyOne(c: KulikoCard): Classified {
@@ -171,7 +189,12 @@ function meaningKeys(m: string): Set<string> {
       .toLowerCase()
       .replace(/\([^)]*\)/g, " ")
       .split(/[,;]/)
-      .map((s) => s.replace(/^\s*(to|a|an|the)\s+/, "").replace(/\s+/g, " ").trim())
+      .map((s) =>
+        s
+          .replace(/^\s*(to|a|an|the)\s+/, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
       .filter(Boolean),
   );
 }
@@ -219,16 +242,16 @@ export function classify(cards: KulikoCard[]): ClassifyResult {
     // Same reading, one side without kanji, overlapping meaning: the same word
     // written two ways (かいしゃ "office, company" vs 会社 "company, office").
     if (!target) {
-      target = words.find(
-        (x) => x.kana === w.kana && (!x.kanji || !w.kanji) && overlaps(x.meaning, w.meaning),
-      );
+      target = words.find((x) => x.kana === w.kana && (!x.kanji || !w.kanji) && overlaps(x.meaning, w.meaning));
       // Don't let a kana-only note pick up a kanji that another note already has.
       if (target && !target.kanji && w.kanji && words.some((x) => wordKey(x) === wordKey(w))) target = undefined;
       if (target) unsure.push(`[merged by reading+meaning] ${target.kuliko?.[0]}  <=  ${show(c)}`);
     }
     if (target) {
       mergeInto(target, w);
-      merges.push(`${target.kanji ?? ""}${target.kanji ? " " : ""}${target.kana}: ${target.external_id} + ${w.external_id}`);
+      merges.push(
+        `${target.kanji ?? ""}${target.kanji ? " " : ""}${target.kana}: ${target.external_id} + ${w.external_id}`,
+      );
     } else {
       words.push(w);
     }
@@ -264,7 +287,14 @@ export function toSql(file: ImportFile, opts: { email: string; deck?: string; no
 
   const emit = (
     externalId: string,
-    faces: { type: "word" | "basic"; kanji?: string | null; kana?: string | null; meaning?: string | null; front?: string | null; back?: string | null },
+    faces: {
+      type: "word" | "basic";
+      kanji?: string | null;
+      kana?: string | null;
+      meaning?: string | null;
+      front?: string | null;
+      back?: string | null;
+    },
     enabled: readonly Direction[],
     notes: string | undefined,
     extra: Record<string, unknown> | undefined,
@@ -273,24 +303,49 @@ export function toSql(file: ImportFile, opts: { email: string; deck?: string; no
     const id = stableId(email, "note", externalId);
     out.push(
       `INSERT OR IGNORE INTO notes (id, user_id, deck_id, type, kanji, kana, meaning, front, back, enabled_directions, notes, extra, external_id, created_at, updated_at) VALUES (${[
-        sqlString(id), user, deckId, sqlString(faces.type),
-        sqlValue(faces.kanji), sqlValue(faces.kana), sqlValue(faces.meaning), sqlValue(faces.front), sqlValue(faces.back),
-        sqlString(JSON.stringify(enabled)), sqlValue(notes?.trim() || null),
+        sqlString(id),
+        user,
+        deckId,
+        sqlString(faces.type),
+        sqlValue(faces.kanji),
+        sqlValue(faces.kana),
+        sqlValue(faces.meaning),
+        sqlValue(faces.front),
+        sqlValue(faces.back),
+        sqlString(JSON.stringify(enabled)),
+        sqlValue(notes?.trim() || null),
         sqlValue(extra && Object.keys(extra).length ? JSON.stringify(extra) : null),
-        sqlString(externalId), now, now,
+        sqlString(externalId),
+        now,
+        now,
       ].join(", ")});`,
     );
     // Tags and cards hang off the note row; if the note was skipped (e.g. the
     // word already existed under another id) these select nothing.
     for (const t of [...new Set([...tags, "kuliko"].map((x) => x.trim()).filter(Boolean))]) {
-      out.push(`INSERT OR IGNORE INTO note_tags (note_id, tag) SELECT id, ${sqlString(t)} FROM notes WHERE id = ${sqlString(id)};`);
+      out.push(
+        `INSERT OR IGNORE INTO note_tags (note_id, tag) SELECT id, ${sqlString(t)} FROM notes WHERE id = ${sqlString(id)};`,
+      );
     }
     for (const d of activeDirections(faces, enabled)) {
       out.push(
         `INSERT OR IGNORE INTO cards (id, user_id, note_id, direction, suspended, due, stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses, state, last_review, created_at) SELECT ${[
-          sqlString(stableId(email, "card", externalId, d)), "user_id", "id", sqlString(d), 0,
-          s.due, s.stability, s.difficulty, s.elapsed_days, s.scheduled_days, s.learning_steps, s.reps, s.lapses, s.state,
-          sqlValue(s.last_review), now,
+          sqlString(stableId(email, "card", externalId, d)),
+          "user_id",
+          "id",
+          sqlString(d),
+          0,
+          s.due,
+          s.stability,
+          s.difficulty,
+          s.elapsed_days,
+          s.scheduled_days,
+          s.learning_steps,
+          s.reps,
+          s.lapses,
+          s.state,
+          sqlValue(s.last_review),
+          now,
         ].join(", ")} FROM notes WHERE id = ${sqlString(id)};`,
       );
     }
@@ -301,16 +356,25 @@ export function toSql(file: ImportFile, opts: { email: string; deck?: string; no
     const kana = w.kana?.trim();
     const meaning = w.meaning?.trim();
     const kanji = w.kanji?.trim() || null;
-    if (!kana || !meaning || !w.external_id) throw new Error(`word needs kana, meaning, external_id: ${JSON.stringify(w)}`);
+    if (!kana || !meaning || !w.external_id)
+      throw new Error(`word needs kana, meaning, external_id: ${JSON.stringify(w)}`);
     const key = wordKey({ kanji, kana });
     if (seen.has(key)) throw new Error(`duplicate word ${key} in import file; merge them first`);
     seen.add(key);
-    emit(w.external_id, { type: "word", kanji, kana, meaning }, DEFAULT_WORD_DIRECTIONS, w.notes, w.extra, w.tags ?? []);
+    emit(
+      w.external_id,
+      { type: "word", kanji, kana, meaning },
+      DEFAULT_WORD_DIRECTIONS,
+      w.notes,
+      w.extra,
+      w.tags ?? [],
+    );
   }
   for (const b of file.basic) {
     const front = b.front?.trim();
     const back = b.back?.trim();
-    if (!front || !back || !b.external_id) throw new Error(`basic needs front, back, external_id: ${JSON.stringify(b)}`);
+    if (!front || !back || !b.external_id)
+      throw new Error(`basic needs front, back, external_id: ${JSON.stringify(b)}`);
     emit(b.external_id, { type: "basic", front, back }, DEFAULT_BASIC_DIRECTIONS, b.notes, undefined, b.tags ?? []);
   }
   return out.join("\n") + "\n";

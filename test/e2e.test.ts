@@ -11,7 +11,10 @@ const worker = (exports as unknown as { default: { fetch: (r: Request) => Promis
 const call = (path: string, init?: RequestInit) => worker.fetch(new Request(BASE + path, init));
 
 const b64url = (buf: ArrayBuffer) =>
-  btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 
 function cookiesFrom(res: Response) {
   return res.headers
@@ -69,12 +72,17 @@ async function mcp(method: string, params: unknown = {}, path = "/mcp/ja") {
 const tool = async (name: string, args: unknown) => {
   const r = await mcp("tools/call", { name, arguments: args });
   expect(r.error).toBeUndefined();
-  return { isError: r.result.isError, data: r.result.isError ? r.result.content[0].text : JSON.parse(r.result.content[0].text) };
+  return {
+    isError: r.result.isError,
+    data: r.result.isError ? r.result.content[0].text : JSON.parse(r.result.content[0].text),
+  };
 };
 
 describe("oauth + mcp end to end", () => {
   beforeAll(async () => {
-    await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-e2e', 'me@example.com', ?, 0)`)
+    await env.DB.prepare(
+      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-e2e', 'me@example.com', ?, 0)`,
+    )
       .bind(await hashPassword("correct horse"))
       .run();
   });
@@ -174,12 +182,29 @@ describe("oauth + mcp end to end", () => {
     expect(init.result.instructions).toContain("kanji");
 
     const list = await mcp("tools/list");
-    expect(list.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(
-      [
-        "add_basic", "add_words", "bulk_import", "create_deck", "delete_note", "get_due", "get_pending_grading", "list_decks", "lookup", "note_history",
-        "rate", "search_notes", "session_end", "session_start", "set_directions", "set_schedule", "settings", "stats", "update_deck", "update_note", "update_notes",
-      ],
-    );
+    expect(list.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+      "add_basic",
+      "add_words",
+      "bulk_import",
+      "create_deck",
+      "delete_note",
+      "get_due",
+      "get_pending_grading",
+      "list_decks",
+      "lookup",
+      "note_history",
+      "rate",
+      "search_notes",
+      "session_end",
+      "session_start",
+      "set_directions",
+      "set_schedule",
+      "settings",
+      "stats",
+      "update_deck",
+      "update_note",
+      "update_notes",
+    ]);
 
     const added = await tool("add_words", { deck: "Japanese", words: [{ kanji: "犬", kana: "いぬ", meaning: "dog" }] });
     expect(added.data[0].cards).toHaveLength(4);
@@ -200,7 +225,9 @@ describe("oauth + mcp end to end", () => {
     expect(err.isError).toBe(true);
 
     // Data landed under the logged-in user.
-    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM review_log WHERE user_id = 'u-e2e'`).first<{ n: number }>();
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM review_log WHERE user_id = 'u-e2e'`).first<{
+      n: number;
+    }>();
     expect(n!.n).toBe(2);
 
     // Teaching session over the wire: start, end with a content-addressed review, guarded delete.
@@ -210,7 +237,16 @@ describe("oauth + mcp end to end", () => {
     expect(start.data.since_local).toMatch(/\(Asia\/Tokyo\)$/);
     const end = await tool("session_end", {
       session_id: start.data.session_id,
-      reviews: [{ kana: "ねこ", kanji: "猫", meaning: "cat", direction: "kanji>meaning", rating: "again", reviewed_at: "2020-01-01 10:00" }],
+      reviews: [
+        {
+          kana: "ねこ",
+          kanji: "猫",
+          meaning: "cat",
+          direction: "kanji>meaning",
+          rating: "again",
+          reviewed_at: "2020-01-01 10:00",
+        },
+      ],
       deck: "Japanese",
     });
     expect(end.data.notes_created).toHaveLength(1);
@@ -218,7 +254,10 @@ describe("oauth + mcp end to end", () => {
     const noConfirm = await tool("delete_note", { note_ids: [end.data.notes_created[0].note_id], confirm: false });
     expect(noConfirm.isError).toBe(true);
     // Length limits are enforced by the schema.
-    const tooLong = await mcp("tools/call", { name: "add_words", arguments: { deck: "Japanese", words: [{ kana: "ながい", meaning: "x".repeat(2001) }] } });
+    const tooLong = await mcp("tools/call", {
+      name: "add_words",
+      arguments: { deck: "Japanese", words: [{ kana: "ながい", meaning: "x".repeat(2001) }] },
+    });
     expect(tooLong.error ?? tooLong.result.isError).toBeTruthy();
     const del = await tool("delete_note", { note_ids: [end.data.notes_created[0].note_id], confirm: true });
     expect(del.data.deleted[0]).toMatchObject({ kanji: "猫", reviews: 1 });
@@ -227,9 +266,12 @@ describe("oauth + mcp end to end", () => {
   it("serves the German tools on /mcp/de with the same token", async () => {
     const list = await mcp("tools/list", {}, "/mcp/de");
     const tools = list.result.tools as { name: string; description: string; inputSchema: unknown }[];
-    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]));
+    expect(tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]),
+    );
     expect(tools.map((t) => t.name)).not.toContain("settings");
-    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/]) expect(JSON.stringify(tools)).not.toMatch(bad);
+    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/])
+      expect(JSON.stringify(tools)).not.toMatch(bad);
     const addWords = tools.find((t) => t.name === "add_words")!;
     expect(JSON.stringify(addWords.inputSchema)).toContain("lemma");
     const deTool = async (name: string, args: unknown) => {
@@ -238,12 +280,18 @@ describe("oauth + mcp end to end", () => {
       expect(r.result.isError, r.result.content[0].text).toBeFalsy();
       return JSON.parse(r.result.content[0].text);
     };
-    const added = await deTool("add_words", { deck: "German", words: [{ lemma: "der Kuchen, die Kuchen", meaning: "cake" }] });
+    const added = await deTool("add_words", {
+      deck: "German",
+      words: [{ lemma: "der Kuchen, die Kuchen", meaning: "cake" }],
+    });
     expect(added[0]).toMatchObject({ status: "created", lemma: "Kuchen", article: "der" });
     const start = await deTool("session_start", { kind: "text" });
     expect(start.server_version).toMatch(/\+[0-9a-f]{12}$/);
     expect(start.due.items[0].faces).toEqual({ de: "der Kuchen", meaning: "cake" });
-    const end = await deTool("session_end", { session_id: start.session_id, reviews: [{ lemma: "Kuchen", direction: "meaning>de", rating: "hard", parts: { article: false } }] });
+    const end = await deTool("session_end", {
+      session_id: start.session_id,
+      reviews: [{ lemma: "Kuchen", direction: "meaning>de", rating: "hard", parts: { article: false } }],
+    });
     expect(end.reviews[0]).toMatchObject({ lemma: "Kuchen", parts: { article: false } });
     // The Japanese connector doesn't see German decks.
     const ja = await tool("list_decks", {});
@@ -253,8 +301,11 @@ describe("oauth + mcp end to end", () => {
   it("serves the English tools on /mcp/en with the same token", async () => {
     const list = await mcp("tools/list", {}, "/mcp/en");
     const tools = list.result.tools as { name: string; description: string; inputSchema: unknown }[];
-    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]));
-    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /lemma/, /\barticle\b/]) expect(JSON.stringify(tools)).not.toMatch(bad);
+    expect(tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]),
+    );
+    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /lemma/, /\barticle\b/])
+      expect(JSON.stringify(tools)).not.toMatch(bad);
     expect(JSON.stringify(tools.find((t) => t.name === "add_words")!.inputSchema)).toContain("verb_forms");
     const enTool = async (name: string, args: unknown) => {
       const r = await mcp("tools/call", { name, arguments: args }, "/mcp/en");
@@ -273,7 +324,9 @@ describe("oauth + mcp end to end", () => {
     });
     expect(end.reviews[0]).toMatchObject({ word: "go", parts: { participle: false } });
     // German and Japanese connectors don't see the English deck.
-    const deDecks = JSON.parse((await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/de")).result.content[0].text);
+    const deDecks = JSON.parse(
+      (await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/de")).result.content[0].text,
+    );
     expect(deDecks.map((d: { name: string }) => d.name)).not.toContain("English");
     const ja = await tool("list_decks", {});
     expect(ja.data.map((d: { name: string }) => d.name)).not.toContain("English");

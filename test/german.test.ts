@@ -13,12 +13,17 @@ let userId: string;
 beforeEach(async () => {
   now = Date.parse("2026-11-21T09:00:00Z");
   userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`).bind(userId, `${userId}@example.com`).run();
+  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
+    .bind(userId, `${userId}@example.com`)
+    .run();
   de = new StoreDe(env.DB, userId, clock);
   ja = new Store(env.DB, userId, clock);
 });
 
-const count = async (sql: string, ...args: unknown[]) => (await env.DB.prepare(sql).bind(...args).first<{ n: number }>())!.n;
+const count = async (sql: string, ...args: unknown[]) =>
+  (await env.DB.prepare(sql)
+    .bind(...args)
+    .first<{ n: number }>())!.n;
 
 describe("German decks and words", () => {
   it("creates a deck with German default directions, recognition-only allowed", async () => {
@@ -34,14 +39,24 @@ describe("German decks and words", () => {
 
   it("splits a raw teacher entry into lemma, article and plural", async () => {
     const [k] = await de.addWords("German", [{ lemma: "der Kuchen, die Kuchen", meaning: "cake" }]);
-    expect(k).toMatchObject({ status: "created", lemma: "Kuchen", article: "der", cards: ["de>meaning", "meaning>de"] });
+    expect(k).toMatchObject({
+      status: "created",
+      lemma: "Kuchen",
+      article: "der",
+      cards: ["de>meaning", "meaning>de"],
+    });
     const note = await de.getNote(k!.note_id!);
     expect(note).toMatchObject({ lemma: "Kuchen", article: "der", plural: "die Kuchen", pos: "noun", meaning: "cake" });
     // Same word again (also without article): exists.
-    const again = await de.addWords("German", [{ lemma: "Kuchen", meaning: "cake" }, { entry: "der Kuchen, -", meaning: "cake" }]);
+    const again = await de.addWords("German", [
+      { lemma: "Kuchen", meaning: "cake" },
+      { entry: "der Kuchen, -", meaning: "cake" },
+    ]);
     expect(again.map((a) => a.status)).toEqual(["exists", "exists"]);
     // Explicit fields + separable verb.
-    const [v] = await de.addWords("German", [{ lemma: "auf|stehen", meaning: "to get up", verb_forms: "steht auf, ist aufgestanden" }]);
+    const [v] = await de.addWords("German", [
+      { lemma: "auf|stehen", meaning: "to get up", verb_forms: "steht auf, ist aufgestanden" },
+    ]);
     expect(await de.getNote(v!.note_id!)).toMatchObject({ lemma: "aufstehen", separable: "auf|stehen", pos: "verb" });
   });
 
@@ -58,12 +73,21 @@ describe("German decks and words", () => {
     expect((await de.listDecks()).map((d) => (d as unknown as { notes: number }).notes)).toEqual([2]);
     // Without article: ambiguous between the two.
     const l = await de.lookup({ words: [{ lemma: "See" }, { lemma: "die See" }, { lemma: "See", meaning: "lake" }] });
-    expect(l.words.map((w) => [w.status, (w as { article?: string }).article ?? null])).toEqual([["ambiguous", null], ["found", "die"], ["found", "der"]]);
+    expect(l.words.map((w) => [w.status, (w as { article?: string }).article ?? null])).toEqual([
+      ["ambiguous", null],
+      ["found", "die"],
+      ["found", "der"],
+    ]);
   });
 
   it("lookup: folded match, then Kölner Phonetik marked fuzzy", async () => {
-    await de.addWords("German", [{ entry: "der Schlüssel, die Schlüssel", meaning: "key" }, { lemma: "glücklich", meaning: "happy", trap: "happy, not lucky" }]);
-    const l = await de.lookup({ words: [{ lemma: "schluessel" }, { lemma: "Schlüsel" }, { lemma: "Tisch" }, { lemma: "glücklich" }] });
+    await de.addWords("German", [
+      { entry: "der Schlüssel, die Schlüssel", meaning: "key" },
+      { lemma: "glücklich", meaning: "happy", trap: "happy, not lucky" },
+    ]);
+    const l = await de.lookup({
+      words: [{ lemma: "schluessel" }, { lemma: "Schlüsel" }, { lemma: "Tisch" }, { lemma: "glücklich" }],
+    });
     expect(l.words[0]).toMatchObject({ found: true, lemma: "Schlüssel", article: "der" });
     expect(l.words[0]).not.toHaveProperty("fuzzy");
     expect(l.words[1]).toMatchObject({ found: true, fuzzy: true, lemma: "Schlüssel" });
@@ -75,7 +99,11 @@ describe("German decks and words", () => {
     const r = await de.bulkImport({
       deck: "German",
       rows: [
-        { entry: "der Tisch, -e", meaning: "table", schedule: { due: "2026-11-25T09:00:00Z", stability: 10, last_review: "2026-11-15T09:00:00Z" } },
+        {
+          entry: "der Tisch, -e",
+          meaning: "table",
+          schedule: { due: "2026-11-25T09:00:00Z", stability: 10, last_review: "2026-11-15T09:00:00Z" },
+        },
         { lemma: "immer", meaning: "always", trap: "always, not 'only'" },
         { front: "Ich bin zu Hause.", back: "I am at home.", accept: ["I'm at home."] },
         { lemma: "", meaning: "x" },
@@ -134,17 +162,27 @@ describe("German review", () => {
       ],
     });
     expect(out.summary).toMatchObject({ reviews_applied: 3, notes_created: 1, problems: 1, fuzzy_matches: 1 });
-    expect(out.reviews[0]).toMatchObject({ lemma: "Schlüssel", direction: "meaning>de", rating: "hard", parts: { article: false } });
+    expect(out.reviews[0]).toMatchObject({
+      lemma: "Schlüssel",
+      direction: "meaning>de",
+      rating: "hard",
+      parts: { article: false },
+    });
     expect(out.reviews[1]).toMatchObject({ lemma: "bekommen", note_created: true, rating: "again" });
     expect(out.reviews[2]).toMatchObject({ fuzzy: true, matched_lemma: "Schlüssel" });
     expect(out.problems).toEqual([expect.objectContaining({ index: 3, status: "unmatched" })]);
-    const parts = await env.DB.prepare(`SELECT r.parts, r.source FROM de_review_log r JOIN de_cards c ON c.id = r.card_id WHERE c.direction = 'meaning>de' AND r.user_id = ?`)
+    const parts = await env.DB.prepare(
+      `SELECT r.parts, r.source FROM de_review_log r JOIN de_cards c ON c.id = r.card_id WHERE c.direction = 'meaning>de' AND r.user_id = ?`,
+    )
       .bind(userId)
       .first<{ parts: string; source: string }>();
     expect(JSON.parse(parts!.parts)).toEqual({ article: false });
     expect(parts!.source).toBe("lesson");
     const hist = await de.noteHistory(out.reviews[0]!.note_id);
-    expect(hist.history.find((h) => h.direction === "meaning>de")).toMatchObject({ rating: "hard", parts: { article: false } });
+    expect(hist.history.find((h) => h.direction === "meaning>de")).toMatchObject({
+      rating: "hard",
+      parts: { article: false },
+    });
     // struggled_since and hardest notes still work on German decks.
     const next = await de.sessionStart({ include_due: false, since: "2026-11-21T00:00:00Z" });
     const deck = next.decks.find((d) => d.deck === "German")!;
@@ -179,14 +217,17 @@ describe("German review", () => {
     const [u] = await de.updateNotes([{ note_id: k!.note_id!, article: "das", plural: "Kuchen" }]);
     expect(u).toMatchObject({ article: "das", plural: "die Kuchen" });
     expect((await de.lookup({ words: [{ lemma: "das Kuchen" }] })).words[0]).toMatchObject({ found: true });
-    expect((await de.addWords("German", [{ lemma: "Kuchen", article: "der", meaning: "cake" }]))[0]!.status).toBe("created");
+    expect((await de.addWords("German", [{ lemma: "Kuchen", article: "der", meaning: "cake" }]))[0]!.status).toBe(
+      "created",
+    );
   });
 });
 
 describe("German connector instructions", async () => {
   const { INSTRUCTIONS_DE } = await import("../src/mcp-de");
   it("are German-only and compact", () => {
-    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /Japanese/]) expect(INSTRUCTIONS_DE).not.toMatch(bad);
+    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /Japanese/])
+      expect(INSTRUCTIONS_DE).not.toMatch(bad);
     expect(INSTRUCTIONS_DE).toMatch(/article/);
     expect(INSTRUCTIONS_DE.length).toBeLessThan(5000);
   });

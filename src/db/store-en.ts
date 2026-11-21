@@ -132,16 +132,37 @@ export function phoneticEn(s: string): string {
 const cleanEn = (v: string | null | undefined) => clean(v)?.normalize("NFC") ?? null;
 
 const POS: Record<string, string> = {
-  n: "noun", noun: "noun", v: "verb", verb: "verb", adj: "adjective", adjective: "adjective",
-  adv: "adverb", adverb: "adverb", prep: "preposition", preposition: "preposition",
-  conj: "conjunction", conjunction: "conjunction", pron: "pronoun", pronoun: "pronoun",
-  interj: "interjection", interjection: "interjection",
-  phrasal: "phrasal verb", "phrasal verb": "phrasal verb", "phr v": "phrasal verb",
-  phr: "phrase", phrase: "phrase", expr: "phrase", expression: "phrase",
+  n: "noun",
+  noun: "noun",
+  v: "verb",
+  verb: "verb",
+  adj: "adjective",
+  adjective: "adjective",
+  adv: "adverb",
+  adverb: "adverb",
+  prep: "preposition",
+  preposition: "preposition",
+  conj: "conjunction",
+  conjunction: "conjunction",
+  pron: "pronoun",
+  pronoun: "pronoun",
+  interj: "interjection",
+  interjection: "interjection",
+  phrasal: "phrasal verb",
+  "phrasal verb": "phrasal verb",
+  "phr v": "phrasal verb",
+  phr: "phrase",
+  phrase: "phrase",
+  expr: "phrase",
+  expression: "phrase",
 };
 /** "n." / "Noun" → "noun"; unknown values lowercased as given. */
 function normPos(p: unknown): string | null {
-  const v = clean(p as string | null | undefined)?.toLowerCase().replace(/\./g, "").replace(/\s+/g, " ").trim();
+  const v = clean(p as string | null | undefined)
+    ?.toLowerCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!v) return null;
   return POS[v] ?? v;
 }
@@ -154,7 +175,11 @@ function storedVariants(n: WordRow): string[] {
 }
 
 function meaningSet(m: string | null | undefined) {
-  return new Set(meaningPartsFr(m ?? "").map(foldFr).filter(Boolean));
+  return new Set(
+    meaningPartsFr(m ?? "")
+      .map(foldFr)
+      .filter(Boolean),
+  );
 }
 function meaningOverlaps(a: string | null | undefined, b: string | null | undefined) {
   const x = meaningSet(a);
@@ -205,7 +230,11 @@ const ENGLISH: WordLang<EnDirection> = {
   matchKey: matchKeyEn,
   phonetic: (s) => phoneticEn(matchKeyEn(s)),
   fuzzyLimit: (fold) => (fold.length >= 6 ? 2 : 1),
-  keys: (word, pos) => ({ word_fold: matchKeyEn(word), word_phon: phoneticEn(matchKeyEn(word)), form_key: formKeyEn(word, pos) }),
+  keys: (word, pos) => ({
+    word_fold: matchKeyEn(word),
+    word_phon: phoneticEn(matchKeyEn(word)),
+    form_key: formKeyEn(word, pos),
+  }),
   parseWord(input) {
     const w = input as unknown as WordInputEn;
     const raw = cleanEn(w.entry) ?? cleanEn(w.word);
@@ -228,15 +257,25 @@ const ENGLISH: WordLang<EnDirection> = {
       variants = [...new Set([...variants, ...(p.variants ?? [])])];
       if (p.example && extra.example == null) extra.example = p.example;
       warnings.push(...p.warnings);
-      for (const r of p.related) warnings.push(`related entry not added: "${r.word}" (add it as its own word or phrase)`);
+      for (const r of p.related)
+        warnings.push(`related entry not added: "${r.word}" (add it as its own word or phrase)`);
     }
     word = word.trim();
     if (!word) return null;
     if (word.length > 200) throw new UserError(`word too long: ${word.slice(0, 40)}…`);
     if (verb_forms && !pos) pos = "verb";
     return {
-      word, meaning, warnings, extra: Object.keys(extra).length ? extra : null,
-      fields: { pos, ipa: cleanEn(w.ipa), verb_forms, particle, variants: variants.length ? JSON.stringify(variants) : null },
+      word,
+      meaning,
+      warnings,
+      extra: Object.keys(extra).length ? extra : null,
+      fields: {
+        pos,
+        ipa: cleanEn(w.ipa),
+        verb_forms,
+        particle,
+        variants: variants.length ? JSON.stringify(variants) : null,
+      },
     };
   },
   normalizeField(k, v) {
@@ -264,11 +303,27 @@ const ENGLISH: WordLang<EnDirection> = {
   noteKeys: (n) => [text(n.word_fold), ...storedVariants(n).map(matchKeyEn)],
   meaningOverlaps,
   dueFaces: (n) => ({ en: n.word, meaning: n.meaning }),
-  wordInfo: (n) => ({ word: n.word, pos: n.pos ?? null, ipa: n.ipa ?? null, verb_forms: n.verb_forms ?? null, particle: n.particle ?? null, variants: storedVariants(n) }),
-  afterAnswer: (n) => ({ full: fullForm(n), ...(n.ipa ? { ipa: n.ipa } : {}), ...(n.verb_forms ? { verb_forms: n.verb_forms } : {}) }),
+  wordInfo: (n) => ({
+    word: n.word,
+    pos: n.pos ?? null,
+    ipa: n.ipa ?? null,
+    verb_forms: n.verb_forms ?? null,
+    particle: n.particle ?? null,
+    variants: storedVariants(n),
+  }),
+  afterAnswer: (n) => ({
+    full: fullForm(n),
+    ...(n.ipa ? { ipa: n.ipa } : {}),
+    ...(n.verb_forms ? { verb_forms: n.verb_forms } : {}),
+  }),
   presentFaces: (n) => ({
-    word: n.word, pos: n.pos ?? null, ipa: n.ipa ?? null, verb_forms: n.verb_forms ?? null, particle: n.particle ?? null,
-    variants: storedVariants(n), meaning: n.meaning,
+    word: n.word,
+    pos: n.pos ?? null,
+    ipa: n.ipa ?? null,
+    verb_forms: n.verb_forms ?? null,
+    particle: n.particle ?? null,
+    variants: storedVariants(n),
+    meaning: n.meaning,
   }),
   briefFaces: (n) => ({ word: n.word, pos: n.pos ?? null, meaning: n.meaning }),
   lookupExtra: (n) => ({ ipa: n.ipa ?? null, verb_forms: n.verb_forms ?? null, variants: storedVariants(n) }),
@@ -277,7 +332,16 @@ const ENGLISH: WordLang<EnDirection> = {
 };
 
 /** The English store (en_* tables). rate, gradeLater, setSchedule, listDecks and stats come from StoreCore. */
-export class StoreEn extends WordStore<EnDirection, EnNoteInsert, EnNoteUpdate, WordInputEn, SessionReviewEn, BulkRowEn, NoteUpdateEn, LookupEn> {
+export class StoreEn extends WordStore<
+  EnDirection,
+  EnNoteInsert,
+  EnNoteUpdate,
+  WordInputEn,
+  SessionReviewEn,
+  BulkRowEn,
+  NoteUpdateEn,
+  LookupEn
+> {
   constructor(db: D1Database, userId: string, clock: () => number = Date.now, defaultTz: string = FALLBACK_TZ) {
     super(db, userId, clock, defaultTz, ENGLISH);
   }

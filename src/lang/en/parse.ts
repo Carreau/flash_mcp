@@ -4,17 +4,35 @@
 import type { ParsedEntryEn } from "./types";
 
 export const PARTICLES = new Set(
-  ("up down out off on in over away back along around about through apart aside ahead across by for after into with to at from " +
-    "forward behind together of").split(" "),
+  (
+    "up down out off on in over away back along around about through apart aside ahead across by for after into with to at from " +
+    "forward behind together of"
+  ).split(" "),
 );
 
 const POS_MAP: Record<string, string> = {
-  n: "noun", noun: "noun", v: "verb", verb: "verb", adj: "adjective", adjective: "adjective",
-  adv: "adverb", adverb: "adverb", prep: "preposition", preposition: "preposition",
-  conj: "conjunction", conjunction: "conjunction", pron: "pronoun", pronoun: "pronoun",
-  interj: "interjection", interjection: "interjection",
-  phrasal: "phrasal verb", "phrasal verb": "phrasal verb", "phr v": "phrasal verb",
-  phr: "phrase", phrase: "phrase", expr: "phrase",
+  n: "noun",
+  noun: "noun",
+  v: "verb",
+  verb: "verb",
+  adj: "adjective",
+  adjective: "adjective",
+  adv: "adverb",
+  adverb: "adverb",
+  prep: "preposition",
+  preposition: "preposition",
+  conj: "conjunction",
+  conjunction: "conjunction",
+  pron: "pronoun",
+  pronoun: "pronoun",
+  interj: "interjection",
+  interjection: "interjection",
+  phrasal: "phrasal verb",
+  "phrasal verb": "phrasal verb",
+  "phr v": "phrasal verb",
+  phr: "phrase",
+  phrase: "phrase",
+  expr: "phrase",
 };
 const VARIANT_PAREN = /^(?:US|UK|AmE|BrE|also|or)\s*[:=]?\s+(.+)$/i;
 
@@ -75,7 +93,13 @@ function parseOne(text: string, warnings: string[]): Shape {
       pos = ps;
       if (ps === "phrasal verb") explicitPhrasal = true;
     } else if (vm) {
-      variants = [...(variants ?? []), ...vm[1]!.split(/\s*(?:\/|,|\bor\b)\s*/i).map((v) => v.trim()).filter(Boolean)];
+      variants = [
+        ...(variants ?? []),
+        ...vm[1]!
+          .split(/\s*(?:\/|,|\bor\b)\s*/i)
+          .map((v) => v.trim())
+          .filter(Boolean),
+      ];
     } else if (!example) example = p;
     else warnings.push(`extra parenthetical dropped: (${p})`);
   }
