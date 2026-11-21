@@ -237,6 +237,11 @@ One card, one rating. The article and plural are **parts** of the `meaning>word`
 
 Risks: an output path that forgets aliasing and leaks "kana" (the no-"kana" test); the romaji path running on Latin answers if `api.ts` dispatch is missed; stale cached schemas on claude.ai (one hash bump plus the existing reconnect instruction); `search_notes` must also search `grammar`/`match_key`.
 
+### Progress (2026-11-21)
+- Done on branch `multi-language`: per-language routes (`/mcp/ja`, stub `/mcp/de`, bare `/mcp` 404); pure German logic in `src/lang/de/` (folding, entry parsing, parts grading, Kölner Phonetik); phase 0 store core (`src/db/schema.ts` `LanguageSchema`/`NoteAdapter`, `StoreCore`, golden tests; design in **`docs/store-core.md`**); review UI (session size, progress, Stop, summary, due forecast `/api/due_forecast`).
+- Sessions: German shares `study_sessions` via a new `language` column (`sessionLanguage`), not a separate table.
+- Next: phase 1 integration: `de_*` tables, German Store, full `/mcp/de` tools, import script.
+
 ### Defaults taken for unanswered questions (2026-11-21, implementation started; overrule any)
 0 → A (`de_*` tables in the same D1). 3 → extract a shared core from store.ts (golden tests first). 4 → production cards active, not suspended. 5 → lesson sentences as basic notes, phrases as words with pos phrase. 6 → wrong article = hard, logged in `parts`. 7 → MCP-only in phase 1 (no web UI for German). 8 → kanji reading filter is separate work.
 
