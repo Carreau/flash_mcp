@@ -102,7 +102,7 @@ describe("oauth + mcp end to end", () => {
   });
 
   it("unauthenticated language paths get a 401 pointing at the shared /mcp resource metadata", async () => {
-    for (const path of ["/mcp/ja", "/mcp/de"]) {
+    for (const path of ["/mcp/ja", "/mcp/de", "/mcp/en"]) {
       const res = await call(path, { method: "POST", body: "{}" });
       expect(res.status).toBe(401);
       const header = res.headers.get("WWW-Authenticate")!;
@@ -115,7 +115,7 @@ describe("oauth + mcp end to end", () => {
     for (const method of ["GET", "POST"]) {
       const res = await call("/mcp", { method, body: method === "POST" ? "{}" : undefined });
       expect(res.status).toBe(404);
-      expect(await res.json()).toEqual({ error: "use a language path", paths: ["/mcp/ja", "/mcp/de"] });
+      expect(await res.json()).toEqual({ error: "use a language path", paths: ["/mcp/ja", "/mcp/de", "/mcp/en"] });
     }
   });
 
@@ -248,5 +248,34 @@ describe("oauth + mcp end to end", () => {
     // The Japanese connector doesn't see German decks.
     const ja = await tool("list_decks", {});
     expect(ja.data.map((d: { name: string }) => d.name)).not.toContain("German");
+  });
+
+  it("serves the English tools on /mcp/en with the same token", async () => {
+    const list = await mcp("tools/list", {}, "/mcp/en");
+    const tools = list.result.tools as { name: string; description: string; inputSchema: unknown }[];
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]));
+    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /lemma/, /\barticle\b/]) expect(JSON.stringify(tools)).not.toMatch(bad);
+    expect(JSON.stringify(tools.find((t) => t.name === "add_words")!.inputSchema)).toContain("verb_forms");
+    const enTool = async (name: string, args: unknown) => {
+      const r = await mcp("tools/call", { name, arguments: args }, "/mcp/en");
+      expect(r.error).toBeUndefined();
+      expect(r.result.isError, r.result.content[0].text).toBeFalsy();
+      return JSON.parse(r.result.content[0].text);
+    };
+    const added = await enTool("add_words", { deck: "English", words: [{ word: "go, went, gone", meaning: "aller" }] });
+    expect(added[0]).toMatchObject({ status: "created", word: "go", pos: "verb" });
+    const start = await enTool("session_start", { kind: "text" });
+    expect(start.server_version).toMatch(/\+[0-9a-f]{12}$/);
+    expect(start.due.items[0].faces).toEqual({ en: "go", meaning: "aller" });
+    const end = await enTool("session_end", {
+      session_id: start.session_id,
+      reviews: [{ word: "go", direction: "meaning>en", rating: "hard", parts: { past: true, participle: false } }],
+    });
+    expect(end.reviews[0]).toMatchObject({ word: "go", parts: { participle: false } });
+    // German and Japanese connectors don't see the English deck.
+    const deDecks = JSON.parse((await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/de")).result.content[0].text);
+    expect(deDecks.map((d: { name: string }) => d.name)).not.toContain("English");
+    const ja = await tool("list_decks", {});
+    expect(ja.data.map((d: { name: string }) => d.name)).not.toContain("English");
   });
 });
