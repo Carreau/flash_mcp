@@ -224,10 +224,29 @@ describe("oauth + mcp end to end", () => {
     expect(del.data.deleted[0]).toMatchObject({ kanji: "猫", reviews: 1 });
   });
 
-  it("serves the German stub on /mcp/de with the same token", async () => {
+  it("serves the German tools on /mcp/de with the same token", async () => {
     const list = await mcp("tools/list", {}, "/mcp/de");
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_decks"]);
-    const res = await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/de");
-    expect(JSON.parse(res.result.content[0].text)).toEqual({ decks: [], note: "German support is being built" });
+    const tools = list.result.tools as { name: string; description: string; inputSchema: unknown }[];
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]));
+    expect(tools.map((t) => t.name)).not.toContain("settings");
+    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/]) expect(JSON.stringify(tools)).not.toMatch(bad);
+    const addWords = tools.find((t) => t.name === "add_words")!;
+    expect(JSON.stringify(addWords.inputSchema)).toContain("lemma");
+    const deTool = async (name: string, args: unknown) => {
+      const r = await mcp("tools/call", { name, arguments: args }, "/mcp/de");
+      expect(r.error).toBeUndefined();
+      expect(r.result.isError, r.result.content[0].text).toBeFalsy();
+      return JSON.parse(r.result.content[0].text);
+    };
+    const added = await deTool("add_words", { deck: "German", words: [{ lemma: "der Kuchen, die Kuchen", meaning: "cake" }] });
+    expect(added[0]).toMatchObject({ status: "created", lemma: "Kuchen", article: "der" });
+    const start = await deTool("session_start", { kind: "text" });
+    expect(start.server_version).toMatch(/\+[0-9a-f]{12}$/);
+    expect(start.due.items[0].faces).toEqual({ de: "der Kuchen", meaning: "cake" });
+    const end = await deTool("session_end", { session_id: start.session_id, reviews: [{ lemma: "Kuchen", direction: "meaning>de", rating: "hard", parts: { article: false } }] });
+    expect(end.reviews[0]).toMatchObject({ lemma: "Kuchen", parts: { article: false } });
+    // The Japanese connector doesn't see German decks.
+    const ja = await tool("list_decks", {});
+    expect(ja.data.map((d: { name: string }) => d.name)).not.toContain("German");
   });
 });

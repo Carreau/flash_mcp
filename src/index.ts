@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { authHandler } from "./auth/authorize";
 import { Store } from "./db/store";
+import { StoreDe } from "./db/store-de";
 import { buildServer } from "./mcp";
 import { buildServerDe } from "./mcp-de";
 
@@ -15,12 +16,12 @@ if (!URL.canParse(resource) || resource.includes("<")) {
 }
 const LANGUAGE_PATHS = ["/mcp/ja", "/mcp/de"];
 
-function mcpHandler(route: string, build: (store: Store) => McpServer) {
+function mcpHandler<S>(route: string, makeStore: (db: D1Database, userId: string) => S, build: (store: S) => McpServer) {
   return {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {
       // OAuthProvider only calls this with a valid token; props are what /authorize stored.
       const { userId } = ctx.props as Props;
-      const store = new Store(env.DB, userId);
+      const store = makeStore(env.DB, userId);
       // Stateless: a fresh server per request, bound to the signed-in user.
       return createMcpHandler(() => build(store), { route })(request, env, ctx);
     },
@@ -32,8 +33,8 @@ const origin = new URL(resource).origin;
 export default new OAuthProvider<Env>({
   // One connector per language; every route must sit under the MCP_RESOURCE path (/mcp).
   apiHandlers: {
-    "/mcp/ja": mcpHandler("/mcp/ja", buildServer),
-    "/mcp/de": mcpHandler("/mcp/de", buildServerDe),
+    "/mcp/ja": mcpHandler("/mcp/ja", (db, u) => new Store(db, u), buildServer),
+    "/mcp/de": mcpHandler("/mcp/de", (db, u) => new StoreDe(db, u), buildServerDe),
   },
   defaultHandler: {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {

@@ -31,7 +31,7 @@ const onConflict = z
   );
 const furiganaNote =
   "Furigana: write {今日|きょう} in front/back/notes/trap/extra.example; {漢字} alone takes the reading of the single word note written 漢字 (else kept bare and listed in furigana_problems).";
-const scheduleSchema = z
+export const scheduleSchema = z
   .object({
     state: z.enum(["new", "learning", "review", "relearning"]).optional().describe("Default review"),
     due: z.string().describe("Next due time (ISO, or local 'YYYY-MM-DD HH:mm')"),
@@ -54,7 +54,7 @@ const trap = text()
   .nullish()
   .describe("Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.");
 
-function tzSchema() {
+export function tzSchema() {
   return z.string().optional().describe("IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)");
 }
 
@@ -123,7 +123,7 @@ const feedback = text()
   .nullish()
   .describe("Short feedback for the learner on this answer (shown in the review UI on this card and in their feedback inbox), e.g. the corrected sentence");
 
-const DEFAULT_TZ = (() => {
+export const DEFAULT_TZ = (() => {
   const t = (env as unknown as { DEFAULT_TZ?: string }).DEFAULT_TZ;
   return t && isValidTz(t) ? t : FALLBACK_TZ;
 })();
@@ -170,7 +170,7 @@ function ok(data: unknown) {
 }
 
 /** Run a tool, add *_local times in the requested zone, turn UserErrors into tool errors. */
-function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unknown>) {
+export function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unknown>) {
   return async (args: A) => {
     try {
       const tz = (args as { tz?: string }).tz || DEFAULT_TZ;

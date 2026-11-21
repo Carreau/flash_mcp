@@ -182,3 +182,12 @@ describe("German review", () => {
     expect((await de.addWords("German", [{ lemma: "Kuchen", article: "der", meaning: "cake" }]))[0]!.status).toBe("created");
   });
 });
+
+describe("German connector instructions", async () => {
+  const { INSTRUCTIONS_DE } = await import("../src/mcp-de");
+  it("are German-only and compact", () => {
+    for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /Japanese/]) expect(INSTRUCTIONS_DE).not.toMatch(bad);
+    expect(INSTRUCTIONS_DE).toMatch(/article/);
+    expect(INSTRUCTIONS_DE.length).toBeLessThan(5000);
+  });
+});
