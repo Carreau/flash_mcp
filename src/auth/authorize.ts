@@ -1,6 +1,6 @@
 import { AuthorizationError, CimdFetchError, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import { handleWeb } from "../web/routes";
-import { checkLogin } from "./login";
+import { checkLogin, formString } from "./login";
 
 // The /authorize page: one form that shows which app is asking (MCP consent
 // requirements) and takes the user's email + password. No third-party IdP.
@@ -68,15 +68,15 @@ export const authHandler = {
 
       if (request.method === "POST") {
         const form = await request.formData();
-        const handle = String(form.get("handle") ?? "");
+        const handle = formString(form, "handle");
         if (form.get("decision") !== "approve") {
           const denied = await oauth.denyConsent(request, handle);
           return new Response(null, { status: 302, headers: denied.headers });
         }
-        const email = String(form.get("email") ?? "").trim().toLowerCase();
+        const email = formString(form, "email").trim().toLowerCase();
         // Consume the handle first: this proves the form came from our page in this browser.
         const approved = await oauth.approveConsent(request, handle);
-        const login = await checkLogin(env, request, email, String(form.get("password") ?? ""));
+        const login = await checkLogin(env, request, email, formString(form, "password"));
         if (!login.userId) {
           // Re-show the form with a fresh handle for the same, server-stored request.
           const details = await oauth.describeConsent(approved.request);

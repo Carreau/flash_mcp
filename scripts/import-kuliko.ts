@@ -62,7 +62,7 @@ export interface ClassifyResult extends ImportFile {
 /** Accepts the connector dump ({result: "<json>"}), the inner object ({data: [...]}) or a plain array. */
 export function parseKulikoDump(text: string): KulikoCard[] {
   let v: unknown = JSON.parse(text);
-  if (v && typeof v === "object" && "result" in v && typeof (v as { result: unknown }).result === "string") {
+  if (v && typeof v === "object" && "result" in v && typeof (v).result === "string") {
     v = JSON.parse((v as { result: string }).result);
   }
   const items: unknown[] = Array.isArray(v) ? v : ((v as { data?: unknown[] })?.data ?? []);
@@ -81,7 +81,6 @@ export function parseKulikoDump(text: string): KulikoCard[] {
 
 const KANA = "\\p{Script=Hiragana}\\p{Script=Katakana}ー・";
 const KANJI = "\\p{Script=Han}々";
-const reKanaWord = new RegExp(`^[${KANA}]+$`, "u");
 const reKanjiWord = new RegExp(`^[${KANJI}${KANA}]*[${KANJI}][${KANJI}${KANA}]*$`, "u");
 const reJapanese = new RegExp(`[${KANA}${KANJI}]`, "u");
 const reKanjiRun = new RegExp(`[${KANJI}]+`, "gu");
@@ -187,7 +186,10 @@ function mergeInto(target: ImportWord, w: ImportWord) {
   extra.kuliko_ids = [...(extra.kuliko_ids ?? []), w.external_id, ...(w.extra?.kuliko_ids ?? [])];
   const known = new Set([target.meaning, ...(extra.alt_meanings ?? [])].map((m) => m.toLowerCase()));
   for (const m of [w.meaning, ...(w.extra?.alt_meanings ?? [])]) {
-    if (!known.has(m.toLowerCase())) (extra.alt_meanings ??= []).push(m), known.add(m.toLowerCase());
+    if (!known.has(m.toLowerCase())) {
+      (extra.alt_meanings ??= []).push(m);
+      known.add(m.toLowerCase());
+    }
   }
   if (w.notes && w.notes !== target.notes) target.notes = target.notes ? `${target.notes}; ${w.notes}` : w.notes;
   if (!target.kanji && w.kanji) target.kanji = w.kanji;

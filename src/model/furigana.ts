@@ -21,9 +21,9 @@ export function parseMarkup(s: string): Segment[] {
     const base = m[1]!;
     const reading = m[2] === undefined ? null : m[2].trim() || null;
     if (m[2] === undefined && !KANJI.test(base)) continue;
-    if (m.index! > last) out.push({ text: s.slice(last, m.index) });
+    if (m.index > last) out.push({ text: s.slice(last, m.index) });
     out.push({ base, reading });
-    last = m.index! + m[0].length;
+    last = m.index + m[0].length;
   }
   if (last < s.length) out.push({ text: s.slice(last) });
   return out;

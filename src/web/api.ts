@@ -17,7 +17,7 @@ const bool = (v: string | null) => (v == null || v === "" ? undefined : v === "t
 
 async function body<T>(request: Request): Promise<T> {
   try {
-    return (await request.json()) as T;
+    return (await request.json());
   } catch {
     throw new UserError("Body must be JSON");
   }
@@ -138,7 +138,7 @@ export async function handleApi(request: Request, env: Env, user: { userId: stri
         const allowed = ["deck", "kanji", "kana", "meaning", "front", "back", "notes", "trap", "tags"];
         const update = Object.fromEntries(Object.entries(b).filter(([k]) => allowed.includes(k)));
         // The web form edits the full tag list, so replace rather than merge.
-        return json(await store.updateNote(id, { ...update, replace_tags: true } as Parameters<Store["updateNote"]>[1]));
+        return json(await store.updateNote(id, { ...update, replace_tags: true }));
       }
       if (m === "DELETE") return json(await store.deleteNote(id));
     }

@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # wrangler.jsonc and worker-configuration.d.ts are gitignored.
+      - run: cp wrangler.example.jsonc wrangler.jsonc
+      - run: npm run cf-typegen
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run knip
+      - run: npm test
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { SERVER_DATE, SERVER_VERSION, TOOLS_HASH, buildServer, hashToolDefs, listToolDefs } from "../src/mcp";
-import { Store } from "../src/db/store";
+import { type Store } from "../src/db/store";
 
 describe("tools_hash", () => {
   const defs = [

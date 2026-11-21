@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./model/directions";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
-import { FIELD_MAX, Store, UserError } from "./db/store";
+import { FIELD_MAX, type Store, UserError } from "./db/store";
 
 // Length limits keep every value (and every set-based insert chunk) far below D1's limits.
 const text = () => z.string().max(FIELD_MAX);
@@ -423,7 +423,7 @@ function registerTools(server: McpServer, store: Store): void {
       }),
       annotations: rw,
     },
-    wrap(async (a, tz) => store.bulkImport({ ...a, tz } as never)),
+    wrap(async (a, tz) => store.bulkImport({ ...a, tz })),
   );
 
   server.registerTool(

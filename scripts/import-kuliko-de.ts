@@ -70,7 +70,7 @@ function scheduleOf(raw: Record<string, unknown> | undefined): BulkRowOut["sched
 function rawById(text: string) {
   const out = new Map<string, Record<string, unknown>>();
   let v: unknown = JSON.parse(text);
-  if (v && typeof v === "object" && "result" in v && typeof (v as { result: unknown }).result === "string") v = JSON.parse((v as { result: string }).result);
+  if (v && typeof v === "object" && "result" in v && typeof (v).result === "string") v = JSON.parse((v as { result: string }).result);
   const items: unknown[] = Array.isArray(v) ? v : ((v as { data?: unknown[] })?.data ?? []);
   for (const it of items) {
     const o = it as { type?: string; data?: unknown };

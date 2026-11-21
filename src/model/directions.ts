@@ -3,9 +3,6 @@ import { plainText, readingText } from "./furigana";
 // The Japanese "triangle": a word has up to three faces, and each ordered pair
 // of faces is a separate skill with its own schedule.
 
-export const FACES = ["kanji", "kana", "meaning"] as const;
-export type Face = (typeof FACES)[number];
-
 export const WORD_DIRECTIONS = [
   "kanji>kana", // reading
   "kanji>meaning", // recognition
@@ -169,7 +166,7 @@ function hasJapaneseParen(v: string): boolean {
 /**
  * Parts of a multi-answer meaning, split on , and ; (each also without parentheticals).
  */
-export function meaningParts(m: string): string[] {
+function meaningParts(m: string): string[] {
   const out: string[] = [];
   const add = (v: string) => {
     const t = v.replace(/\s+/g, " ").trim();
@@ -206,14 +203,14 @@ export interface Prompt {
 }
 
 /** Answers to accept with a caveat (see Prompt.accept_with_warning). */
-export function acceptedWithWarning(
+function acceptedWithWarning(
   note: NoteFaces & { extra?: Record<string, unknown> | null },
   askFace: string,
   showFace: string,
 ): string[] {
   if (askFace !== "kana" || showFace !== "kanji") return [];
   const out: string[] = [];
-  for (const v of [note.kanji, ...(Array.isArray(note.extra?.alt_kanji) ? (note.extra!.alt_kanji as unknown[]) : [])]) {
+  for (const v of [note.kanji, ...(Array.isArray(note.extra?.alt_kanji) ? (note.extra.alt_kanji as unknown[]) : [])]) {
     if (typeof v === "string" && v.trim() !== "" && !out.includes(v)) out.push(v);
   }
   return out;
@@ -235,7 +232,7 @@ export const ASK_MODES = ["grouped", "same_script", "single"] as const;
 export type AskMode = (typeof ASK_MODES)[number];
 
 /** Answer "script": kana and kanji are typed with the Japanese IME, meaning in the learner's language. */
-export function answerScript(face: string): string {
+function answerScript(face: string): string {
   return face === "kana" || face === "kanji" ? "ja" : face;
 }
 

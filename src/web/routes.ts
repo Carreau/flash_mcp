@@ -1,5 +1,5 @@
 import appHtml from "../ui/app.html";
-import { checkLogin } from "../auth/login";
+import { checkLogin, formString } from "../auth/login";
 import { handleApi } from "./api";
 import { createSession, destroySession, sessionUser } from "./session";
 
@@ -59,9 +59,9 @@ export async function handleWeb(request: Request, env: Env): Promise<Response | 
     if (request.method === "GET") return html(loginPage(safeNext(url.searchParams.get("next"))));
     if (request.method === "POST") {
       const form = await request.formData();
-      const next = safeNext(String(form.get("next") ?? ""));
-      const email = String(form.get("email") ?? "").trim().toLowerCase();
-      const login = await checkLogin(env, request, email, String(form.get("password") ?? ""));
+      const next = safeNext(formString(form, "next"));
+      const email = formString(form, "email").trim().toLowerCase();
+      const login = await checkLogin(env, request, email, formString(form, "password"));
       if (!login.userId) return html(loginPage(next, login.error, email), 401);
       return redirect(next, { "Set-Cookie": await createSession(env, login.userId) });
     }

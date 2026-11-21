@@ -2,7 +2,7 @@
 // Also accepts tab-separated input when the header line has tabs and no commas.
 
 export function parseCsv(text: string): string[][] {
-  const src = text.replace(/^﻿/, "");
+  const src = text.replace(/^\uFEFF/, "");
   const firstLine = src.split(/\r?\n/, 1)[0] ?? "";
   const sep = firstLine.includes("\t") && !firstLine.includes(",") ? "\t" : ",";
   const rows: string[][] = [];
@@ -13,11 +13,16 @@ export function parseCsv(text: string): string[][] {
     const ch = src[i]!;
     if (quoted) {
       if (ch === '"') {
-        if (src[i + 1] === '"') field += '"', i++;
-        else quoted = false;
+        if (src[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else quoted = false;
       } else field += ch;
     } else if (ch === '"' && field === "") quoted = true;
-    else if (ch === sep) row.push(field), (field = "");
+    else if (ch === sep) {
+      row.push(field);
+      field = "";
+    }
     else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && src[i + 1] === "\n") i++;
       row.push(field);
@@ -26,7 +31,10 @@ export function parseCsv(text: string): string[][] {
       field = "";
     } else field += ch;
   }
-  if (field !== "" || row.length) row.push(field), rows.push(row);
+  if (field !== "" || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
   return rows.filter((r) => r.some((f) => f.trim() !== ""));
 }
 

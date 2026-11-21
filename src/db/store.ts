@@ -52,7 +52,7 @@ import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from
 // plus the Japanese note model (kanji/kana/meaning faces, directions, furigana, content
 // matching, prompts). See docs/store-core.md.
 
-export { FIELD_MAX, UserError, type ReviewInput, type ReviewSource, type ScheduleArg } from "./core";
+export { FIELD_MAX, UserError, type ReviewSource } from "./core";
 export type OnConflict = "skip" | "update" | "merge";
 type Writes = CoreWrites<NoteInsert, NoteFieldUpdate>;
 
@@ -61,7 +61,7 @@ export interface Settings {
   /** A furigana span hides its reading once the word's kanji>kana card is in review with at least this stability. */
   furigana_known_days: number;
 }
-export const DEFAULT_SETTINGS: Settings = { furigana_known_days: 7 };
+const DEFAULT_SETTINGS: Settings = { furigana_known_days: 7 };
 
 /** A furigana span that couldn't be resolved at write time (kept as written). */
 export interface FuriganaProblem {
@@ -331,7 +331,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       for (const [k, v] of Object.entries(fields)) {
         if (!v || !hasMarkup(v)) continue;
         ruby[k] = rubySpans(v, (b) => known.has(b));
-        display[k] = displayText(ruby[k]!);
+        display[k] = displayText(ruby[k]);
       }
       return Object.keys(display).length ? { display, ruby } : null;
     };
@@ -458,7 +458,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const kanji = cleanJa(w.kanji);
     if (!kana || !meaning) return null;
     if (w.directions) this.wordDirections(w.directions);
-    const schedule = tz && w.schedule ? this.parseSchedule(w.schedule as unknown as ScheduleArg, tz) : null;
+    const schedule = tz && w.schedule ? this.parseSchedule(w.schedule, tz) : null;
     return { input: w, kana, meaning, kanji, key: wordKey(kanji, kana), schedule };
   }
 
@@ -595,7 +595,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const front = clean(b.front);
     const back = clean(b.back);
     if (!front || !back) return null;
-    const schedule = tz && b.schedule ? this.parseSchedule(b.schedule as unknown as ScheduleArg, tz) : null;
+    const schedule = tz && b.schedule ? this.parseSchedule(b.schedule, tz) : null;
     return { input: b, front, back, key: basicKey(front, back), schedule };
   }
 
@@ -675,7 +675,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     w.addTags(insert.id, rest.tags);
     const cardIds = new Map<Direction, string>();
     // Only a validated state (parseSchedule) is used; raw input schedules are ignored here.
-    const sched = rest.schedule && "elapsed_days" in rest.schedule ? (rest.schedule as SchedState) : null;
+    const sched = rest.schedule && "elapsed_days" in rest.schedule ? (rest.schedule) : null;
     for (const d of planCards(faces, enabled, []).create) {
       const cid = this.id();
       cardIds.set(d, cid);
@@ -844,7 +844,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         w.addTags(n.id, u.tags);
       }
       for (const t of u.remove_tags ?? []) if (t.trim()) w.untag.push([n.id, t.trim()]);
-      this.planReconcile(w, n as NoteRow, parseJson<Direction[]>(n.enabled_directions, []), cards.get(n.id) ?? []);
+      this.planReconcile(w, n, parseJson<Direction[]>(n.enabled_directions, []), cards.get(n.id) ?? []);
     }
     await this.commit(w);
     const out = await this.presentNotes(ids);
@@ -916,9 +916,18 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         `(n.kanji LIKE ?1x ESCAPE '\\' OR n.kana LIKE ?1x ESCAPE '\\' OR n.meaning LIKE ?1x ESCAPE '\\' OR n.front LIKE ?1x ESCAPE '\\' OR n.back LIKE ?1x ESCAPE '\\' OR n.notes LIKE ?1x ESCAPE '\\')`,
       );
     }
-    if (opts.deck) where.push(`d.name = ?`), vals.push(opts.deck);
-    if (opts.tag) where.push(`EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?)`), vals.push(opts.tag);
-    if (opts.type) where.push(`n.type = ?`), vals.push(opts.type);
+    if (opts.deck) {
+      where.push(`d.name = ?`);
+      vals.push(opts.deck);
+    }
+    if (opts.tag) {
+      where.push(`EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?)`);
+      vals.push(opts.tag);
+    }
+    if (opts.type) {
+      where.push(`n.type = ?`);
+      vals.push(opts.type);
+    }
     let sql = `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
                WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`;
     // Bind the LIKE pattern once per column without positional-parameter juggling.
@@ -1019,7 +1028,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       const tags = splitTags(r.tags);
       if (!deck) return errors.push({ row, reason: "no deck (give deck per row or as the default)", data: r });
       const tooLong = (["kanji", "kana", "meaning", "notes", "trap", "front", "back", "deck"] as const).find(
-        (k) => typeof r[k] === "string" && r[k]!.length > FIELD_MAX,
+        (k) => typeof r[k] === "string" && r[k].length > FIELD_MAX,
       );
       if (tooLong) return errors.push({ row, reason: `${tooLong} longer than ${FIELD_MAX} characters`, data: { ...r, [tooLong]: `${r[tooLong]!.slice(0, 50)}…` } });
       const isBasic = !!(clean(r.front) || clean(r.back));
@@ -1203,7 +1212,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   async pendingGrading(opts: { deck?: string; limit?: number } = {}) {
     const where = ["p.user_id = ?", "p.graded_at IS NULL"];
     const vals: unknown[] = [this.userId];
-    if (opts.deck) where.push("d.name = ?"), vals.push(opts.deck);
+    if (opts.deck) {
+      where.push("d.name = ?");
+      vals.push(opts.deck);
+    }
     const sql = `FROM pending_answers p JOIN cards c ON c.id = p.card_id JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = n.deck_id
                  WHERE ${where.join(" AND ")}`;
     const [{ results }, total] = await Promise.all([
@@ -1480,7 +1492,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     };
     const onConflict = input.on_conflict ?? "skip";
     const merge = onConflict === "merge" ? await this.mergeContext(wordItems.map((x) => x.kana)) : undefined;
-    const wordsOut = this.planWords(w, wordItems, await this.existingWordsFrom(notes.values()), onConflict, merge);
+    const wordsOut = this.planWords(w, wordItems, this.existingWordsFrom(notes.values()), onConflict, merge);
     wordsOut.forEach((o) => o.planned && registerPlanned(o.planned, "add_words"));
     const basicsOut = this.planBasics(w, basicItems, this.existingBasicsFrom(notes.values()));
     basicsOut.forEach((o) => o.planned && registerPlanned(o.planned, "add_basic"));
@@ -1674,7 +1686,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     };
   }
 
-  private async existingWordsFrom(notes: Iterable<NoteRow>) {
+  private existingWordsFrom(notes: Iterable<NoteRow>) {
     const map = new Map<string, { id: string; planned?: boolean }>();
     for (const n of notes) if (n.type === "word") map.set(wordKey(n.kanji, n.kana), { id: n.id });
     return map;
