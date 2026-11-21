@@ -94,6 +94,18 @@ describe("web ui", () => {
     expect(detail.history.length).toBe(3);
   });
 
+  it("due forecast buckets every active card once", async () => {
+    const f = (await (await api("/due_forecast?days=14&tz=Europe/Paris")).json()) as any;
+    expect(f.days).toHaveLength(14);
+    expect(f.days[0].date).toBe(f.today);
+    const total = f.now.reviews + f.now.new + f.later.reviews + f.days.reduce((a: number, d: any) => a + d.reviews, 0);
+    const active = await env.DB.prepare(`SELECT COUNT(*) AS n FROM cards WHERE user_id = 'u-web' AND suspended = 0`).first<{ n: number }>();
+    expect(total).toBe(active!.n);
+    const none = (await (await api("/due_forecast?deck=Nope")).json()) as any;
+    expect(none.now).toEqual({ reviews: 0, new: 0 });
+    expect((await api("/due_forecast?tz=Mars/Base")).status).toBe(400);
+  });
+
   it("requires the CSRF header on writes and scopes to the user", async () => {
     const noHeader = await call("/api/rate", { method: "POST", headers: { Cookie: cookie }, body: "{}" });
     expect(noHeader.status).toBe(403);
