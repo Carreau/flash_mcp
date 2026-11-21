@@ -121,3 +121,29 @@ export const DE_SCHEMA: LanguageSchema = {
   sessionLanguage: "de",
   reviewParts: true,
 };
+
+const enFaces = (n: { type: string } & Record<string, unknown>) =>
+  n.type === "word" ? { word: n.word, pos: n.pos ?? null, meaning: n.meaning } : { front: n.front };
+
+/** English (French glosses): en_* tables (migrations/0008_english.sql), sessions shared with language 'en'. */
+export const EN_SCHEMA: LanguageSchema = {
+  language: "en",
+  tables: {
+    decks: "en_decks",
+    notes: "en_notes",
+    noteTags: "en_note_tags",
+    cards: "en_cards",
+    reviewLog: "en_review_log",
+    pendingAnswers: "en_pending_answers",
+    studySessions: "study_sessions",
+  },
+  notes: {
+    faceColumns: ["word", "word_fold", "word_phon", "form_key", "pos", "ipa", "verb_forms", "particle", "variants", "meaning", "front", "back"],
+    summaryColumns: ["word", "pos", "meaning", "front"],
+    summaryFaces: enFaces,
+    uniqueReason: (msg) =>
+      msg.includes("form_key") || msg.includes("en_notes_word_form") ? "Another English word with the same spelling and part of speech already exists" : null,
+  },
+  sessionLanguage: "en",
+  reviewParts: true,
+};
