@@ -67,6 +67,8 @@ async function dueForecast(env: Env, userId: string, opts: { deck?: string; days
        FROM cards c JOIN notes n ON n.id = c.note_id JOIN decks dk ON dk.id = n.deck_id
        WHERE c.user_id = ?1 AND c.suspended = 0
          AND NOT EXISTS (SELECT 1 FROM pending_answers pa WHERE pa.card_id = c.id AND pa.graded_at IS NULL)
+         -- Like get_due: a new card is only offered once its due time has passed.
+         AND NOT (c.state = 0 AND c.due > ?2)
          AND (?4 IS NULL OR dk.name = ?4))
      GROUP BY bucket, is_new`,
   )
