@@ -36,7 +36,7 @@ const rules = {
 };
 
 export default tseslint.config(
-  { ignores: ["node_modules/", ".wrangler/", "worker-configuration.d.ts", "coverage/", "dist/"] },
+  { ignores: [".claude/", "node_modules/", ".wrangler/", "worker-configuration.d.ts", "coverage/", "dist/"] },
   {
     // src: Cloudflare Worker.
     files: ["src/**/*.ts"],
