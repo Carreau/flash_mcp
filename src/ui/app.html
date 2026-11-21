@@ -155,6 +155,40 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 @media (hover: none) { .key-hint { display: none; } }
 .pre { white-space: pre-wrap; }
 .done { text-align: center; padding: 40px 14px; }
+/* Session: thin progress line under the sticky header, Stop in the header, home/summary screens. */
+#prog { position: absolute; left: 0; bottom: -1px; height: 3px; width: 0; background: var(--accent); transition: width .25s; }
+#stopbtn { min-height: var(--tap); padding: 0 14px; color: var(--bad); white-space: nowrap; }
+.rv-bar .count { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
+.home { text-align: center; padding: 20px var(--pad); }
+.home .big { font-size: 1.6rem; font-weight: 600; }
+.home .sub { color: var(--muted); margin: 4px 0 14px; }
+.sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.sizes button { min-height: 52px; font-size: 1.05rem; }
+.sizes button small { display: block; font-size: .72rem; opacity: .8; }
+.sizes button.on { background: var(--new-bg); color: var(--accent); border-color: var(--accent); font-weight: 700; }
+.home .start, .done .start { width: 100%; min-height: 54px; font-size: 1.1rem; }
+.sumgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 16px 0 22px; }
+.sumgrid div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 2px; }
+.sumgrid b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.sumgrid span { font-size: .72rem; color: var(--muted); }
+.done .actions { flex-direction: column; }
+.done .actions button { min-height: 50px; }
+/* Forecast: one column per bucket (now, 14 days, later); bars are plain CSS. */
+.fc { margin: 0 0 14px; text-align: left; }
+.fc-title { font-size: .78rem; color: var(--muted); margin: 0 0 4px; }
+.fc-bars { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; align-items: end; height: 64px; }
+.fc-col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; align-items: stretch; min-width: 0; padding: 0; min-height: 0; background: none; border: none; border-radius: 4px; font-size: .62rem; }
+.fc-col .n { text-align: center; color: var(--muted); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.fc-col .stack-bar { display: flex; flex-direction: column; justify-content: flex-end; }
+.fc-col i { display: block; min-height: 0; }
+.fc-col .rv { background: var(--accent); border-radius: 3px 3px 0 0; }
+.fc-col .nw { background: var(--warn); }
+.fc-col.sel { background: var(--soft); }
+.fc-col.today .n, .fc-col.now .n { color: var(--fg); font-weight: 700; }
+.fc-lbls { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; font-size: .6rem; color: var(--muted); text-align: center; margin-top: 2px; }
+.fc-lbls .today { color: var(--fg); font-weight: 700; border-bottom: 2px solid var(--accent); }
+.fc-detail { font-size: .8rem; color: var(--muted); min-height: 1.2em; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { #prog { transition: none; } }
 .done .big { font-size: 1.6rem; font-weight: 600; margin-bottom: 6px; }
 
 /* Cards */
@@ -269,7 +303,9 @@ a.set-row:hover { text-decoration: none; }
     <a href="#/cards" data-tab="cards">Cards</a>
     <a href="#/stats" data-tab="stats">Stats</a>
   </nav>
+  <button type="button" id="stopbtn" hidden title="Stop this review (Esc)">Stop</button>
   <a href="#/settings" class="gear" data-tab="settings" title="Settings" aria-label="Settings">⚙︎</a>
+  <div id="prog"></div>
 </header>
 <main id="main"></main>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -435,6 +471,7 @@ function route() {
   const tab = parts[0];
   document.querySelectorAll("[data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   main.replaceChildren();
+  syncHeader();
   if (tab === "cards" && parts[1]) {
     let id;
     try { id = decodeURIComponent(parts[1]); } catch { location.hash = "#/cards"; return; }
@@ -465,10 +502,19 @@ const askMode = () => store.get("askMode", "grouped");
 const reviewKey = () => [curDeck(), askMode(), R.practice, R.record].join("|");
 const saving = () => !R.practice || R.record;
 
-async function loadDue() {
+const SIZES = [10, 20, 50];
+const pickedSize = () => store.get("sessionSize", "20"); // "10" | "20" | "50" | "all"
+const totalDue = () => (R.counts?.due_review_cards ?? 0) + (R.counts?.new_cards_available ?? 0);
+const newCounts = () => ({ again: 0, hard: 0, good: 0, easy: 0, later: 0 });
+// R.screen: "home" (pick a size) | "run" (reviewing) | "summary". R.target = cards in this session.
+R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = null; R.fcSel = 0;
+
+/** Fetch up to `n` items (the API caps at the limit we send; never unbounded). */
+async function loadDue(n = 1) {
+  const lim = Math.max(1, Math.min(n, 100));
   const params = R.practice
-    ? { deck: curDeck(), limit: 100, new_limit: 100, include_not_due: "true", ask_mode: askMode() }
-    : { deck: curDeck(), limit: 20, ask_mode: askMode() };
+    ? { deck: curDeck(), limit: lim, new_limit: lim, include_not_due: "true", ask_mode: askMode() }
+    : { deck: curDeck(), limit: lim, ask_mode: askMode() };
   const [d, pend, fb] = await Promise.all([
     api("/api/due" + qs(params)),
     api("/api/pending" + qs({ deck: curDeck(), limit: 1 })).catch(() => null),
@@ -477,22 +523,148 @@ async function loadDue() {
   let items = (d && d.items) || [];
   // Unrecorded practice doesn't change schedules, so skip notes already practiced.
   if (R.practice && !R.record) items = items.filter((it) => !R.seen.has(it.note_id));
-  R.queue = items;
+  R.queue = items.slice(0, lim);
   R.counts = d || {};
   R.pending = pend ? pend.pending : 0;
   R.unseen = fb ? fb.unseen : 0;
   R.loaded = true;
 }
 
+/** Due forecast for the home screen: best effort, drawn when it arrives. */
+function ensureForecast() {
+  const key = curDeck() + "|" + R.done + "|" + R.screen;
+  if (R.fcKey === key) return;
+  R.fcKey = key;
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+  api("/api/due_forecast" + qs({ deck: curDeck(), days: 14, tz })).then((f) => {
+    if (R.fcKey !== key) return;
+    R.fc = f; R.fcSel = 0;
+    if (R.screen === "home" && curTab() === "review") drawReview();
+  }).catch(() => {});
+}
+
+function forecastView() {
+  const f = R.fc;
+  if (!f) return null;
+  const cols = [{ k: "now", label: "now", n: f.now.reviews + f.now.new, rv: f.now.reviews, nw: f.now.new,
+      text: `Now: ${f.now.reviews} due` + (f.now.new ? ` + ${f.now.new} new` : "") },
+    ...f.days.map((d, i) => {
+      const dt = new Date(d.date + "T12:00:00");
+      const nice = isNaN(dt) ? d.date : dt.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+      return { k: d.date, label: String(+d.date.slice(8)), n: d.reviews, rv: d.reviews, nw: 0, today: i === 0,
+        text: `${i === 0 ? "Later today" : nice}: ${d.reviews} review${d.reviews === 1 ? "" : "s"}` };
+    }),
+    { k: "later", label: "+", n: f.later.reviews, rv: f.later.reviews, nw: 0, text: `Later than 2 weeks: ${f.later.reviews} reviews` }];
+  if (cols.every((c) => !c.n)) return null;
+  const max = Math.max(1, ...cols.map((c) => c.n));
+  const detail = h("div", { class: "fc-detail", "aria-live": "polite" }, cols[R.fcSel]?.text);
+  const btns = cols.map((c, i) => {
+    const hpx = c.n ? Math.max(3, Math.round((c.n / max) * 38)) : 0;
+    const nh = c.n ? Math.round((c.nw / c.n) * hpx) : 0;
+    return h("button", { type: "button", class: "fc-col" + (c.today ? " today" : "") + (c.k === "now" ? " now" : "") + (i === R.fcSel ? " sel" : ""),
+      "aria-label": c.text,
+      onclick: () => { R.fcSel = i; btns.forEach((x, j) => x.classList.toggle("sel", j === i)); detail.textContent = c.text; } },
+      h("span", { class: "n" }, c.n || ""),
+      h("span", { class: "stack-bar" }, h("i", { class: "nw", style: `height:${nh}px` }), h("i", { class: "rv", style: `height:${hpx - nh}px` })));
+  });
+  return h("div", { class: "fc" },
+    h("p", { class: "fc-title" }, "Coming due", f.now.new ? h("span", null, " · orange = new") : null),
+    h("div", { class: "fc-bars" }, btns),
+    h("div", { class: "fc-lbls" }, cols.map((c) => h("span", { class: c.today ? "today" : null }, c.label))),
+    detail);
+}
+
 async function viewReview(tok) {
   if (!R.loaded || R.key !== reviewKey()) {
-    R.key = reviewKey(); R.done = 0;
+    R.key = reviewKey(); R.done = 0; R.screen = "home"; R.queue = [];
     main.append(h("p", { class: "muted" }, "Loading…"));
-    try { await loadDue(); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
+    try { await loadDue(1); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
     if (tok !== seq) return;
   }
   resetItem();
   drawReview();
+}
+
+async function startSession(n) {
+  if (R.busy) return;
+  R.busy = true;
+  try {
+    R.seen.clear();
+    await loadDue(n);
+  } catch { R.busy = false; return; }
+  R.busy = false;
+  R.done = 0; R.sum = newCounts(); R.fcKey = null;
+  if (!R.queue.length) { R.screen = "summary"; R.target = 0; }
+  else { R.screen = "run"; R.target = n; }
+  resetItem();
+  drawReview();
+}
+
+/** Go to the summary. Counts are refreshed so "Review N more" is accurate. */
+async function endSession() {
+  R.screen = "summary"; R.queue = []; R.fcKey = null;
+  resetItem();
+  drawReview();
+  const done = R.done;
+  try { await loadDue(1); } catch {}
+  if (R.screen === "summary" && R.done === done && curTab() === "review") drawReview();
+}
+
+function drawHome() {
+  const total = totalDue();
+  const c = R.counts || {};
+  ensureForecast();
+  const fc = forecastView();
+  if (!R.practice && !total) {
+    main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
+      h("div", { class: "big" }, "Nothing due"),
+      h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available`),
+      fc,
+      R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
+      h("button", { onclick: () => { R.loaded = false; R.fcKey = null; route(); } }, "Check again")));
+    return;
+  }
+  const pick = pickedSize();
+  const opts = R.practice ? [...SIZES, 100].map((n) => ({ key: String(n), n, label: String(n) }))
+    : [...SIZES.filter((n) => n < total).map((n) => ({ key: String(n), n, label: String(n) })),
+       { key: "all", n: Math.min(total, 100), label: "All", sub: `${total} due` }];
+  // Selected: the stored choice if offered, else the smallest offered not below it (20 with 12 due → All).
+  const sel = opts.find((o) => o.key === pick) || opts.find((o) => o.n >= (+pick || 20)) || opts[opts.length - 1];
+  const buttons = opts.map((o) => h("button", { type: "button", class: o.key === sel.key ? "on" : null,
+    "aria-pressed": o.key === sel.key ? "true" : "false",
+    onclick: () => { store.set("sessionSize", o.key); drawReview(); } }, o.label, o.sub ? h("small", null, o.sub) : null));
+  main.replaceChildren(...topInfo(), h("div", { class: "panel home" },
+    h("div", { class: "big" }, R.practice ? "Practice" : `${total} to review`),
+    h("p", { class: "sub" }, R.practice ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new. How many now?`),
+    h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons),
+    h("button", { class: "primary start", id: "start", onclick: () => startSession(sel.n) }, `Start ${sel.n}`),
+    h("div", { style: "margin-top:16px" }, fc)));
+  $("#start")?.focus({ preventScroll: true });
+}
+
+function drawSummary() {
+  const c = R.counts || {};
+  const more = R.practice ? 0 : totalDue();
+  const nMore = Math.min(more, R.target || +pickedSize() || 20, 100);
+  const cell = (k, label) => h("div", null, h("b", null, R.sum[k]), h("span", null, label));
+  main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
+    h("div", { class: "big" }, R.done ? "Session complete" : "Nothing reviewed"),
+    h("p", { class: "muted" }, `${R.done} card${R.done === 1 ? "" : "s"} done`),
+    R.done ? h("div", { class: "sumgrid" }, cell("again", "Again"), cell("hard", "Hard"), cell("good", "Good"), cell("easy", "Easy"), cell("later", "Later")) : null,
+    R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
+    more ? h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new still waiting`) : null,
+    h("div", { class: "actions" },
+      nMore ? h("button", { class: "primary start", id: "more", onclick: () => startSession(nMore) }, `Review ${nMore} more`) : null,
+      h("button", { id: "home", onclick: () => { R.screen = "home"; drawReview(); } }, "Back to home"))));
+  ($("#more") || $("#home"))?.focus({ preventScroll: true });
+}
+
+/** Stop button, progress line and header state follow the screen. */
+function syncHeader() {
+  const run = curTab() === "review" && R.screen === "run";
+  $("#stopbtn").hidden = !run;
+  $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
 function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.answers = {}; R.busy = false; R.furiAll = false; }
@@ -502,9 +674,9 @@ const curPrompt = () => curItem()?.prompts?.[0];
 function topInfo() {
   const c = R.counts || {};
   const bar = h("div", { class: "rv-bar" },
+    R.screen === "run" ? h("span", { class: "count", title: "Cards done / session size" }, `${Math.min(R.done + 1, R.target)} / ${R.target}`) : null,
     h("span", null, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new`),
     R.pending ? h("a", { class: "hit", href: "#/feedback", title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
-    R.done ? h("span", null, `${R.done} done`) : null,
     R.practice ? h("span", { class: "badge" }, R.record ? "practice · saved" : "practice · not saved") : null,
     h("a", { class: "deckname", href: "#/settings", title: "Change deck and review settings" }, curDeck() || "All decks"));
   const banner = R.unseen
@@ -515,16 +687,11 @@ function topInfo() {
 
 function drawReview() {
   if (curTab() !== "review") return;
-  const c = R.counts || {};
+  syncHeader();
+  if (R.screen === "home") return drawHome();
+  if (R.screen === "summary") return drawSummary();
   const item = curItem();
-  if (!item || !curPrompt()) {
-    main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
-      h("div", { class: "big" }, R.practice ? "Nothing left to practice" : "All done"),
-      h("p", { class: "muted" }, `${R.done} reviewed this session · ${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available`),
-      R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
-      h("button", { onclick: async () => { R.loaded = false; R.seen.clear(); route(); } }, "Check again")));
-    return;
-  }
+  if (!item || !curPrompt()) { endSession(); return; }
   const p = curPrompt();
   const shown = item.faces?.[p.show] ?? "";
   const len = [...plain(shown)].length;
@@ -657,9 +824,10 @@ function fullNote(item, p) {
     h("div", { class: "editlink" }, h("a", { class: "hit", href: "#/cards/" + encodeURIComponent(item.note_id) }, "Edit note"))];
 }
 
-async function doNext() {
+/** Send the current card's ratings. Returns true when saved (or nothing needed saving). */
+async function submitCurrent() {
   const p = curPrompt();
-  if (R.busy || !p || !p.ask.every((a) => R.ratings[a.card_id])) return;
+  if (R.busy || !p || !p.ask.every((a) => R.ratings[a.card_id])) return false;
   const item = curItem(), gen = R.gen;
   R.busy = true; $("#next") && ($("#next").disabled = true);
   const later = p.ask.filter((a) => R.ratings[a.card_id] === "later");
@@ -679,17 +847,40 @@ async function doNext() {
       }
       return review;
     }) });
-  } catch { if (gen === R.gen) { R.busy = false; drawReview(); } return; }
+  } catch { if (gen === R.gen) { R.busy = false; drawReview(); } return false; }
   if (later.length) toast("Saved for your teacher", false);
+  for (const a of p.ask) R.sum[R.ratings[a.card_id]]++;
   if (R.queue[0] === item) R.queue.shift();
   R.seen.add(item.note_id);
   R.done++;
-  if (!R.queue.length) { try { await loadDue(); } catch {} }
+  R.busy = false;
+  return true;
+}
+
+async function doNext() {
+  if (!(await submitCurrent())) return;
+  if (R.done >= R.target) return endSession();
+  if (!R.queue.length) { try { await loadDue(R.target - R.done); } catch {} }
+  if (!R.queue.length) return endSession();
   resetItem();
   drawReview();
 }
 
+/** Stop: a checked and rated card is sent first; an unrated or half-typed one asks. */
+async function doStop() {
+  if (R.screen !== "run" || R.busy) return;
+  const p = curPrompt();
+  if (p && R.phase === "checked") {
+    if (p.ask.every((a) => R.ratings[a.card_id])) { if (!(await submitCurrent())) return; }
+    else if (!confirm("Stop without rating this card? It stays due.")) return;
+  } else if (p && p.ask.some((a) => (R.answers[a.card_id] || "").trim()) && !confirm("Stop and discard what you typed?")) return;
+  endSession();
+}
+$("#stopbtn").addEventListener("click", doStop);
+
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && curTab() === "review" && R.screen === "run" && !e.isComposing && !e.repeat) { e.preventDefault(); doStop(); return; }
+  if (R.screen !== "run") return;
   if (curTab() !== "review" || R.phase !== "checked" || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   const p = curPrompt();
   if (!p || (e.target.closest && e.target.closest("header"))) return;

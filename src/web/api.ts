@@ -1,6 +1,7 @@
 import { Store, UserError } from "../db/store";
 import { acceptedAnswers, splitDirection, type Direction } from "../model/directions";
 import { checkAnswer } from "../model/grading";
+import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
 // through Store, which scopes all queries by user_id.
@@ -41,6 +42,49 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
     const shownText = (c as unknown as Record<string, string | null>)[show] ?? undefined;
     return { card_id, face, ...checkAnswer(face, String(answer ?? ""), expected, shownText), expected };
   });
+}
+
+/**
+ * When cards come due: "now" (overdue, due, plus new cards) then one bucket per local day
+ * (index 0 = the rest of today), then "later". Active cards only; cards with an answer
+ * waiting for grading are skipped, like the due counts. Read-only, one query.
+ */
+async function dueForecast(env: Env, userId: string, opts: { deck?: string; days: number; tz: string }) {
+  const days = Math.max(1, Math.min(60, Math.floor(opts.days) || 14));
+  if (!isValidTz(opts.tz)) throw new UserError(`Unknown time zone "${opts.tz}"`);
+  const now = Date.now();
+  const [y, mo, d] = formatLocal(now, opts.tz).slice(0, 10).split("-").map(Number) as [number, number, number];
+  const dates: string[] = [];
+  const bounds: number[] = []; // local midnight that ends day i
+  for (let i = 0; i < days; i++) {
+    dates.push(new Date(Date.UTC(y, mo - 1, d + i)).toISOString().slice(0, 10));
+    bounds.push(parseTime(new Date(Date.UTC(y, mo - 1, d + i + 1)).toISOString().slice(0, 10), opts.tz));
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT bucket, is_new, COUNT(*) AS n FROM (
+       SELECT c.state = 0 AS is_new,
+              CASE WHEN c.state = 0 OR c.due <= ?2 THEN -1 ELSE (SELECT COUNT(*) FROM json_each(?3) WHERE value <= c.due) END AS bucket
+       FROM cards c JOIN notes n ON n.id = c.note_id JOIN decks dk ON dk.id = n.deck_id
+       WHERE c.user_id = ?1 AND c.suspended = 0
+         AND NOT EXISTS (SELECT 1 FROM pending_answers pa WHERE pa.card_id = c.id AND pa.graded_at IS NULL)
+         AND (?4 IS NULL OR dk.name = ?4))
+     GROUP BY bucket, is_new`,
+  )
+    .bind(userId, now, JSON.stringify(bounds), opts.deck ?? null)
+    .all<{ bucket: number; is_new: number; n: number }>();
+  const out = {
+    tz: opts.tz,
+    today: dates[0]!,
+    now: { reviews: 0, new: 0 },
+    days: dates.map((date) => ({ date, reviews: 0 })),
+    later: { reviews: 0 },
+  };
+  for (const r of results) {
+    if (r.bucket < 0) out.now[r.is_new ? "new" : "reviews"] += r.n;
+    else if (r.bucket >= days) out.later.reviews += r.n;
+    else out.days[r.bucket]!.reviews += r.n;
+  }
+  return out;
 }
 
 export async function handleApi(request: Request, env: Env, user: { userId: string; email: string }): Promise<Response> {
@@ -109,6 +153,9 @@ export async function handleApi(request: Request, env: Env, user: { userId: stri
           include_not_due: bool(q.get("include_not_due")),
         } as Parameters<Store["getDue"]>[0]),
       );
+    }
+    if (m === "GET" && path === "/due_forecast") {
+      return json(await dueForecast(env, user.userId, { deck: str(q.get("deck")), days: num(q.get("days")) ?? 14, tz: str(q.get("tz")) ?? FALLBACK_TZ }));
     }
     if (m === "POST" && path === "/check") {
       const b = await body<{ answers: { card_id: string; answer: string }[] }>(request);
