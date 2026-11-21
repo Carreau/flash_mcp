@@ -66,9 +66,11 @@ export interface LanguageSchema {
   /**
    * When study_sessions is shared between languages and has a `language` column:
    * this language's value (sessions are then filtered and inserted with it).
-   * null: no filter (ja today, before that column exists).
+   * null: no filter (a language with its own sessions table).
    */
   sessionLanguage: string | null;
+  /** The review log has a `parts` JSON column (per-part results of an answer, e.g. a German noun's article). */
+  reviewParts?: boolean;
 }
 
 const jaFaces = (n: { type: string } & Record<string, unknown>) =>
@@ -92,5 +94,30 @@ export const JA_SCHEMA: LanguageSchema = {
     summaryFaces: jaFaces,
     uniqueReason: (msg) => (msg.includes("notes_word_unique") ? "Another word with the same kanji and kana already exists" : null),
   },
-  sessionLanguage: null,
+  sessionLanguage: "ja",
+};
+
+const deFaces = (n: { type: string } & Record<string, unknown>) =>
+  n.type === "word" ? { lemma: n.lemma, article: n.article ?? null, meaning: n.meaning } : { front: n.front };
+
+/** German: de_* tables (migrations/0007_german.sql), sessions shared with language 'de'. */
+export const DE_SCHEMA: LanguageSchema = {
+  language: "de",
+  tables: {
+    decks: "de_decks",
+    notes: "de_notes",
+    noteTags: "de_note_tags",
+    cards: "de_cards",
+    reviewLog: "de_review_log",
+    pendingAnswers: "de_pending_answers",
+    studySessions: "study_sessions",
+  },
+  notes: {
+    faceColumns: ["lemma", "lemma_fold", "lemma_phon", "form_key", "article", "plural", "pos", "verb_forms", "separable", "meaning", "front", "back"],
+    summaryColumns: ["lemma", "article", "meaning", "front"],
+    summaryFaces: deFaces,
+    uniqueReason: (msg) => (msg.includes("form_key") || msg.includes("de_notes_word_form") ? "Another German word with the same article and lemma already exists" : null),
+  },
+  sessionLanguage: "de",
+  reviewParts: true,
 };

@@ -71,6 +71,8 @@ export interface LogInsert {
   affects_schedule: number;
   /** Teacher feedback shown to the learner. */
   feedback?: string | null;
+  /** JSON per-part result; only written when the schema logs parts (LanguageSchema.reviewParts). */
+  parts?: string | null;
 }
 
 /** Split rows into chunks of at most CHUNK rows and ~MAX_PARAM_BYTES of JSON. */
@@ -269,15 +271,16 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
           .bind(JSON.stringify(c)),
       );
     }
+    const parts = this.schema.reviewParts ? [", parts", ", json_extract(value, '$.parts')"] : ["", ""];
     for (const c of chunks(this.logs)) {
       s.push(
         db
           .prepare(
-            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, created_at)
+            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback${parts[0]}, created_at)
              SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.rating'),
                json_extract(value, '$.reviewed_at'), json_extract(value, '$.source'), json_extract(value, '$.answer'),
                json_extract(value, '$.session_id'), json_extract(value, '$.verified'), json_extract(value, '$.affects_schedule'),
-               json_extract(value, '$.feedback'), ?3
+               json_extract(value, '$.feedback')${parts[1]}, ?3
              FROM json_each(?1) ORDER BY key`,
           )
           .bind(JSON.stringify(c), u, this.now),

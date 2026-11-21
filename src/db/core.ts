@@ -63,6 +63,8 @@ export interface ReviewInput {
   early?: boolean;
   /** Teacher feedback shown to the learner in the UI. */
   feedback?: string | null;
+  /** Per-part result (e.g. {article: false}); stored only when the language logs parts (LanguageSchema.reviewParts). */
+  parts?: Record<string, boolean> | null;
 }
 
 /** Imported schedule as given over the API (times as ISO / local strings). */
@@ -92,6 +94,8 @@ export interface RatingEntry<D extends string = string> {
   /** true: volunteered answer to a card that wasn't asked; logged, schedule untouched. */
   early?: boolean;
   feedback?: string | null;
+  /** Per-part result, logged when LanguageSchema.reviewParts. */
+  parts?: Record<string, boolean> | null;
 }
 
 /** A study_sessions row. */
@@ -456,6 +460,7 @@ export class StoreCore<
         verified: p.r.verified,
         early: p.r.early,
         feedback: p.r.feedback,
+        parts: p.r.parts,
       })),
     );
     await this.commit(w);
@@ -476,6 +481,7 @@ export class StoreCore<
         ...(r.feedback ? { feedback: r.feedback } : {}),
         ...(r.verified === false ? { verified: false } : {}),
         ...(r.early ? { early: true, schedule_changed: false } : {}),
+        ...(r.parts && this.schema.reviewParts ? { parts: r.parts } : {}),
       };
     });
   }
@@ -568,6 +574,7 @@ export class StoreCore<
           verified: p.verified === false ? 0 : 1,
           affects_schedule: p.early ? 0 : 1,
           feedback: clean(p.feedback),
+          ...(this.schema.reviewParts && p.parts && Object.keys(p.parts).length ? { parts: JSON.stringify(p.parts) } : {}),
         });
       }
       if (sched.length) w.states.push({ id, ...pickState(state) });
@@ -580,11 +587,11 @@ export class StoreCore<
     const t = this.t;
     const { results } = await this.db
       .prepare(
-        `SELECT c.direction, r.rating, r.reviewed_at, r.source, r.answer, r.feedback, r.verified, r.affects_schedule FROM ${t.reviewLog} r
+        `SELECT c.direction, r.rating, r.reviewed_at, r.source, r.answer, r.feedback, r.verified, r.affects_schedule${this.schema.reviewParts ? ", r.parts" : ""} FROM ${t.reviewLog} r
          JOIN ${t.cards} c ON c.id = r.card_id WHERE c.note_id = ? AND r.user_id = ? ORDER BY r.reviewed_at, r.rowid`,
       )
       .bind(noteId, this.userId)
-      .all<{ direction: D; rating: number; reviewed_at: number; source: string; answer: string | null; feedback: string | null; verified: number; affects_schedule: number }>();
+      .all<{ direction: D; rating: number; reviewed_at: number; source: string; answer: string | null; feedback: string | null; verified: number; affects_schedule: number; parts?: string | null }>();
     const { results: waiting } = await this.db
       .prepare(
         `SELECT p.card_id, c.direction, p.answer, p.answered_at FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id
@@ -594,9 +601,10 @@ export class StoreCore<
       .all<{ card_id: string; direction: D; answer: string | null; answered_at: number }>();
     return {
       ...(waiting.length ? { waiting_for_grading: waiting.map((x) => ({ ...x, answered_at: iso(x.answered_at) })) } : {}),
-      history: results.map(({ verified, affects_schedule, feedback, ...r }) => ({
+      history: results.map(({ verified, affects_schedule, feedback, parts, ...r }) => ({
         ...r,
         ...(feedback ? { feedback } : {}),
+        ...(parts ? { parts: parseJson(parts, null) } : {}),
         rating: RATING_NAMES[r.rating],
         reviewed_at: iso(r.reviewed_at),
         verified: !!verified,
