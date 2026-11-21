@@ -276,3 +276,20 @@ Deploy / import:
 6. **Wrong article = hard**, tracked in `review_log.parts`. Or should repeated article errors eventually get their own card?
 7. **Web UI** for German in phase 1, or MCP-only first?
 8. **Kanji reading filter** (the teacher's earlier request): do it separately on the Japanese side, independent of this work?
+
+### English (/mcp/en) status (2026-11-21)
+For a French native learning English (meanings in French). Done on a branch of `multi-language`:
+- **Shared word store**: `src/db/store-word.ts` (`WordStore` + `WordLang` adapter, documented in `docs/store-core.md`). StoreDe is now the German adapter (~200 lines); German tests and e2e unchanged and green, Japanese golden snapshots unchanged.
+- `migrations/0008_english.sql` (additive): `en_decks`, `en_notes` (word, `word_fold` = matchKeyEn, `word_phon`, `form_key` = fold|pos unique per user for words, pos, ipa, verb_forms, particle, variants JSON, meaning (French), front/back, notes, trap, extra, external_id), `en_note_tags`, `en_cards` (en>meaning / meaning>en / front>back / back>front), `en_review_log` (+ parts), `en_pending_answers`. Sessions: `study_sessions.language = 'en'`.
+- `src/db/store-en.ts` (`StoreEn`): raw teacher text via `parseEnglishEntry` ("go, went, gone", "give up (phrasal)", "colour (US color)", "record (n.)"); pos normalised (n./v./adj. → noun/verb/adjective) and part of the identity; UK/US spellings found by lookup/session_end and added to accept lists (primary spelling first); stored `variants` also matched; phonetic fallback `phoneticEn` (compact Metaphone) + edit distance, flagged fuzzy; meaning>en prompts of verbs with verb_forms carry parts word/past/participle; after_answer has full ("go, went, gone"), ipa, verb_forms.
+- `src/mcp-en.ts` (`buildServerEn`): same tool set as /mcp/de with English fields; INSTRUCTIONS from `ENGLISH_RULES` + session workflow; own `TOOLS_HASH_EN` / `SERVER_VERSION_EN`. Route `/mcp/en`, listed in the bare `/mcp` 404 hint; README connector section.
+- Tests: `test/english.test.ts` (phonetic key, decks, parsing, variants, record n./v., de/en isolation, bulk import, get_due wording, parts, sessions EN/DE/JA isolated, re-keying), e2e `/mcp/en` tools/list + add_words → session_start → session_end.
+
+Gaps:
+- Web UI / `/api/*` stay Japanese-only.
+- `checkAnswerEn` is not used server side (Claude judges from accept/parts), same as German.
+- No `spelling: strict|lenient` deck setting; no per-part stats from `parts` yet.
+- Phrasal verb particle is stored but not graded separately (the whole "give up" is the word).
+
+Deploy: `npx wrangler d1 migrations apply flash-mcp --remote` (applies 0008), `npm run deploy`, then add `https://<worker>/mcp/en` as a connector in the English teacher's claude.ai Project.
+

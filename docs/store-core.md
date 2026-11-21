@@ -9,7 +9,9 @@ src/db/schema.ts   LanguageSchema, LanguageTables, NoteAdapter, JA_SCHEMA
 src/db/writes.ts   Writes<NI, NU>: set-based batch writer for one LanguageSchema
 src/db/core.ts     StoreCore<D, NI, NU>: everything that doesn't depend on note faces
 src/db/store.ts    Store extends StoreCore: the Japanese store (unchanged public API)
-src/db/store-de.ts StoreDe extends StoreCore: the German store (de_* tables, DE_SCHEMA)
+src/db/store-word.ts WordStore extends StoreCore: shared store for word languages + WordLang adapter
+src/db/store-de.ts StoreDe extends WordStore: the German adapter (de_* tables, DE_SCHEMA)
+src/db/store-en.ts StoreEn extends WordStore: the English adapter (en_* tables, EN_SCHEMA)
 ```
 
 Japanese behaviour is pinned by `test/golden.test.ts` (snapshots in `test/__snapshots__/`).
@@ -74,9 +76,47 @@ class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNote
 enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.
 `patchNote` may set any of those columns, plus `extra_merge`.
 
+## Word languages: `WordStore` + `WordLang`
+
+German and English share one store, `WordStore<D, NI, NU, WI, RI, BR, UI, LQ>`
+(`src/db/store-word.ts`): word notes are one written form (the *word column*: `lemma` / `word`)
+plus grammar columns, and basic notes are front/back. Everything the two languages
+did identically lives there: decks (create/update, apply_to_existing), add_words
+(skip/update/merge), add_basic, bulk_import (rows/CSV, `entry` column, schedule → recognition
+card), lookup and content matching (`matchWord`), search, update/delete, set_directions,
+get_due prompts, pending grading, session_start / session_end (content reviews, unknown words
+created with meaning, fuzzy and qualifier mismatches flagged).
+
+The language supplies a `WordLang<D>` object (~100 lines):
+
+| Field | de | en |
+|---|---|---|
+| `schema`, `name`, directions, `recognitionDirection`, `targetFace` | `DE_SCHEMA`, de>meaning / meaning>de, `de` | `EN_SCHEMA`, en>meaning / meaning>en, `en` |
+| `cols.word / fold / phon` | lemma, lemma_fold, lemma_phon | word, word_fold, word_phon |
+| `cols.qualifier`: keeps homographs apart, part of `form_key` | article (der See / die See) | pos (record noun / verb) |
+| `cols.variants` (JSON array also matched in SQL) | – | variants |
+| `parseWord(input)` → `{word, fields, meaning, extra, warnings}` | parseGermanEntry, article/plural normalisation | parseEnglishEntry, pos normalisation |
+| `keys(word, qualifier)` → fold / phon / form_key columns | matchKeyDe, Kölner Phonetik, formKeyDe | matchKeyEn, `phoneticEn`, formKeyEn |
+| `splitQuery`, `queryKeys`, `noteKeys`, `phonetic`, `fuzzyLimit`, `meaningOverlaps` | "die See"; edit distance ≤1 (≤2 from 8 letters); English glosses | "record (n.)", leading "to"; UK/US variants; ≤1 (≤2 from 6 letters); French glosses |
+| faces: `dueFaces`, `wordInfo`, `afterAnswer`, `presentFaces`, `briefFaces`, `lookupExtra` | `{de: "der Schlüssel", meaning}`, full | `{en, meaning}`, full, ipa, verb_forms |
+| `accept`, `parts` | acceptedAnswersDe, answerPartsDe (article/word/plural) | acceptedAnswersEn (+ UK/US spellings), answerPartsEn (word/past/participle) |
+| field lists: `wordFields`, `bulkWordFields`, `reviewCreateFields`, `updateFields`, `fillIfEmpty`, `searchColumns`, `qualifierMismatch` | | |
+
+Input objects (tool arguments) use the column names (`lemma`/`article`, `word`/`pos`), and so do
+outputs (`matched_lemma` / `matched_word`, `article_mismatch` / `pos_mismatch`). The subclass only
+fixes the type parameters and passes its adapter. Japanese stays on its own `Store` (kanji + kana
+faces don't fit "one written form + qualifier").
+
+English phonetic fallback: a compact Metaphone subset (`phoneticEn` in `store-en.ts`), always
+combined with a small edit distance like German, so a code collision alone (cat/cut) never matches.
+Double Metaphone was judged too heavy for what is only a candidate filter; edit distance alone
+would match unrelated short words.
+
 ## Adding a language
 
-German (`src/db/store-de.ts`, `migrations/0007_german.sql`) is the worked example.
+For a word language, write a migration copying `0008_english.sql`, a `LanguageSchema`, and a
+`WordLang` adapter + `WordStore` subclass (`src/db/store-en.ts` is the shortest example).
+The steps below describe the lower-level route (a store directly on `StoreCore`).
 
 1. **Migration** creating `de_decks`, `de_notes`, `de_note_tags`, `de_cards`,
    `de_review_log`, `de_pending_answers` with the columns listed on `LanguageTables`
