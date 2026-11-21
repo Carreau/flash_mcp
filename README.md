@@ -54,7 +54,7 @@ npx wrangler kv namespace create OAUTH_KV   # -> kv_namespaces[0].id
 
 # 2. Set MCP_RESOURCE in wrangler.jsonc to https://flash-mcp.<your-subdomain>.workers.dev/mcp
 #    (your workers.dev subdomain is shown in the Cloudflare dashboard, Workers & Pages).
-#    It must be exactly the URL you give claude.ai.
+#    This is the base resource; the connectors live under it (/mcp/ja, /mcp/de).
 
 # 3. Create the tables and deploy
 npx wrangler d1 migrations apply flash-mcp --remote
@@ -65,13 +65,19 @@ npm run add-user -- you@example.com "Your Name"
 ```
 
 If the URL printed by `wrangler deploy` differs from `MCP_RESOURCE`, fix `MCP_RESOURCE` and
-deploy again. Tokens are bound to that exact URL.
+deploy again. Tokens are bound to that resource; the per-language connector URLs must be
+descendants of it.
 
 ## Add it to claude.ai
 
+There is one connector per language, each with its own URL under `MCP_RESOURCE` (`…/mcp`):
+Japanese is `…/mcp/ja`, German is `…/mcp/de` (a stub for now). Bare `/mcp` is not a connector URL
+(it returns 404). Add one connector per language you study; they share the same login.
+
 1. Go to **Settings → Connectors → Add custom connector**.
-2. Name it `Flashcards` and set the URL to `https://flash-mcp.<your-subdomain>.workers.dev/mcp`.
-   Leave the advanced OAuth client ID and secret empty.
+2. Name it `Flashcards (Japanese)` and set the URL to
+   `https://flash-mcp.<your-subdomain>.workers.dev/mcp/ja`. Leave the advanced OAuth client ID
+   and secret empty. Repeat with `…/mcp/de` for German.
 3. Click **Connect**. Our login page opens. Sign in with the email and password from step 4.
 4. In a chat, enable the connector and try *"quiz me on my due Japanese cards"* or
    *"add 犬 いぬ dog to my Japanese deck"*.
@@ -85,12 +91,12 @@ cp wrangler.example.jsonc wrangler.jsonc   # if you haven't yet (tests and dev n
 npm run cf-typegen                         # generated types for the type check
 cp .dev.vars.example .dev.vars
 npx wrangler d1 migrations apply flash-mcp --local
-npm run dev                      # http://localhost:8788/mcp
+npm run dev                      # http://localhost:8788/mcp/ja
 npm test                         # unit + store + full OAuth→MCP end-to-end tests
 ```
 
 For the MCP Inspector, run `npx @modelcontextprotocol/inspector` and point it at
-`http://localhost:8788/mcp`. Create a local user with `npm run add-user` and run the printed
+`http://localhost:8788/mcp/ja`. Create a local user with `npm run add-user` and run the printed
 command with `--local` instead of `--remote`.
 
 ## Adding another person
