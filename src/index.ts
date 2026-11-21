@@ -1,30 +1,49 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { authHandler } from "./auth/authorize";
 import { Store } from "./db/store";
 import { buildServer } from "./mcp";
+import { buildServerDe } from "./mcp-de";
 
 type Props = { userId: string };
 
 const resource = env.MCP_RESOURCE;
 if (!URL.canParse(resource) || resource.includes("<")) {
-  throw new Error(`MCP_RESOURCE must be the public /mcp URL (wrangler.jsonc vars), got "${resource}"`);
+  throw new Error(`MCP_RESOURCE must be the public base /mcp URL (the language servers live at /mcp/ja and /mcp/de) (wrangler.jsonc vars), got "${resource}"`);
 }
-const origin = new URL(resource).origin;
+const LANGUAGE_PATHS = ["/mcp/ja", "/mcp/de"];
 
-export default new OAuthProvider<Env>({
-  apiRoute: "/mcp",
-  apiHandler: {
+function mcpHandler(route: string, build: (store: Store) => McpServer) {
+  return {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {
       // OAuthProvider only calls this with a valid token; props are what /authorize stored.
       const { userId } = ctx.props as Props;
       const store = new Store(env.DB, userId);
       // Stateless: a fresh server per request, bound to the signed-in user.
-      return createMcpHandler(() => buildServer(store))(request, env, ctx);
+      return createMcpHandler(() => build(store), { route })(request, env, ctx);
+    },
+  };
+}
+
+const origin = new URL(resource).origin;
+
+export default new OAuthProvider<Env>({
+  // One connector per language; every route must sit under the MCP_RESOURCE path (/mcp).
+  apiHandlers: {
+    "/mcp/ja": mcpHandler("/mcp/ja", buildServer),
+    "/mcp/de": mcpHandler("/mcp/de", buildServerDe),
+  },
+  defaultHandler: {
+    fetch(request: Request, env: Env, ctx: ExecutionContext) {
+      // Bare /mcp is not an API route: tell the caller which paths exist.
+      if (new URL(request.url).pathname.replace(/\/+$/, "") === "/mcp") {
+        return Response.json({ error: "use a language path", paths: LANGUAGE_PATHS }, { status: 404 });
+      }
+      return authHandler.fetch(request, env);
     },
   },
-  defaultHandler: authHandler,
   authorizeEndpoint: "/authorize",
   tokenEndpoint: "/oauth/token",
   clientRegistrationEndpoint: "/oauth/register",

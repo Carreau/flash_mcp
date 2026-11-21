@@ -48,8 +48,8 @@ function postLogin(handle: string, cookie: string, email: string, password: stri
 
 let token = "";
 let rpcId = 0;
-async function mcp(method: string, params: unknown = {}) {
-  const res = await call("/mcp", {
+async function mcp(method: string, params: unknown = {}, path = "/mcp/ja") {
+  const res = await call(path, {
     method: "POST",
     headers: {
       Host: "localhost",
@@ -101,10 +101,22 @@ describe("oauth + mcp end to end", () => {
     expect((await tryLogin("2.2.2.2", "correct horse")).status).toBe(302);
   });
 
-  it("unauthenticated /mcp gets a 401 pointing at resource metadata", async () => {
-    const res = await call("/mcp", { method: "POST", body: "{}" });
-    expect(res.status).toBe(401);
-    expect(res.headers.get("WWW-Authenticate")).toContain("resource_metadata");
+  it("unauthenticated language paths get a 401 pointing at the shared /mcp resource metadata", async () => {
+    for (const path of ["/mcp/ja", "/mcp/de"]) {
+      const res = await call(path, { method: "POST", body: "{}" });
+      expect(res.status).toBe(401);
+      const header = res.headers.get("WWW-Authenticate")!;
+      expect(header).toContain("resource_metadata");
+      expect(header).toContain("/.well-known/oauth-protected-resource/mcp");
+    }
+  });
+
+  it("bare /mcp is a 404 listing the language paths", async () => {
+    for (const method of ["GET", "POST"]) {
+      const res = await call("/mcp", { method, body: method === "POST" ? "{}" : undefined });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "use a language path", paths: ["/mcp/ja", "/mcp/de"] });
+    }
   });
 
   it("registers, logs in, and uses the tools", async () => {
@@ -210,5 +222,12 @@ describe("oauth + mcp end to end", () => {
     expect(tooLong.error ?? tooLong.result.isError).toBeTruthy();
     const del = await tool("delete_note", { note_ids: [end.data.notes_created[0].note_id], confirm: true });
     expect(del.data.deleted[0]).toMatchObject({ kanji: "猫", reviews: 1 });
+  });
+
+  it("serves the German stub on /mcp/de with the same token", async () => {
+    const list = await mcp("tools/list", {}, "/mcp/de");
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_decks"]);
+    const res = await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/de");
+    expect(JSON.parse(res.result.content[0].text)).toEqual({ decks: [], note: "German support is being built" });
   });
 });
