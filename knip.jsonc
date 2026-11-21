@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // src/index.ts (wrangler main) and vitest.config.ts are entries via the
+  // wrangler/vitest plugins; these two are not detected automatically.
+  "entry": ["scripts/*.ts", "test/**/*.test.ts"],
+  "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
+  // TODO(lint-sweep): unused exports in files owned by the in-flight
+  // multi-language refactor. Remove these entries in the sweep.
+  "ignoreIssues": {
+    "src/db/core.ts": ["exports", "types"],
+    "src/db/store-de.ts": ["exports", "types"],
+    "src/db/schema.ts": ["exports", "types"],
+    "src/mcp-de.ts": ["exports", "types"],
+    "src/lang/**": ["exports", "types"]
+  }
+}
