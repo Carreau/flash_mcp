@@ -1,0 +1,11 @@
+.claude/
+.wrangler/
+node_modules/
+coverage/
+dist/
+worker-configuration.d.ts
+package-lock.json
+migrations/
+test/__snapshots__/
+# Inline-whitespace-sensitive markup (furigana <ruby>, templates); formatting it would risk visible changes.
+src/ui/app.html
