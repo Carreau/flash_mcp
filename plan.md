@@ -132,3 +132,121 @@ Review web UI, audio/sound directions, kanji-component (single-character) tracki
 - Fixes: `interval_days` = next_due − the card's last scheduling review (was − now). `enabled_directions` in note output lists only directions the faces allow; the rest are in `waiting_for_face` (stored intent unchanged, so adding kanji later still creates the cards).
 - Sessions: the unexplained "already ended" was most likely a retried session_end (the first one committed, its response was lost). session_end now stores a hash of the request: an identical retry returns `duplicate_request: true` and writes nothing; a different call on an ended session errors with `ended_by`/`ended_reason` and what was saved, or applies with `append: true` (exact duplicate reviews skipped). session_start lists `recently_closed_sessions` (24 h) with ended_by/ended_reason. The close guard is now optimistic (the session row must still be as read).
 - UI: header is tabs + ⚙; deck, question mode (ask_mode), practice, furigana threshold and account moved to `#/settings`. Review shows ruby + a per-card ふりがな toggle, the trap, last teacher feedback, and "Grade later" (prominent and preselected for unmatched basic answers; key 5).
+
+## Multi-language support (proposal, not started)
+
+Goal: German decks first (from a German-teaching agent's handoff: move ~87 Kuliko German cards plus lesson words into a `German` deck), designed so English (for non-native learners) and Modern Standard Arabic can follow. Originally framed with the hard constraint that Japanese output and old tool calls stay unchanged. **Relaxed 2026-11-21: not production-ready, breaking changes are OK** (tool schemas, paths, output shape; claude.ai just reconnects). Still required: **no loss of existing cards or review history**. Golden tests of Japanese output stay useful to catch *accidental* changes, but intentional ones are fine.
+
+### Revision (2026-11-21): German gets its own tables. Preferred route
+Matthias: "we can make a new German specific DB … or a german specific table". Both remove most constraints below (no CHECK widening, no shared unique index, no `kana`→`word` aliasing). The three ways to store it:
+
+| | A. German tables in the same D1 (**recommended**) | B. Separate D1 `flash-mcp-de` | C. Detail table on shared `notes` |
+|---|---|---|---|
+| Shape | `de_notes`, `de_cards`, `de_review_log`, `de_pending_answers` next to the ja tables | the same tables in a second database | `de_word_details(note_id PK → notes, article, plural, pos, …)`; cards/review_log shared |
+| Japanese tables touched | no | no | yes: identity index and lang column; directions stored as `kana>meaning` with aliasing |
+| FK to `users`, cascades on account delete | yes | no (cross-DB) | yes |
+| Ops | one binding, one migration chain, one deploy | a second binding, migrations dir and `--remote` apply | one |
+| Code cost | store core extraction (below) | same, plus routing between two DBs | lowest: branches in the existing Store |
+| Risk to Japanese | none (separate tables) | none | moderate (shared queries change) |
+
+**A** gets B's isolation without its ops cost. **C** is the quick option if we want German this week and accept touching shared code paths. `study_sessions` and `user_settings` can be shared with a `language` column on sessions, since they have no FK to cards. Everything else is per language.
+
+**Decision (2026-11-21): one connector per language, same worker.** Each teacher's claude.ai Project enables only its own language's connector, so it gets small, exact tool schemas and instructions, and releases (`tools_hash`) are independent per language. Same login, D1 and deploy for all of them.
+
+**OAuth routing (checked in `@cloudflare/workers-oauth-provider` 1.2.4):**
+- Replace `apiRoute`/`apiHandler` with `apiHandlers: {"/mcp": jaHandler, "/mcp/de": deHandler}`. Routing is longest-match (`dist` ~line 3289), so `/mcp/de` doesn't fall into the Japanese handler.
+- In legacy (non-role-based) mode, every handler shares the one `resourceMetadata.resource`, and each route must be that path or a descendant of it (`assertRouteCoveredByResource`). Keeping the resource at `…/mcp` and putting languages under it (**`/mcp/<lang>`**, not `/<lang>/mcp`) therefore needs no change to `MCP_RESOURCE`.
+- Consequence: tokens have audience `…/mcp` and are valid on every language path. That's acceptable: same user, same data owner, and each handler still scopes by `userId`.
+- **To verify with a real connector before building on it:** claude.ai connecting to `…/mcp/de` gets the protected-resource metadata saying `resource: …/mcp`. If claude.ai insists that the resource equal the URL it connects to, switch to role-based mode (`authorizationServer.resources: ["…/mcp", "…/mcp/de"]`, one resource per language). That would change the index.ts setup and needs a check that existing Japanese tokens survive (`legacyGrantResource`). This is the first task of phase 1: a stub `/mcp/de` handler (`list_decks` only), deploy, connect from claude.ai.
+- **Paths (2026-11-21, Matthias): every language gets its own subpath: `/mcp/ja`, `/mcp/de`, later `/mcp/en`, `/mcp/ar`.** The OAuth resource stays `…/mcp` (the parent), so `MCP_RESOURCE` and the token audience don't change; every subpath is a descendant and is covered. Migration of the live Japanese connector:
+  - flash-mcp is **not production-ready, so breaking changes are fine** (Matthias, 2026-11-21): no alias. Ship `apiHandlers: {"/mcp/ja": ja, "/mcp/de": de}`; bare `/mcp` returns 404 (optionally a JSON hint listing the language paths), and the Japanese connector is re-added on claude.ai with `…/mcp/ja`.
+  - Also update: README connector URLs (lines 55, 73, 88, 93), the `index.ts` startup error text, `test/e2e.test.ts` (calls `/mcp`; add `/mcp/ja` and `/mcp/de` cases plus "unauthenticated `/mcp/de` gets a 401 pointing at the same resource metadata"). `.dev.vars.example` and `wrangler.example.jsonc` keep `…/mcp` as the resource.
+  - The claude.ai resource check (above) now applies to `/mcp/ja` too: test it with the stub before moving the Japanese connector.
+- Code layout: `src/mcp.ts` stays the Japanese server; `src/mcp-de.ts` builds the German server (its own tool schemas, INSTRUCTIONS and `tools_hash`/`server_version`); `src/index.ts` maps `/mcp/ja` (+ the `/mcp` alias) to `buildServer` and `/mcp/de` to `buildServerDe`.
+
+Details of the German schema (they apply to A and B; for A, read "`de_` tables in `DB`" wherever it says `DB_DE`):
+- **New D1 `flash-mcp-de`** (binding `DB_DE`) with its own `migrations-de/`. German-native schema, no Japanese columns:
+  - `decks` (+ `settings` JSON: spelling strict|lenient, default directions).
+  - `notes`: `type CHECK IN ('word','basic')`; word columns `lemma NOT NULL, article CHECK IN ('der','die','das') NULL, plural, pos CHECK IN ('noun','verb','adj','adv','phrase',…), verb_forms, separable, meaning`; basic `front, back`; plus `notes, trap, extra` (alt_meanings, example), `external_id`. Unique `(user_id, COALESCE(article,''), lemma_fold)` (keeps der See / die See apart); index on `lemma_fold` for lookup (casefold + ä/ö/ü/ß folding).
+  - `cards.direction CHECK IN ('de>meaning','meaning>de','front>back','back>front')`. Readable names that say what is asked.
+  - `review_log` with `parts` JSON from the start; `study_sessions`, `pending_answers`, `user_settings` copied from the ja schema.
+  - `user_id` without a foreign key (users stay in the main DB; D1 has no cross-database FK). The Kuliko/doc import goes straight into this DB.
+- **Japanese DB, schema, tools, INSTRUCTIONS and `tools_hash` are untouched.** That's the strongest possible "Japanese behaves exactly as before" guarantee.
+- **Separate MCP endpoint** `/mcp/de` (see the decision above) with its own tool set and German-only INSTRUCTIONS (no romaji/IME/furigana text, German rules inline), added on claude.ai as a second connector ("flash German"). Each teacher only sees its language's tools, so no extra schema tokens and no language branches in tool descriptions. Auth stays shared: same login, same `users` table in `DB`, same OAuth KV.
+  - Routing is settled in the decision above (`apiHandlers`, `/mcp/de` under the existing resource).
+- **Code sharing is the real cost.** `src/db/store.ts` (~2,600 lines) is written against kanji/kana columns. Plan:
+  - **Phase 0**: extract the language-neutral core from store.ts: FSRS/replay (`planRatings`), sessions (start/end, idempotency, auto-close), pending grading, held_back/sibling gap, set-based writes, time/tz output. It's parameterised by a small per-language adapter: note columns, directions, `parseWord`, identity key, `acceptedAnswers`, `answerParts`, prompt faces, `checkAnswer`. The ja adapter is today's code, guarded by **golden snapshot tests written first**.
+  - **Phase 1**: the German adapter + `migrations-de/` + `src/mcp-de.ts` (tool schemas with `lemma/article/plural/pos/...` as real fields and German INSTRUCTIONS) + the import script. Everything else in this section (partial grading = hard, ae/oe/ue/ss folding, Kölner Phonetik lenient mode, voice judging by Claude, fuzzy-but-never-silent content matching) still applies as written, minus the `kana`-slot aliasing and `language_notes`.
+  - Alternative if the extraction proves too big: fork store.ts into `store-de.ts`. Faster now, but two copies of session/FSRS logic to keep in sync; not recommended.
+- **English / Arabic later**: same pattern, one DB + endpoint + adapter each (e.g. Arabic columns `word_vocalised, word_bare, root, pattern, gender, plural, verb_form`). Alternatively, the German DB schema is made generic later if per-language DBs multiply. Decide when English starts.
+- Trade-off accepted: no cross-language session_start or stats (each connector reports its own language). Fine for separate teachers.
+
+The analysis below (written for the shared-DB design) stays for reference; where it conflicts with this revision, the revision wins.
+
+### Constraints found in the code
+- `notes.type CHECK IN ('word','basic')` and `cards.direction CHECK` (8 directions) in `0001_init.sql`. Widening a CHECK means rebuilding the table, and `review_log.card_id` / `pending_answers.card_id` are `ON DELETE CASCADE`, so a botched `cards` rebuild deletes review history. **Avoid table rebuilds.**
+- `notes_word_unique (user_id, COALESCE(kanji,''), kana) WHERE type='word'` is global per user: "Gift" (de) would collide with "gift" (en), and der See / die See with each other. It's only an index, so it's cheap to replace.
+- The Japanese rules are keyed on **face names**, not language: `acceptedAnswers` (`src/model/directions.ts`), `checkAnswer` (`src/model/grading.ts`: the romaji path fires for any Latin answer on a `kana` face), `NoteIndex` keyed on `kana` (`src/model/match.ts`), `wordKey` (`src/db/store.ts:240`), the INSTRUCTIONS text, and UI labels (`src/ui/app.html:343-365`, keyboard hint ~560).
+- The MCP path doesn't grade (Claude judges from `accept`); only the web UI calls `checkAnswer`.
+
+### Recommended design: generic word note + per-language profile + `grammar` JSON
+- **Keep one `word` type and the 3 storage slots**, read generically: `kana` = primary form (required, matched on), `kanji` = optional secondary written form, `meaning` = gloss. German stores the lemma in the primary slot. Arabic: vocalised form primary, bare (unvocalised) form secondary, so the existing `kanji>kana` direction becomes "read without harakat". English: spelling primary, optional IPA secondary.
+- **Public face names are per language**: a profile maps `word` → `kana` slot. Clients of a `de` deck see `word>meaning` / `meaning>word` and never "kana". Directions are stored as `kana>meaning` / `meaning>kana`, so there's no CHECK change, and FSRS, replay, sibling gap, held_back and pending grading work as they are.
+- **`src/lang/{index,ja,de}.ts` profile**: faces map, directions + defaults, `grammarSchema` (zod), `parseInput` ("der Kuchen, die Kuchen" → word/article/plural), `formKey` (uniqueness), `matchKey` (lookup folding), `renderFace` ("der Schlüssel"), `acceptedAnswers`, `answerParts`, `checkAnswer`, `notes` (rules text for Claude), UI labels, script lang/dir. The **ja profile wraps today's functions unchanged**.
+- Language-specific fields go in a new `notes.grammar` JSON column, not in `extra` (`update_note.extra` replaces the whole object, so an edit could wipe the article). German: article, plural, pos, verb_forms, separable. Later: en particle/verb_forms; ar root, pattern, gender, broken plural, verb_form I–X.
+
+### Migration `0007_languages.sql` (additive only)
+```sql
+ALTER TABLE decks ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
+ALTER TABLE decks ADD COLUMN settings TEXT;      -- JSON: spelling strict|lenient, meaning_language, …
+ALTER TABLE notes ADD COLUMN lang TEXT NOT NULL DEFAULT 'ja';  -- copied from deck; cross-language moves rejected
+ALTER TABLE notes ADD COLUMN grammar TEXT;
+ALTER TABLE notes ADD COLUMN form_key TEXT;      -- NULL for ja
+ALTER TABLE notes ADD COLUMN match_key TEXT;     -- NULL for ja
+DROP INDEX notes_word_unique;
+CREATE UNIQUE INDEX notes_word_unique ON notes(user_id, COALESCE(kanji,''), kana) WHERE type='word' AND lang='ja';
+CREATE UNIQUE INDEX notes_word_form_unique ON notes(user_id, lang, form_key) WHERE type='word' AND lang<>'ja';
+CREATE INDEX notes_match ON notes(user_id, lang, match_key) WHERE match_key IS NOT NULL;
+ALTER TABLE review_log ADD COLUMN parts TEXT;    -- {"word":true,"article":false}
+```
+Uniqueness: de `article|fold(lemma)` (keeps der See / die See and das Essen / essen apart); en spelling (+ optional sense); ar normalised vocalised form. `match_key` (de casefold + umlaut fold; ar consonantal skeleton) is used only for lookup, and several hits go to the existing "narrow by meaning, else ambiguous" rule. `uniqueMessage` (store.ts:2555) learns the new index name.
+
+### Tool surface: optional fields only, no new tools
+- `create_deck`/`update_deck`: `language` (enum, default `ja`) and `settings`. `language` is frozen once the deck has word notes. `list_decks` and session_start decks show `language`.
+- `add_words`, session_end.add_words, bulk_import rows, update_note(s): `kana` becomes schema-optional (the store still requires it for ja), and new fields `word` and `grammar {article, plural, pos, verb_forms, separable}` are added. CSV gets flat columns `word,article,plural,pos,verb_forms,separable`.
+- The direction enum gains `word>meaning` and `meaning>word` once, shared by all non-ja languages.
+- session_end reviews and lookup: `word` and `article` to identify a card; `parts` on reviews (`{article:false}`) → `review_log.parts`.
+- get_due: de items return faces `{word, meaning}`, and a noun's `meaning>word` ask carries `parts` (article / word / plural with their own accept lists). The response adds a top-level `language_notes: {de: "…"}` only when non-ja items are present, so **Japanese output stays byte-identical**.
+- INSTRUCTIONS: the opening changes to "Japanese and German". The current Japanese paragraphs move word for word under "Japanese decks (language ja)", plus one paragraph: "other languages: follow `language_notes` from get_due". Per-language rules travel with the data, so a new language costs no schema or instruction tokens until it's used.
+- Rejected alternatives: per-language note types (`de_word`: CHECK rebuild, a branch at every `type==='word'`) and `add_de_words`-style tools or language-tagged unions (they roughly double schema tokens per language, and the LLM picks the wrong branch).
+
+### Partial grading
+One card, one rating. The article and plural are **parts** of the `meaning>word` card, not separate cards. Word wrong → again. Word right but article or plural wrong or missing → **hard** (a pass in FSRS: no lapse, slower growth). All right → good/easy. A plural of "–" accepts "kein Plural" or "–"; a plural that isn't stored isn't asked. The UI already maps `close` → hard (`app.html:587-589`); the de verdict returns `close:true, parts:{article:false}`. `review_log.parts` makes "article accuracy" available later in stats and struggled_since without extra cards.
+
+### Fuzzy and speech-to-text matching
+- Typed answers (UI, server side in `profile.checkAnswer`): NFC, lowercase (capitalisation never graded), fold ä/ö/ü/ß ↔ ae/oe/ue/ss with a one-line warning (same pattern as romaji), and ignore spaces and hyphens in compounds. A `spelling: lenient` deck setting adds ≤1–2 edits **plus** the same Kölner Phonetik code → correct with a warning; strict mode → `close` → hard.
+- Voice: Claude judges what it heard (`language_notes`: spelling, capitals and umlauts in the transcript don't matter; article and plural do). Server side, session_end and lookup try the exact folded `match_key`, then the phonetic key, and a phonetic-only hit is returned as `fuzzy:true`, never silently, so a mangled transcript doesn't create duplicates.
+
+### Phases
+0. **Profile seam, no behaviour change** (~300 lines): add `src/lang/` with the ja profile and route store, api and mcp through `profileFor(lang)`. Before touching anything, add **golden snapshot tests** of Japanese get_due / session_start / lookup / session_end problems / checkAnswer. There are no such tests today, and the INSTRUCTIONS text isn't covered either.
+1. **Minimal German** (~1,000–1,300 lines with tests): migration 0007, de profile (folding, input split, keys, parts), schema fields, face aliasing in every output, `language_notes`, the split INSTRUCTIONS, session_end matching by `{word, article?, direction}`, UI labels and `lang="de"` with no romaji/IME hints. Tests: folding table; wrong article → parts + hard; der See and die See both insert; no ja/de collision; `getDue(deDeck)` JSON has no "kana", "romaji" or "IME"; old `add_words {kanji,kana,meaning}` still parses; cross-language move rejected.
+   - **Import** `scripts/import-kuliko-de.ts`: reuse `toSql`/`stableId` from `import-kuliko.ts` with a new German classifier. Kuliko schedules map onto `word>meaning` (bulk_import `schedule`); `meaning>word` is switched on as new via merge. Shaky items become traps (immer, will, bekommen, glücklich, mein Freund). 18/21 Nov doc words go through `bulk_import`. Kuliko is never modified.
+   - 1b (~300 lines): Kölner Phonetik + lenient setting, `parts` in stats, per-direction schedules in bulk_import.
+2. **English** (~600 lines): spelling primary, opt-in IPA secondary; phrasal verbs (`word: "give up"`, `grammar.particle`, accept "give it up"); irregular verb forms graded as parts; gloss normaliser by `meaning_language` (e.g. French: strip le/la/les/un/une/se), since today's `normalizeMeaning` is English-only.
+3. **Arabic** (~1,000 lines): normaliser (strip tashkeel U+064B–U+0652, U+0670 and tatweel; fold أ إ آ ٱ → ا, ى/ي, final ة/ه with warnings; ؤ/ئ → ء for matching only); answers with or without harakat unless `require_harakat`; transliteration input (ALA-LC, Buckwalter, chat alphabet 3/7/2) as the romaji analogue; bare>word reading direction; `show_harakat` fading like furigana; grammar root/pattern/gender/verb_form, broken plural as a part; UI `dir="rtl"`.
+
+Risks: an output path that forgets aliasing and leaks "kana" (the no-"kana" test); the romaji path running on Latin answers if `api.ts` dispatch is missed; stale cached schemas on claude.ai (one hash bump plus the existing reconnect instruction); `search_notes` must also search `grammar`/`match_key`.
+
+### Defaults taken for unanswered questions (2026-11-21, implementation started; overrule any)
+0 → A (`de_*` tables in the same D1). 3 → extract a shared core from store.ts (golden tests first). 4 → production cards active, not suspended. 5 → lesson sentences as basic notes, phrases as words with pos phrase. 6 → wrong article = hard, logged in `parts`. 7 → MCP-only in phase 1 (no web UI for German). 8 → kanji reading filter is separate work.
+
+### Questions for Matthias
+0. **Storage**: German tables in the same D1 (A, recommended), a separate D1 (B), or a detail table on the shared notes (C, fastest, touches Japanese paths)?
+1. ~~One connector or two?~~ Decided: one connector per language, same worker, `/mcp/de` (see above).
+2. ~~Same worker or separate worker?~~ Same worker; `apiHandlers` supports it. Only the claude.ai resource check is still open (stub test).
+3. **Code sharing**: OK to spend phase 0 extracting a shared core from store.ts (safer long term, golden tests first), rather than forking a German copy?
+4. **Production cards**: the recommendation is *not* to start suspended. Recognition (`de>meaning`) keeps its Kuliko schedule; `meaning>de` starts as new, limited by `new_limit`. Or recognition-only until speaking lessons start (or a later `unlock_production_after_days` setting)?
+5. **Lesson sentences**: basic notes, German front → English back, with `accept` for alternative translations; fixed phrases (zu Hause) as words with `pos: phrase`. Agree?
+6. **Wrong article = hard**, tracked in `review_log.parts`. Or should repeated article errors eventually get their own card?
+7. **Web UI** for German in phase 1, or MCP-only first?
+8. **Kanji reading filter** (the teacher's earlier request): do it separately on the Japanese side, independent of this work?
