@@ -1,0 +1,3290 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden: add_words on_conflict > skip / update / merge 1`] = `
+[
+  {
+    "cards": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "kana": "いぬ",
+    "kanji": "犬",
+    "note_id": "<id:1>",
+    "status": "created",
+  },
+  {
+    "cards": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "kana": "かみ",
+    "kanji": "紙",
+    "note_id": "<id:2>",
+    "status": "created",
+  },
+  {
+    "cards": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "kana": "かみ",
+    "kanji": "髪",
+    "note_id": "<id:3>",
+    "status": "created",
+  },
+  {
+    "cards": [
+      "kana>meaning",
+    ],
+    "kana": "さとう",
+    "kanji": null,
+    "note_id": "<id:4>",
+    "status": "created",
+  },
+  {
+    "cards": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "furigana_problems": [
+      {
+        "field": "notes",
+        "reason": "no word note with kanji 今日; give the reading: {今日|…} (kept without furigana)",
+        "status": "no_word",
+        "text": "今日",
+      },
+    ],
+    "kana": "きょう",
+    "kanji": "{今日}",
+    "note_id": "<id:5>",
+    "status": "created",
+  },
+]
+`;
+
+exports[`golden: add_words on_conflict > skip / update / merge 2`] = `
+[
+  {
+    "cards": [],
+    "kana": "いぬ",
+    "kanji": "犬",
+    "note_id": "<id:1>",
+    "status": "exists",
+  },
+  {
+    "cards": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "kana": "ねこ",
+    "kanji": "猫",
+    "note_id": "<id:2>",
+    "status": "created",
+  },
+]
+`;
+
+exports[`golden: add_words on_conflict > skip / update / merge 3`] = `
+[
+  {
+    "cards": [],
+    "kana": "いぬ",
+    "kanji": "犬",
+    "note_id": "<id:1>",
+    "status": "updated",
+  },
+]
+`;
+
+exports[`golden: add_words on_conflict > skip / update / merge 4`] = `
+[
+  {
+    "cards": [
+      "meaning>kana",
+    ],
+    "kana": "いぬ",
+    "kanji": "犬",
+    "meaning_kept": "dog (animal)",
+    "merged_into": {
+      "deck": "JP",
+      "kana": "いぬ",
+      "kanji": "犬",
+      "meaning": "dog (animal)",
+      "note_id": "<id:1>",
+    },
+    "note_id": "<id:1>",
+    "status": "merged",
+  },
+  {
+    "candidates": [
+      {
+        "deck": "JP",
+        "kana": "かみ",
+        "kanji": "紙",
+        "meaning": "paper",
+        "note_id": "<id:2>",
+      },
+      {
+        "deck": "JP",
+        "kana": "かみ",
+        "kanji": "髪",
+        "meaning": "hair",
+        "note_id": "<id:3>",
+      },
+    ],
+    "cards": [],
+    "kana": "かみ",
+    "kanji": null,
+    "note_id": null,
+    "status": "ambiguous",
+  },
+  {
+    "cards": [
+      "meaning>kana",
+    ],
+    "kana": "さとう",
+    "kanji": null,
+    "merged_into": {
+      "deck": "JP",
+      "kana": "さとう",
+      "kanji": null,
+      "meaning": "sugar",
+      "note_id": "<id:4>",
+    },
+    "note_id": "<id:4>",
+    "status": "merged",
+  },
+  {
+    "cards": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "kana": "とり",
+    "kanji": "鳥",
+    "note_id": "<id:5>",
+    "status": "created",
+  },
+]
+`;
+
+exports[`golden: add_words on_conflict > skip / update / merge 5`] = `
+[
+  {
+    "cards": [
+      [
+        "kanji>kana",
+        false,
+        "new",
+      ],
+      [
+        "kanji>meaning",
+        false,
+        "new",
+      ],
+      [
+        "meaning>kana",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kanji>kana",
+      "kanji>meaning",
+      "meaning>kana",
+    ],
+    "extra": {
+      "pos": "noun",
+    },
+    "kana": "いぬ",
+    "kanji": "犬",
+    "meaning": "dog (animal)",
+    "note_id": "<id:1>",
+    "notes": "n",
+    "tags": [
+      "animals",
+      "pets",
+    ],
+    "trap": "t",
+    "type": "word",
+  },
+  {
+    "cards": [
+      [
+        "kanji>kana",
+        false,
+        "new",
+      ],
+      [
+        "kanji>meaning",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "extra": null,
+    "kana": "かみ",
+    "kanji": "紙",
+    "meaning": "paper",
+    "note_id": "<id:2>",
+    "notes": null,
+    "tags": [],
+    "trap": null,
+    "type": "word",
+  },
+  {
+    "cards": [
+      [
+        "kanji>kana",
+        false,
+        "new",
+      ],
+      [
+        "kanji>meaning",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "extra": null,
+    "kana": "かみ",
+    "kanji": "髪",
+    "meaning": "hair",
+    "note_id": "<id:3>",
+    "notes": null,
+    "tags": [],
+    "trap": null,
+    "type": "word",
+  },
+  {
+    "cards": [
+      [
+        "kana>meaning",
+        false,
+        "new",
+      ],
+      [
+        "meaning>kana",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kana>meaning",
+      "meaning>kana",
+    ],
+    "extra": null,
+    "kana": "さとう",
+    "kanji": null,
+    "meaning": "sugar",
+    "note_id": "<id:4>",
+    "notes": null,
+    "tags": [],
+    "trap": "not salt",
+    "type": "word",
+  },
+  {
+    "cards": [
+      [
+        "kanji>kana",
+        false,
+        "new",
+      ],
+      [
+        "kanji>meaning",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "extra": null,
+    "kana": "きょう",
+    "kanji": "{今日}",
+    "meaning": "today",
+    "note_id": "<id:5>",
+    "notes": "{今日}は",
+    "tags": [],
+    "trap": null,
+    "type": "word",
+  },
+  {
+    "cards": [
+      [
+        "kanji>kana",
+        false,
+        "new",
+      ],
+      [
+        "kanji>meaning",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "extra": null,
+    "kana": "ねこ",
+    "kanji": "猫",
+    "meaning": "cat",
+    "note_id": "<id:6>",
+    "notes": null,
+    "tags": [],
+    "trap": null,
+    "type": "word",
+  },
+  {
+    "cards": [
+      [
+        "kanji>kana",
+        false,
+        "new",
+      ],
+      [
+        "kanji>meaning",
+        false,
+        "new",
+      ],
+    ],
+    "deck": "JP",
+    "enabled_directions": [
+      "kanji>kana",
+      "kanji>meaning",
+    ],
+    "extra": null,
+    "kana": "とり",
+    "kanji": "鳥",
+    "meaning": "bird",
+    "note_id": "<id:7>",
+    "notes": null,
+    "tags": [],
+    "trap": null,
+    "type": "word",
+  },
+]
+`;
+
+exports[`golden: bulk_import > csv with words, basics, errors and schedules 1`] = `
+{
+  "ambiguous": 0,
+  "batch_statements": 5,
+  "created": 5,
+  "decks_created": [
+    "Other",
+  ],
+  "errors": [
+    {
+      "data": {
+        "accept": "",
+        "back": "",
+        "deck": "",
+        "directions": "",
+        "front": "",
+        "kana": "さとう",
+        "kanji": "",
+        "meaning": "",
+        "schedule": "",
+        "tags": "",
+        "trap": "",
+      },
+      "reason": "needs kana and meaning",
+      "row": 5,
+    },
+    {
+      "data": {
+        "accept": "",
+        "back": "",
+        "deck": "",
+        "directions": "kanji>front",
+        "front": "",
+        "kana": "さかな",
+        "kanji": "魚",
+        "meaning": "fish",
+        "schedule": "",
+        "tags": "",
+        "trap": "",
+      },
+      "reason": ""kanji>front" is not a word direction",
+      "row": 7,
+    },
+  ],
+  "existing": 1,
+  "merged": 0,
+  "not_created": [
+    {
+      "kana": "いぬ",
+      "kanji": "犬",
+      "note_id": "<id:1>",
+      "row": 1,
+      "status": "exists",
+    },
+  ],
+  "rows": 8,
+  "updated": 0,
+}
+`;
+
+exports[`golden: bulk_import > csv with words, basics, errors and schedules 2`] = `
+{
+  "ambiguous": 0,
+  "batch_statements": 2,
+  "created": 0,
+  "decks_created": [],
+  "errors": [],
+  "existing": 0,
+  "merged": 2,
+  "not_created": [
+    {
+      "cards": [
+        "meaning>kana",
+      ],
+      "kana": "ねこ",
+      "kanji": "猫",
+      "merged_into": {
+        "deck": "JP",
+        "kana": "ねこ",
+        "kanji": "猫",
+        "meaning": "cat",
+        "note_id": "<id:1>",
+      },
+      "note_id": "<id:1>",
+      "row": 1,
+      "status": "merged",
+    },
+    {
+      "cards": [],
+      "kana": "ほん",
+      "kanji": null,
+      "merged_into": {
+        "deck": "Other",
+        "kana": "ほん",
+        "kanji": "本",
+        "meaning": "book",
+        "note_id": "<id:2>",
+      },
+      "note_id": "<id:2>",
+      "row": 2,
+      "status": "merged",
+    },
+  ],
+  "rows": 2,
+  "updated": 0,
+}
+`;
+
+exports[`golden: checkAnswer > verdict table 1`] = `
+[
+  {
+    "accept": [
+      "いぬ",
+    ],
+    "answer": "いぬ",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "いぬ",
+    ],
+    "answer": " イヌ ",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "カメラ",
+    ],
+    "answer": "ｶﾒﾗ",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "いぬ",
+      "犬",
+    ],
+    "answer": "犬",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "verified": false,
+      "warning": "Japanese completion turned this into kanji: make sure you know the reading.",
+    },
+  },
+  {
+    "accept": [
+      "いぬ",
+    ],
+    "answer": "犬",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "いぬ",
+    ],
+    "answer": "犬",
+    "face": "kana",
+    "shown": "犬",
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "verified": false,
+      "warning": "Autocompleted back to the kanji shown, so the reading can't be checked: type kana (or romaji) to make sure.",
+    },
+  },
+  {
+    "accept": [
+      "みず",
+      "水",
+    ],
+    "answer": "見ず",
+    "face": "kana",
+    "shown": "水",
+    "verdict": {
+      "close": true,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "きって",
+    ],
+    "answer": "きて",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": true,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "いぬ",
+    ],
+    "answer": "ねこ",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "ねこ",
+      "猫",
+    ],
+    "answer": "neko",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "べんきょう",
+    ],
+    "answer": "benkyou",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "べんきょう",
+    ],
+    "answer": "benkyō",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "とおい",
+    ],
+    "answer": "tōi",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "ねこ",
+    ],
+    "answer": "nekko",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": true,
+      "correct": false,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "カード",
+    ],
+    "answer": "kâdo",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "いぬ",
+    ],
+    "answer": "",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [],
+    "answer": "いぬ",
+    "face": "kana",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "今日",
+    ],
+    "answer": "今日",
+    "face": "kanji",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "今日",
+    ],
+    "answer": "京",
+    "face": "kanji",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "dog",
+    ],
+    "answer": "Dog",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "(my) wife",
+    ],
+    "answer": "wife",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "cooked rice, meal",
+    ],
+    "answer": "meal",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "walk",
+    ],
+    "answer": "to walk",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "cold (weather)",
+    ],
+    "answer": "cold",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "friend",
+    ],
+    "answer": "frend",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": true,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "dog",
+    ],
+    "answer": "cat",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "dog",
+    ],
+    "answer": "",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "dog",
+    ],
+    "answer": "どg",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+      "warning": "Japanese keyboard still on? Read back as romaji.",
+    },
+  },
+  {
+    "accept": [
+      "cat",
+    ],
+    "answer": "きゃt",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "ペン",
+    ],
+    "answer": "ぺん",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "hound",
+    ],
+    "answer": "a dog, a hound",
+    "face": "meaning",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "にちようび、りょうしんは うちに きました。 (plain past; きていました = were over at the house)",
+    ],
+    "answer": "にちようび りょうしんは うちに きました",
+    "face": "back",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "ドキュメントを こうしんして ください。 / ドキュメントの こうしんを おねがいします。",
+    ],
+    "answer": "ドキュメントの こうしんを おねがいします",
+    "face": "back",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": true,
+    },
+  },
+  {
+    "accept": [
+      "きょうはあめです",
+      "今日は雨です",
+    ],
+    "answer": "kyou wa ame desu",
+    "face": "back",
+    "shown": undefined,
+    "verdict": {
+      "close": true,
+      "correct": false,
+      "warning": "Typed in romaji: try answering in kana.",
+    },
+  },
+  {
+    "accept": [
+      "きょうはあめです",
+    ],
+    "answer": "きょうはあめでした",
+    "face": "back",
+    "shown": undefined,
+    "verdict": {
+      "close": false,
+      "correct": false,
+    },
+  },
+  {
+    "accept": [
+      "Good morning",
+    ],
+    "answer": "Good mornin",
+    "face": "front",
+    "shown": undefined,
+    "verdict": {
+      "close": true,
+      "correct": false,
+    },
+  },
+]
+`;
+
+exports[`golden: get_due > ask_mode grouped 1`] = `
+{
+  "ask_mode": "grouped",
+  "due_review_cards": 1,
+  "held_back": {
+    "cards": [],
+    "due_review_cards": 0,
+    "new_cards": 3,
+  },
+  "items": [
+    {
+      "after_answer": {
+        "example": "{犬|いぬ}がいます",
+        "notes": "counter: 匹",
+        "trap": "犬 dog, not 大 big",
+      },
+      "deck": "JP",
+      "display": {
+        "example": "犬(いぬ)がいます",
+      },
+      "faces": {
+        "kana": "いぬ",
+        "kanji": "犬",
+        "meaning": "dog",
+      },
+      "is_new": false,
+      "note_id": "<id:1>",
+      "notes": "counter: 匹",
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "いぬ",
+              ],
+              "accept_with_warning": [
+                "犬",
+              ],
+              "card_id": "<id:2>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+      ],
+      "ruby": {
+        "example": [
+          {
+            "reading": "いぬ",
+            "show": true,
+            "text": "犬",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "がいます",
+          },
+        ],
+      },
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "display": {
+        "back": "今日(きょう)は雨(あめ)です",
+      },
+      "faces": {
+        "back": "{今日|きょう}は{雨|あめ}です",
+        "front": "It rains today",
+      },
+      "is_new": true,
+      "note_id": "<id:3>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "今日は雨です",
+                "きょうはあめです",
+                "今日、雨が降ります",
+                "きょう、あめがふります",
+              ],
+              "card_id": "<id:4>",
+              "direction": "front>back",
+              "face": "back",
+            },
+          ],
+          "show": "front",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "It rains today",
+              ],
+              "card_id": "<id:5>",
+              "direction": "back>front",
+              "face": "front",
+            },
+          ],
+          "show": "back",
+        },
+      ],
+      "ruby": {
+        "back": [
+          {
+            "reading": "きょう",
+            "show": true,
+            "text": "今日",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "は",
+          },
+          {
+            "reading": "あめ",
+            "show": true,
+            "text": "雨",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "です",
+          },
+        ],
+      },
+      "type": "basic",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "かみ",
+        "kanji": "紙",
+        "meaning": "paper",
+      },
+      "is_new": true,
+      "note_id": "<id:6>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+              ],
+              "accept_with_warning": [
+                "紙",
+              ],
+              "card_id": "<id:7>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+            {
+              "accept": [
+                "paper",
+              ],
+              "card_id": "<id:8>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+                "紙",
+              ],
+              "card_id": "<id:9>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "paper",
+              ],
+              "card_id": "<id:10>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "かみ",
+        "kanji": "髪",
+        "meaning": "hair",
+      },
+      "is_new": true,
+      "note_id": "<id:11>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+              ],
+              "accept_with_warning": [
+                "髪",
+              ],
+              "card_id": "<id:12>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+            {
+              "accept": [
+                "hair",
+              ],
+              "card_id": "<id:13>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+                "髪",
+              ],
+              "card_id": "<id:14>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "hair",
+              ],
+              "card_id": "<id:15>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "さとう",
+        "kanji": null,
+        "meaning": "sugar",
+      },
+      "is_new": true,
+      "note_id": "<id:16>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "さとう",
+              ],
+              "card_id": "<id:17>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "sugar",
+              ],
+              "card_id": "<id:18>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "きょう",
+        "kanji": "今日",
+        "meaning": "today",
+      },
+      "is_new": true,
+      "note_id": "<id:19>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "きょう",
+              ],
+              "accept_with_warning": [
+                "今日",
+              ],
+              "card_id": "<id:20>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+            {
+              "accept": [
+                "today",
+              ],
+              "card_id": "<id:21>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "きょう",
+                "今日",
+              ],
+              "card_id": "<id:22>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "today",
+              ],
+              "card_id": "<id:23>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+  ],
+  "new_cards_available": 16,
+  "notes_returned": 6,
+  "now": "2026-11-20T10:00:00.000Z",
+  "returned_cards": 17,
+}
+`;
+
+exports[`golden: get_due > ask_mode same_script 1`] = `
+{
+  "ask_mode": "same_script",
+  "due_review_cards": 1,
+  "held_back": {
+    "cards": [],
+    "due_review_cards": 0,
+    "new_cards": 3,
+  },
+  "items": [
+    {
+      "after_answer": {
+        "example": "{犬|いぬ}がいます",
+        "notes": "counter: 匹",
+        "trap": "犬 dog, not 大 big",
+      },
+      "deck": "JP",
+      "display": {
+        "example": "犬(いぬ)がいます",
+      },
+      "faces": {
+        "kana": "いぬ",
+        "kanji": "犬",
+        "meaning": "dog",
+      },
+      "is_new": false,
+      "note_id": "<id:1>",
+      "notes": "counter: 匹",
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "いぬ",
+              ],
+              "accept_with_warning": [
+                "犬",
+              ],
+              "card_id": "<id:2>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+      ],
+      "ruby": {
+        "example": [
+          {
+            "reading": "いぬ",
+            "show": true,
+            "text": "犬",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "がいます",
+          },
+        ],
+      },
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "display": {
+        "back": "今日(きょう)は雨(あめ)です",
+      },
+      "faces": {
+        "back": "{今日|きょう}は{雨|あめ}です",
+        "front": "It rains today",
+      },
+      "is_new": true,
+      "note_id": "<id:3>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "今日は雨です",
+                "きょうはあめです",
+                "今日、雨が降ります",
+                "きょう、あめがふります",
+              ],
+              "card_id": "<id:4>",
+              "direction": "front>back",
+              "face": "back",
+            },
+          ],
+          "show": "front",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "It rains today",
+              ],
+              "card_id": "<id:5>",
+              "direction": "back>front",
+              "face": "front",
+            },
+          ],
+          "show": "back",
+        },
+      ],
+      "ruby": {
+        "back": [
+          {
+            "reading": "きょう",
+            "show": true,
+            "text": "今日",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "は",
+          },
+          {
+            "reading": "あめ",
+            "show": true,
+            "text": "雨",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "です",
+          },
+        ],
+      },
+      "type": "basic",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "かみ",
+        "kanji": "紙",
+        "meaning": "paper",
+      },
+      "is_new": true,
+      "note_id": "<id:6>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+              ],
+              "accept_with_warning": [
+                "紙",
+              ],
+              "card_id": "<id:7>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "paper",
+              ],
+              "card_id": "<id:8>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+                "紙",
+              ],
+              "card_id": "<id:9>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "paper",
+              ],
+              "card_id": "<id:10>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "かみ",
+        "kanji": "髪",
+        "meaning": "hair",
+      },
+      "is_new": true,
+      "note_id": "<id:11>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+              ],
+              "accept_with_warning": [
+                "髪",
+              ],
+              "card_id": "<id:12>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "hair",
+              ],
+              "card_id": "<id:13>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+                "髪",
+              ],
+              "card_id": "<id:14>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "hair",
+              ],
+              "card_id": "<id:15>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "さとう",
+        "kanji": null,
+        "meaning": "sugar",
+      },
+      "is_new": true,
+      "note_id": "<id:16>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "さとう",
+              ],
+              "card_id": "<id:17>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "sugar",
+              ],
+              "card_id": "<id:18>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "きょう",
+        "kanji": "今日",
+        "meaning": "today",
+      },
+      "is_new": true,
+      "note_id": "<id:19>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "きょう",
+              ],
+              "accept_with_warning": [
+                "今日",
+              ],
+              "card_id": "<id:20>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "today",
+              ],
+              "card_id": "<id:21>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "きょう",
+                "今日",
+              ],
+              "card_id": "<id:22>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "today",
+              ],
+              "card_id": "<id:23>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+  ],
+  "new_cards_available": 16,
+  "notes_returned": 6,
+  "now": "2026-11-20T10:00:00.000Z",
+  "returned_cards": 17,
+}
+`;
+
+exports[`golden: get_due > ask_mode single 1`] = `
+{
+  "ask_mode": "single",
+  "due_review_cards": 1,
+  "held_back": {
+    "cards": [],
+    "due_review_cards": 0,
+    "new_cards": 3,
+  },
+  "items": [
+    {
+      "after_answer": {
+        "example": "{犬|いぬ}がいます",
+        "notes": "counter: 匹",
+        "trap": "犬 dog, not 大 big",
+      },
+      "deck": "JP",
+      "display": {
+        "example": "犬(いぬ)がいます",
+      },
+      "faces": {
+        "kana": "いぬ",
+        "kanji": "犬",
+        "meaning": "dog",
+      },
+      "is_new": false,
+      "note_id": "<id:1>",
+      "notes": "counter: 匹",
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "いぬ",
+              ],
+              "accept_with_warning": [
+                "犬",
+              ],
+              "card_id": "<id:2>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+      ],
+      "ruby": {
+        "example": [
+          {
+            "reading": "いぬ",
+            "show": true,
+            "text": "犬",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "がいます",
+          },
+        ],
+      },
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "display": {
+        "back": "今日(きょう)は雨(あめ)です",
+      },
+      "faces": {
+        "back": "{今日|きょう}は{雨|あめ}です",
+        "front": "It rains today",
+      },
+      "is_new": true,
+      "note_id": "<id:3>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "今日は雨です",
+                "きょうはあめです",
+                "今日、雨が降ります",
+                "きょう、あめがふります",
+              ],
+              "card_id": "<id:4>",
+              "direction": "front>back",
+              "face": "back",
+            },
+          ],
+          "show": "front",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "It rains today",
+              ],
+              "card_id": "<id:5>",
+              "direction": "back>front",
+              "face": "front",
+            },
+          ],
+          "show": "back",
+        },
+      ],
+      "ruby": {
+        "back": [
+          {
+            "reading": "きょう",
+            "show": true,
+            "text": "今日",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "は",
+          },
+          {
+            "reading": "あめ",
+            "show": true,
+            "text": "雨",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "です",
+          },
+        ],
+      },
+      "type": "basic",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "かみ",
+        "kanji": "紙",
+        "meaning": "paper",
+      },
+      "is_new": true,
+      "note_id": "<id:6>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+              ],
+              "accept_with_warning": [
+                "紙",
+              ],
+              "card_id": "<id:7>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "paper",
+              ],
+              "card_id": "<id:8>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+                "紙",
+              ],
+              "card_id": "<id:9>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "paper",
+              ],
+              "card_id": "<id:10>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "かみ",
+        "kanji": "髪",
+        "meaning": "hair",
+      },
+      "is_new": true,
+      "note_id": "<id:11>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+              ],
+              "accept_with_warning": [
+                "髪",
+              ],
+              "card_id": "<id:12>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "hair",
+              ],
+              "card_id": "<id:13>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "かみ",
+                "髪",
+              ],
+              "card_id": "<id:14>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "hair",
+              ],
+              "card_id": "<id:15>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "さとう",
+        "kanji": null,
+        "meaning": "sugar",
+      },
+      "is_new": true,
+      "note_id": "<id:16>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "さとう",
+              ],
+              "card_id": "<id:17>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "sugar",
+              ],
+              "card_id": "<id:18>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "faces": {
+        "kana": "きょう",
+        "kanji": "今日",
+        "meaning": "today",
+      },
+      "is_new": true,
+      "note_id": "<id:19>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "きょう",
+              ],
+              "accept_with_warning": [
+                "今日",
+              ],
+              "card_id": "<id:20>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "today",
+              ],
+              "card_id": "<id:21>",
+              "direction": "kanji>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kanji",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "きょう",
+                "今日",
+              ],
+              "card_id": "<id:22>",
+              "direction": "meaning>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "meaning",
+        },
+        {
+          "ask": [
+            {
+              "accept": [
+                "today",
+              ],
+              "card_id": "<id:23>",
+              "direction": "kana>meaning",
+              "face": "meaning",
+            },
+          ],
+          "show": "kana",
+        },
+      ],
+      "type": "word",
+    },
+  ],
+  "new_cards_available": 16,
+  "notes_returned": 6,
+  "now": "2026-11-20T10:00:00.000Z",
+  "returned_cards": 17,
+}
+`;
+
+exports[`golden: get_due > first prompts only, limits 1`] = `
+{
+  "ask_mode": "grouped",
+  "due_review_cards": 1,
+  "held_back": {
+    "cards": [],
+    "due_review_cards": 0,
+    "new_cards": 3,
+  },
+  "items": [
+    {
+      "after_answer": {
+        "example": "{犬|いぬ}がいます",
+        "notes": "counter: 匹",
+        "trap": "犬 dog, not 大 big",
+      },
+      "deck": "JP",
+      "display": {
+        "example": "犬(いぬ)がいます",
+      },
+      "faces": {
+        "kana": "いぬ",
+        "kanji": "犬",
+        "meaning": "dog",
+      },
+      "is_new": false,
+      "note_id": "<id:1>",
+      "notes": "counter: 匹",
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "いぬ",
+              ],
+              "accept_with_warning": [
+                "犬",
+              ],
+              "card_id": "<id:2>",
+              "direction": "kanji>kana",
+              "face": "kana",
+            },
+          ],
+          "show": "kanji",
+        },
+      ],
+      "ruby": {
+        "example": [
+          {
+            "reading": "いぬ",
+            "show": true,
+            "text": "犬",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "がいます",
+          },
+        ],
+      },
+      "type": "word",
+    },
+    {
+      "after_answer": {
+        "notes": null,
+        "trap": null,
+      },
+      "deck": "JP",
+      "display": {
+        "back": "今日(きょう)は雨(あめ)です",
+      },
+      "faces": {
+        "back": "{今日|きょう}は{雨|あめ}です",
+        "front": "It rains today",
+      },
+      "is_new": true,
+      "note_id": "<id:3>",
+      "notes": null,
+      "prompts": [
+        {
+          "ask": [
+            {
+              "accept": [
+                "今日は雨です",
+                "きょうはあめです",
+                "今日、雨が降ります",
+                "きょう、あめがふります",
+              ],
+              "card_id": "<id:4>",
+              "direction": "front>back",
+              "face": "back",
+            },
+          ],
+          "show": "front",
+        },
+      ],
+      "ruby": {
+        "back": [
+          {
+            "reading": "きょう",
+            "show": true,
+            "text": "今日",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "は",
+          },
+          {
+            "reading": "あめ",
+            "show": true,
+            "text": "雨",
+          },
+          {
+            "reading": null,
+            "show": false,
+            "text": "です",
+          },
+        ],
+      },
+      "type": "basic",
+    },
+  ],
+  "new_cards_available": 16,
+  "notes_returned": 2,
+  "now": "2026-11-20T10:00:00.000Z",
+  "returned_cards": 2,
+  "unknown_decks": [
+    "Nope",
+  ],
+}
+`;
+
+exports[`golden: lookup > found / ambiguous / narrowed / not_found / deck_mismatch 1`] = `
+{
+  "found": 4,
+  "not_found": 4,
+  "words": [
+    {
+      "cards": [
+        {
+          "direction": "kana>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "kanji>kana",
+          "lapses": 0,
+          "last_rating": "good",
+          "last_review": "2026-11-20T09:00:00.000Z",
+          "next_due": "2026-11-20T09:10:00.000Z",
+          "reps": 1,
+          "state": "learning",
+          "suspended": false,
+        },
+        {
+          "direction": "kanji>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "meaning>kana",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+      ],
+      "deck": "JP",
+      "found": true,
+      "kana": "いぬ",
+      "kanji": "犬",
+      "meaning": "dog",
+      "note_id": "<id:1>",
+      "query": {
+        "kana": "いぬ",
+        "kanji": "犬",
+      },
+      "status": "found",
+      "trap": "犬 dog, not 大 big",
+    },
+    {
+      "candidates": [
+        {
+          "deck": "JP",
+          "kana": "かみ",
+          "kanji": "紙",
+          "meaning": "paper",
+          "note_id": "<id:2>",
+        },
+        {
+          "deck": "JP",
+          "kana": "かみ",
+          "kanji": "髪",
+          "meaning": "hair",
+          "note_id": "<id:3>",
+        },
+      ],
+      "found": false,
+      "query": {
+        "kana": "かみ",
+        "kanji": null,
+      },
+      "status": "ambiguous",
+    },
+    {
+      "cards": [
+        {
+          "direction": "kana>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "kanji>kana",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "kanji>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "meaning>kana",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+      ],
+      "deck": "JP",
+      "found": true,
+      "kana": "かみ",
+      "kanji": "髪",
+      "meaning": "hair",
+      "note_id": "<id:3>",
+      "query": {
+        "kana": "かみ",
+        "kanji": "髪",
+      },
+      "status": "found",
+      "trap": null,
+    },
+    {
+      "candidates": [
+        {
+          "deck": "JP",
+          "kana": "かみ",
+          "kanji": "紙",
+          "meaning": "paper",
+          "note_id": "<id:2>",
+        },
+        {
+          "deck": "JP",
+          "kana": "かみ",
+          "kanji": "髪",
+          "meaning": "hair",
+          "note_id": "<id:3>",
+        },
+      ],
+      "found": false,
+      "query": {
+        "kana": "かみ",
+        "kanji": "神",
+      },
+      "status": "not_found",
+    },
+    {
+      "cards": [
+        {
+          "direction": "kana>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "meaning>kana",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T09:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+      ],
+      "deck": "JP",
+      "found": true,
+      "kana": "さとう",
+      "kanji": null,
+      "meaning": "sugar",
+      "note_id": "<id:4>",
+      "query": {
+        "kana": "さとう",
+        "kanji": null,
+      },
+      "status": "found",
+      "trap": null,
+    },
+    {
+      "found": false,
+      "query": {
+        "kana": "ねこ",
+        "kanji": null,
+      },
+      "status": "not_found",
+    },
+    {
+      "cards": [
+        {
+          "direction": "kana>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T10:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "kanji>kana",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T10:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "kanji>meaning",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T10:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+        {
+          "direction": "meaning>kana",
+          "lapses": 0,
+          "last_rating": null,
+          "last_review": null,
+          "next_due": "2026-11-20T10:00:00.000Z",
+          "reps": 0,
+          "state": "new",
+          "suspended": false,
+        },
+      ],
+      "deck": "Other",
+      "deck_mismatch": true,
+      "found": true,
+      "kana": "みず",
+      "kanji": "水",
+      "meaning": "water",
+      "note_id": "<id:5>",
+      "query": {
+        "kana": "みず",
+        "kanji": null,
+      },
+      "status": "found",
+      "trap": null,
+    },
+    {
+      "found": false,
+      "query": {
+        "kana": "ｲﾇ",
+        "kanji": null,
+      },
+      "status": "not_found",
+    },
+  ],
+}
+`;
+
+exports[`golden: lookup > found / ambiguous / narrowed / not_found / deck_mismatch 2`] = `
+{
+  "found": 0,
+  "not_found": 1,
+  "words": [
+    {
+      "found": false,
+      "query": {
+        "kana": "みず",
+        "kanji": null,
+      },
+      "status": "not_found",
+    },
+  ],
+}
+`;
+
+exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 1`] = `
+{
+  "add_basic": [
+    {
+      "cards": [
+        "front>back",
+      ],
+      "front": "Good morning",
+      "note_id": "<id:17>",
+      "status": "created",
+    },
+  ],
+  "add_words": [
+    {
+      "cards": [
+        "kanji>kana",
+        "kanji>meaning",
+        "kana>meaning",
+        "meaning>kana",
+      ],
+      "kana": "とり",
+      "kanji": "鳥",
+      "note_id": "<id:12>",
+      "status": "created",
+    },
+  ],
+  "ended_at": "2026-11-20T11:00:00.000Z",
+  "notes_created": [
+    {
+      "cards": [
+        "kanji>kana",
+        "kanji>meaning",
+        "kana>meaning",
+        "meaning>kana",
+      ],
+      "deck": "JP",
+      "kana": "とり",
+      "kanji": "鳥",
+      "meaning": "bird",
+      "note_id": "<id:12>",
+      "via": "add_words",
+    },
+    {
+      "cards": [
+        "front>back",
+      ],
+      "deck": "JP",
+      "front": "Good morning",
+      "note_id": "<id:17>",
+      "via": "add_basic",
+    },
+    {
+      "cards": [
+        "kanji>kana",
+        "kanji>meaning",
+        "kana>meaning",
+        "meaning>kana",
+      ],
+      "deck": "JP",
+      "kana": "ねこ",
+      "kanji": "猫",
+      "meaning": "cat",
+      "note_id": "<id:9>",
+      "via": "review",
+    },
+  ],
+  "problems": [
+    {
+      "candidates": [
+        {
+          "deck": "JP",
+          "kana": "かみ",
+          "kanji": "紙",
+          "meaning": "paper",
+          "note_id": "<id:15>",
+        },
+        {
+          "deck": "JP",
+          "kana": "かみ",
+          "kanji": "髪",
+          "meaning": "hair",
+          "note_id": "<id:7>",
+        },
+      ],
+      "index": 2,
+      "input": {
+        "direction": "kanji>kana",
+        "kana": "かみ",
+        "rating": "good",
+      },
+      "reason": "several notes match; retry with kanji, deck or card_id",
+      "status": "ambiguous",
+    },
+    {
+      "candidates": [
+        {
+          "deck": "JP",
+          "kana": "さとう",
+          "kanji": null,
+          "meaning": "sugar",
+          "note_id": "<id:5>",
+        },
+      ],
+      "index": 7,
+      "input": {
+        "direction": "kanji>kana",
+        "kana": "さとう",
+        "rating": "good",
+      },
+      "reason": "kanji>kana needs a face this note doesn't have",
+      "status": "not_applicable",
+    },
+    {
+      "index": 9,
+      "input": {
+        "front": "Unknown sentence",
+        "rating": "good",
+      },
+      "reason": "no such note; give back to create it",
+      "status": "unmatched",
+    },
+    {
+      "index": 10,
+      "input": {
+        "card_id": "<id:16>",
+        "rating": "good",
+      },
+      "reason": "no card <id:16>",
+      "status": "unmatched",
+    },
+  ],
+  "reviews": [
+    {
+      "card_id": "<id:2>",
+      "direction": "kanji>meaning",
+      "index": 0,
+      "interval_days": 0,
+      "kana": "いぬ",
+      "kanji": "犬",
+      "meaning": "dog",
+      "next_due": "2026-11-20T09:40:00.000Z",
+      "note_id": "<id:3>",
+      "rating": "good",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T09:30:00.000Z",
+      "state": "learning",
+    },
+    {
+      "card_id": "<id:4>",
+      "direction": "kana>meaning",
+      "index": 1,
+      "interval_days": 0,
+      "kana": "さとう",
+      "kanji": null,
+      "meaning": "sugar",
+      "next_due": "2026-11-20T11:01:00.000Z",
+      "note_id": "<id:5>",
+      "rating": "again",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T11:00:00.000Z",
+      "state": "learning",
+    },
+    {
+      "card_id": "<id:6>",
+      "direction": "kanji>meaning",
+      "index": 3,
+      "interval_days": 0,
+      "kana": "かみ",
+      "kanji": "髪",
+      "meaning": "hair",
+      "next_due": "2026-11-20T11:06:00.000Z",
+      "note_id": "<id:7>",
+      "rating": "hard",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T11:00:00.000Z",
+      "state": "learning",
+    },
+    {
+      "card_id": "<id:8>",
+      "direction": "meaning>kana",
+      "index": 4,
+      "interval_days": 0,
+      "kana": "ねこ",
+      "kanji": "猫",
+      "meaning": "cat",
+      "next_due": "2026-11-20T11:01:00.000Z",
+      "note_created": true,
+      "note_id": "<id:9>",
+      "rating": "again",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T11:00:00.000Z",
+      "state": "learning",
+    },
+    {
+      "card_id": "<id:10>",
+      "direction": "kanji>kana",
+      "index": 5,
+      "interval_days": 0,
+      "kana": "ねこ",
+      "kanji": "猫",
+      "meaning": "cat",
+      "next_due": "2026-11-20T11:10:00.000Z",
+      "note_id": "<id:9>",
+      "rating": "good",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T11:00:00.000Z",
+      "state": "learning",
+    },
+    {
+      "card_id": "<id:11>",
+      "direction": "kana>meaning",
+      "index": 6,
+      "interval_days": 0,
+      "kana": "とり",
+      "kanji": "鳥",
+      "meaning": "bird",
+      "next_due": "2026-11-20T11:10:00.000Z",
+      "note_id": "<id:12>",
+      "rating": "good",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T11:00:00.000Z",
+      "state": "learning",
+    },
+    {
+      "card_id": "<id:13>",
+      "direction": "front>back",
+      "feedback": "use は",
+      "front": "It rains today",
+      "index": 8,
+      "interval_days": 0,
+      "next_due": "2026-11-20T11:01:00.000Z",
+      "note_id": "<id:14>",
+      "rating": "again",
+      "replayed_history": false,
+      "reviewed_at": "2026-11-20T11:00:00.000Z",
+      "state": "learning",
+    },
+  ],
+  "session_id": "<id:1>",
+  "started_at": "2026-11-20T10:00:00.000Z",
+  "summary": {
+    "deck_mismatch": 0,
+    "graded_pending": 0,
+    "notes_created": 3,
+    "problems": 4,
+    "ratings": {
+      "again": 3,
+      "easy": 0,
+      "good": 3,
+      "hard": 1,
+    },
+    "reviews_applied": 7,
+  },
+}
+`;
+
+exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 2`] = `
+{
+  "decks": [
+    {
+      "deck": "JP",
+      "default_directions": [
+        "kanji>kana",
+        "kanji>meaning",
+        "kana>meaning",
+        "meaning>kana",
+      ],
+      "description": "Golden deck",
+      "due": {
+        "available_now": 7,
+        "by_direction": [
+          {
+            "direction": "back>front",
+            "due_reviews": 0,
+            "held_back": 0,
+            "learning": 0,
+            "new_available": 1,
+          },
+          {
+            "direction": "front>back",
+            "due_reviews": 1,
+            "held_back": 0,
+            "learning": 1,
+            "new_available": 1,
+          },
+          {
+            "direction": "kana>meaning",
+            "due_reviews": 2,
+            "held_back": 0,
+            "learning": 2,
+            "new_available": 5,
+          },
+          {
+            "direction": "kanji>kana",
+            "due_reviews": 2,
+            "held_back": 1,
+            "learning": 2,
+            "new_available": 4,
+          },
+          {
+            "direction": "kanji>meaning",
+            "due_reviews": 2,
+            "held_back": 0,
+            "learning": 2,
+            "new_available": 4,
+          },
+          {
+            "direction": "meaning>kana",
+            "due_reviews": 1,
+            "held_back": 0,
+            "learning": 1,
+            "new_available": 6,
+          },
+        ],
+        "due_reviews": 8,
+        "held_back": 1,
+        "learning": 8,
+        "new_available": 21,
+      },
+      "hardest_notes": [
+        {
+          "directions": "front>back (lapses 0, stability 0.2d)",
+          "front": "It rains today",
+          "lapses": 0,
+          "min_stability_days": 0.21,
+          "note_id": "<id:3>",
+          "trap": null,
+        },
+        {
+          "directions": "meaning>kana (lapses 0, stability 0.2d); kanji>kana (lapses 0, stability 2.3d)",
+          "kana": "ねこ",
+          "kanji": "猫",
+          "lapses": 0,
+          "meaning": "cat",
+          "min_stability_days": 0.21,
+          "note_id": "<id:5>",
+          "trap": null,
+        },
+        {
+          "directions": "kanji>meaning (lapses 0, stability 1.3d)",
+          "kana": "かみ",
+          "kanji": "髪",
+          "lapses": 0,
+          "meaning": "hair",
+          "min_stability_days": 1.29,
+          "note_id": "<id:7>",
+          "trap": null,
+        },
+        {
+          "directions": "kana>meaning (lapses 0, stability 0.2d)",
+          "kana": "さとう",
+          "kanji": null,
+          "lapses": 0,
+          "meaning": "sugar",
+          "min_stability_days": 0.21,
+          "note_id": "<id:9>",
+          "trap": null,
+        },
+      ],
+      "pending_grading": 0,
+      "reviews_since_by_source": {
+        "lesson": 6,
+      },
+      "struggled_since": [
+        {
+          "again": 1,
+          "card_id": "<id:4>",
+          "direction": "front>back",
+          "front": "It rains today",
+          "hard": 0,
+          "lapses": 0,
+          "last_failed_at": "2026-11-20T11:00:00.000Z",
+          "latest_rating": "again",
+          "next_due": "2026-11-20T11:01:00.000Z",
+          "note_id": "<id:3>",
+          "trap": null,
+        },
+        {
+          "again": 1,
+          "card_id": "<id:6>",
+          "direction": "meaning>kana",
+          "hard": 0,
+          "kana": "ねこ",
+          "kanji": "猫",
+          "lapses": 0,
+          "last_failed_at": "2026-11-20T11:00:00.000Z",
+          "latest_rating": "again",
+          "meaning": "cat",
+          "next_due": "2026-11-20T11:01:00.000Z",
+          "note_id": "<id:5>",
+          "trap": null,
+        },
+        {
+          "again": 0,
+          "card_id": "<id:8>",
+          "direction": "kanji>meaning",
+          "hard": 1,
+          "kana": "かみ",
+          "kanji": "髪",
+          "lapses": 0,
+          "last_failed_at": "2026-11-20T11:00:00.000Z",
+          "latest_rating": "hard",
+          "meaning": "hair",
+          "next_due": "2026-11-20T11:06:00.000Z",
+          "note_id": "<id:7>",
+          "trap": null,
+        },
+        {
+          "again": 1,
+          "card_id": "<id:10>",
+          "direction": "kana>meaning",
+          "hard": 0,
+          "kana": "さとう",
+          "kanji": null,
+          "lapses": 0,
+          "last_failed_at": "2026-11-20T11:00:00.000Z",
+          "latest_rating": "again",
+          "meaning": "sugar",
+          "next_due": "2026-11-20T11:01:00.000Z",
+          "note_id": "<id:9>",
+          "trap": null,
+        },
+      ],
+    },
+  ],
+  "now": "2026-11-20T13:00:00.000Z",
+  "open_sessions": [],
+  "pending_grading": 0,
+  "recently_closed_sessions": [
+    {
+      "ended_at": "2026-11-20T11:00:00.000Z",
+      "ended_by": "session_end",
+      "ended_reason": "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)",
+      "kind": "voice",
+      "session_id": "<id:2>",
+      "started_at": "2026-11-20T10:00:00.000Z",
+      "summary": {
+        "deck_mismatch": 0,
+        "graded_pending": 0,
+        "notes_created": 3,
+        "problems": 4,
+        "ratings": {
+          "again": 3,
+          "easy": 0,
+          "good": 3,
+          "hard": 1,
+        },
+        "reviews_applied": 7,
+      },
+    },
+  ],
+  "session_id": "<id:1>",
+  "since": "2026-11-20T11:00:00.000Z",
+  "since_source": "last_session_end",
+  "tz": "Europe/Paris",
+}
+`;
+
+exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T11:00:00.000Z (ended_by: session_end: closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved); what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
+
+exports[`golden: sessions > session_start 1`] = `
+{
+  "decks": [
+    {
+      "deck": "JP",
+      "default_directions": [
+        "kanji>kana",
+        "kanji>meaning",
+        "kana>meaning",
+        "meaning>kana",
+      ],
+      "description": "Golden deck",
+      "due": {
+        "available_now": 1,
+        "by_direction": [
+          {
+            "direction": "back>front",
+            "due_reviews": 0,
+            "held_back": 0,
+            "learning": 0,
+            "new_available": 1,
+          },
+          {
+            "direction": "front>back",
+            "due_reviews": 0,
+            "held_back": 0,
+            "learning": 0,
+            "new_available": 1,
+          },
+          {
+            "direction": "kana>meaning",
+            "due_reviews": 0,
+            "held_back": 0,
+            "learning": 0,
+            "new_available": 5,
+          },
+          {
+            "direction": "kanji>kana",
+            "due_reviews": 1,
+            "held_back": 0,
+            "learning": 1,
+            "new_available": 3,
+          },
+          {
+            "direction": "kanji>meaning",
+            "due_reviews": 0,
+            "held_back": 0,
+            "learning": 0,
+            "new_available": 4,
+          },
+          {
+            "direction": "meaning>kana",
+            "due_reviews": 0,
+            "held_back": 0,
+            "learning": 0,
+            "new_available": 5,
+          },
+        ],
+        "due_reviews": 1,
+        "held_back": 0,
+        "learning": 1,
+        "new_available": 19,
+      },
+      "hardest_notes": [],
+      "pending_grading": 0,
+      "reviews_since_by_source": {
+        "chat": 1,
+      },
+      "struggled_since": [],
+    },
+  ],
+  "due": {
+    "ask_mode": "grouped",
+    "due_review_cards": 1,
+    "held_back": {
+      "cards": [],
+      "due_review_cards": 0,
+      "new_cards": 3,
+    },
+    "items": [
+      {
+        "after_answer": {
+          "example": "{犬|いぬ}がいます",
+          "notes": "counter: 匹",
+          "trap": "犬 dog, not 大 big",
+        },
+        "deck": "JP",
+        "display": {
+          "example": "犬(いぬ)がいます",
+        },
+        "faces": {
+          "kana": "いぬ",
+          "kanji": "犬",
+          "meaning": "dog",
+        },
+        "is_new": false,
+        "note_id": "<id:2>",
+        "notes": "counter: 匹",
+        "prompts": [
+          {
+            "ask": [
+              {
+                "accept": [
+                  "いぬ",
+                ],
+                "accept_with_warning": [
+                  "犬",
+                ],
+                "card_id": "<id:3>",
+                "direction": "kanji>kana",
+                "face": "kana",
+              },
+            ],
+            "show": "kanji",
+          },
+        ],
+        "ruby": {
+          "example": [
+            {
+              "reading": "いぬ",
+              "show": true,
+              "text": "犬",
+            },
+            {
+              "reading": null,
+              "show": false,
+              "text": "がいます",
+            },
+          ],
+        },
+        "type": "word",
+      },
+      {
+        "after_answer": {
+          "notes": null,
+          "trap": null,
+        },
+        "deck": "JP",
+        "display": {
+          "back": "今日(きょう)は雨(あめ)です",
+        },
+        "faces": {
+          "back": "{今日|きょう}は{雨|あめ}です",
+          "front": "It rains today",
+        },
+        "is_new": true,
+        "note_id": "<id:4>",
+        "notes": null,
+        "prompts": [
+          {
+            "ask": [
+              {
+                "accept": [
+                  "今日は雨です",
+                  "きょうはあめです",
+                  "今日、雨が降ります",
+                  "きょう、あめがふります",
+                ],
+                "card_id": "<id:5>",
+                "direction": "front>back",
+                "face": "back",
+              },
+            ],
+            "show": "front",
+          },
+        ],
+        "ruby": {
+          "back": [
+            {
+              "reading": "きょう",
+              "show": true,
+              "text": "今日",
+            },
+            {
+              "reading": null,
+              "show": false,
+              "text": "は",
+            },
+            {
+              "reading": "あめ",
+              "show": true,
+              "text": "雨",
+            },
+            {
+              "reading": null,
+              "show": false,
+              "text": "です",
+            },
+          ],
+        },
+        "type": "basic",
+      },
+      {
+        "after_answer": {
+          "notes": null,
+          "trap": null,
+        },
+        "deck": "JP",
+        "faces": {
+          "kana": "かみ",
+          "kanji": "紙",
+          "meaning": "paper",
+        },
+        "is_new": true,
+        "note_id": "<id:6>",
+        "notes": null,
+        "prompts": [
+          {
+            "ask": [
+              {
+                "accept": [
+                  "かみ",
+                ],
+                "accept_with_warning": [
+                  "紙",
+                ],
+                "card_id": "<id:7>",
+                "direction": "kanji>kana",
+                "face": "kana",
+              },
+              {
+                "accept": [
+                  "paper",
+                ],
+                "card_id": "<id:8>",
+                "direction": "kanji>meaning",
+                "face": "meaning",
+              },
+            ],
+            "show": "kanji",
+          },
+        ],
+        "type": "word",
+      },
+    ],
+    "new_cards_available": 16,
+    "notes_returned": 3,
+    "now": "2026-11-20T10:00:00.000Z",
+    "returned_cards": 4,
+  },
+  "now": "2026-11-20T10:00:00.000Z",
+  "open_sessions": [],
+  "pending_grading": 0,
+  "recently_closed_sessions": [],
+  "session_id": "<id:1>",
+  "since": "2026-11-13T10:00:00.000Z",
+  "since_source": "default_7_days",
+  "tz": "Europe/Paris",
+}
+`;

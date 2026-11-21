@@ -1,4 +1,5 @@
 import type { SchedState } from "../model/scheduler";
+import { JA_SCHEMA, type LanguageSchema } from "./schema";
 
 // Collects every write of one operation and turns it into a handful of
 // set-based statements (`... FROM json_each(?)`), executed in one db.batch:
@@ -11,15 +12,11 @@ const CHUNK = 500;
 const MAX_PARAM_BYTES = 900_000;
 const encoder = new TextEncoder();
 
-export interface NoteInsert {
+/** Columns every language's notes table has (see LanguageTables). */
+export interface BaseNoteInsert {
   id: string;
   deck_id: string;
   type: "word" | "basic";
-  kanji: string | null;
-  kana: string | null;
-  meaning: string | null;
-  front: string | null;
-  back: string | null;
   enabled_directions: string;
   notes: string | null;
   extra: string | null;
@@ -27,24 +24,37 @@ export interface NoteInsert {
   trap: string | null;
 }
 
+/** A Japanese note insert (faces kanji/kana/meaning, front/back). */
+export interface NoteInsert extends BaseNoteInsert {
+  kanji: string | null;
+  kana: string | null;
+  meaning: string | null;
+  front: string | null;
+  back: string | null;
+}
+
 /**
  * Field update for one note. Only keys present are changed (a present key with
  * value null clears the column). `extra_merge` is a JSON object merged into the
  * stored extra (RFC 7396 json_patch); `extra` replaces it.
  */
-export interface NoteFieldUpdate {
+export interface BaseNoteFieldUpdate {
   id: string;
   deck_id?: string;
-  kanji?: string | null;
-  kana?: string | null;
-  meaning?: string | null;
-  front?: string | null;
-  back?: string | null;
   notes?: string | null;
   trap?: string | null;
   enabled_directions?: string;
   extra?: string | null;
   extra_merge?: string;
+}
+
+/** Japanese note update: the shared fields plus the ja face columns. */
+export interface NoteFieldUpdate extends BaseNoteFieldUpdate {
+  kanji?: string | null;
+  kana?: string | null;
+  meaning?: string | null;
+  front?: string | null;
+  back?: string | null;
 }
 
 export interface LogInsert {
@@ -83,19 +93,22 @@ export function chunks<T>(xs: T[]): T[][] {
   return out;
 }
 
-const UPDATABLE = ["deck_id", "kanji", "kana", "meaning", "front", "back", "notes", "trap", "enabled_directions"] as const;
-
-export class Writes {
+/**
+ * Writes for one language's tables (`schema`, default Japanese). Table names come from
+ * `schema.tables`, the note face columns from `schema.notes.faceColumns`; NI / NU type the
+ * note rows for that language.
+ */
+export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteFieldUpdate = NoteFieldUpdate> {
   /** Statements that must run before everything else (e.g. the session-close guard). */
   first: D1PreparedStatement[] = [];
   decks: { id: string; name: string; description: string | null; default_directions: string | null }[] = [];
   /** Arbitrary statements run first (e.g. deck updates). */
   pre: D1PreparedStatement[] = [];
   /** One merged update per note: UPDATE ... FROM with duplicate keys would apply an arbitrary one. */
-  noteUpdates = new Map<string, NoteFieldUpdate>();
+  noteUpdates = new Map<string, NU>();
   clearTags: string[] = [];
   untag: [string, string][] = [];
-  notes: NoteInsert[] = [];
+  notes: NI[] = [];
   /** [card_id, note_id, direction]; cards start in the empty (new) state at `now`. */
   cards: [string, string, string][] = [];
   /** [card_id, suspended 0|1] */
@@ -115,9 +128,10 @@ export class Writes {
     private userId: string,
     private now: number,
     private emptyCard: SchedState,
+    readonly schema: LanguageSchema = JA_SCHEMA,
   ) {}
 
-  patchNote(u: NoteFieldUpdate) {
+  patchNote(u: NU) {
     const cur = this.noteUpdates.get(u.id);
     if (!cur) this.noteUpdates.set(u.id, { ...u });
     else {
@@ -142,12 +156,16 @@ export class Writes {
   statements(): D1PreparedStatement[] {
     const db = this.db;
     const u = this.userId;
+    const t = this.schema.tables;
+    const faces = this.schema.notes.faceColumns;
+    const updatable = ["deck_id", ...faces, "notes", "trap", "enabled_directions"];
+    const noteCols = ["id", "deck_id", "type", ...faces, "enabled_directions", "notes", "extra", "external_id", "trap"];
     const s: D1PreparedStatement[] = [...this.first];
     for (const c of chunks(this.decks)) {
       s.push(
         db
           .prepare(
-            `INSERT INTO decks (id, user_id, name, description, default_directions, created_at)
+            `INSERT INTO ${t.decks} (id, user_id, name, description, default_directions, created_at)
              SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.name'), json_extract(value, '$.description'),
                     json_extract(value, '$.default_directions'), ?3
              FROM json_each(?1)`,
@@ -158,7 +176,7 @@ export class Writes {
     s.push(...this.pre);
     for (const c of chunks([...this.noteUpdates.values()])) {
       // A column is set only when its key is present in the JSON object.
-      const sets = UPDATABLE.map(
+      const sets = updatable.map(
         (k) => `${k} = CASE WHEN json_type(j.value, '$.${k}') IS NULL THEN ${k} ELSE json_extract(j.value, '$.${k}') END`,
       );
       sets.push(
@@ -170,22 +188,22 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `UPDATE notes SET ${sets.join(", ")}, updated_at = ?3
+            `UPDATE ${t.notes} SET ${sets.join(", ")}, updated_at = ?3
              FROM json_each(?1) AS j
-             WHERE notes.id = json_extract(j.value, '$.id') AND notes.user_id = ?2`,
+             WHERE ${t.notes}.id = json_extract(j.value, '$.id') AND ${t.notes}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u, this.now),
       );
     }
     for (const c of chunks(this.clearTags)) {
-      s.push(db.prepare(`DELETE FROM note_tags WHERE note_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(c)));
+      s.push(db.prepare(`DELETE FROM ${t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(c)));
     }
     for (const c of chunks(this.untag)) {
       s.push(
         db
           .prepare(
-            `DELETE FROM note_tags WHERE EXISTS (SELECT 1 FROM json_each(?) j
-               WHERE json_extract(j.value, '$[0]') = note_tags.note_id AND json_extract(j.value, '$[1]') = note_tags.tag)`,
+            `DELETE FROM ${t.noteTags} WHERE EXISTS (SELECT 1 FROM json_each(?) j
+               WHERE json_extract(j.value, '$[0]') = ${t.noteTags}.note_id AND json_extract(j.value, '$[1]') = ${t.noteTags}.tag)`,
           )
           .bind(JSON.stringify(c)),
       );
@@ -194,13 +212,8 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `INSERT INTO notes (id, user_id, deck_id, type, kanji, kana, meaning, front, back,
-               enabled_directions, notes, extra, external_id, trap, created_at, updated_at)
-             SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.deck_id'), json_extract(value, '$.type'),
-               json_extract(value, '$.kanji'), json_extract(value, '$.kana'), json_extract(value, '$.meaning'),
-               json_extract(value, '$.front'), json_extract(value, '$.back'), json_extract(value, '$.enabled_directions'),
-               json_extract(value, '$.notes'), json_extract(value, '$.extra'), json_extract(value, '$.external_id'),
-               json_extract(value, '$.trap'), ?3, ?3
+            `INSERT INTO ${t.notes} (user_id, ${noteCols.join(", ")}, created_at, updated_at)
+             SELECT ?2, ${noteCols.map((k) => `json_extract(value, '$.${k}')`).join(", ")}, ?3, ?3
              FROM json_each(?1) ORDER BY key`,
           )
           .bind(JSON.stringify(c), u, this.now),
@@ -211,7 +224,7 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `INSERT INTO cards (id, user_id, note_id, direction, suspended, due, stability, difficulty,
+            `INSERT INTO ${t.cards} (id, user_id, note_id, direction, suspended, due, stability, difficulty,
                elapsed_days, scheduled_days, learning_steps, reps, lapses, state, last_review, created_at)
              SELECT json_extract(value, '$[0]'), ?2, json_extract(value, '$[1]'), json_extract(value, '$[2]'), 0,
                ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?3
@@ -228,10 +241,10 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `UPDATE cards SET ${cols.map((k) => `${k} = json_extract(j.value, '$.${k}')`).join(", ")},
+            `UPDATE ${t.cards} SET ${cols.map((k) => `${k} = json_extract(j.value, '$.${k}')`).join(", ")},
                initial_state = json_remove(j.value, '$.id')
              FROM json_each(?1) AS j
-             WHERE cards.id = json_extract(j.value, '$.id') AND cards.user_id = ?2`,
+             WHERE ${t.cards}.id = json_extract(j.value, '$.id') AND ${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
       );
@@ -240,8 +253,8 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `UPDATE cards SET suspended = json_extract(j.value, '$[1]') FROM json_each(?1) AS j
-             WHERE cards.id = json_extract(j.value, '$[0]') AND cards.user_id = ?2`,
+            `UPDATE ${t.cards} SET suspended = json_extract(j.value, '$[1]') FROM json_each(?1) AS j
+             WHERE ${t.cards}.id = json_extract(j.value, '$[0]') AND ${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
       );
@@ -250,7 +263,7 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `INSERT OR IGNORE INTO note_tags (note_id, tag)
+            `INSERT OR IGNORE INTO ${t.noteTags} (note_id, tag)
              SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)`,
           )
           .bind(JSON.stringify(c)),
@@ -260,7 +273,7 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `INSERT INTO review_log (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, created_at)
+            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, created_at)
              SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.rating'),
                json_extract(value, '$.reviewed_at'), json_extract(value, '$.source'), json_extract(value, '$.answer'),
                json_extract(value, '$.session_id'), json_extract(value, '$.verified'), json_extract(value, '$.affects_schedule'),
@@ -274,9 +287,9 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `UPDATE cards SET ${cols.map((k) => `${k} = json_extract(j.value, '$.${k}')`).join(", ")}
+            `UPDATE ${t.cards} SET ${cols.map((k) => `${k} = json_extract(j.value, '$.${k}')`).join(", ")}
              FROM json_each(?1) AS j
-             WHERE cards.id = json_extract(j.value, '$.id') AND cards.user_id = ?2`,
+             WHERE ${t.cards}.id = json_extract(j.value, '$.id') AND ${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
       );
@@ -285,8 +298,8 @@ export class Writes {
       s.push(
         db
           .prepare(
-            `UPDATE pending_answers SET graded_at = ?3, review_id = json_extract(j.value, '$[1]') FROM json_each(?1) AS j
-             WHERE pending_answers.id = json_extract(j.value, '$[0]') AND pending_answers.user_id = ?2 AND pending_answers.graded_at IS NULL`,
+            `UPDATE ${t.pendingAnswers} SET graded_at = ?3, review_id = json_extract(j.value, '$[1]') FROM json_each(?1) AS j
+             WHERE ${t.pendingAnswers}.id = json_extract(j.value, '$[0]') AND ${t.pendingAnswers}.user_id = ?2 AND ${t.pendingAnswers}.graded_at IS NULL`,
           )
           .bind(JSON.stringify(c), u, this.now),
       );
