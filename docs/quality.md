@@ -54,6 +54,7 @@ for the multi-language files) are gone; every file is linted with the same rules
 
 ## Formatting
 
-No formatter is enforced yet, to avoid whole-file diffs. Recommendation: add Prettier
-(`printWidth: 120`, matching the current style) once the refactor lands, run it once in a
-dedicated commit, then add `prettier --check` to `npm run check`.
+Prettier 3.9 with `printWidth: 120` (`.prettierrc.json`); `npm run format` writes, `npm run format:check` runs in
+`npm run check` and CI. Ignored (`.prettierignore`): generated files, migrations, vitest snapshots, and
+`src/ui/app.html` (inline-whitespace-sensitive markup such as furigana `<ruby>`). The one-time reformat commit is
+listed in `.git-blame-ignore-revs`; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone.
