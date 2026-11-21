@@ -9,6 +9,7 @@ src/db/schema.ts   LanguageSchema, LanguageTables, NoteAdapter, JA_SCHEMA
 src/db/writes.ts   Writes<NI, NU>: set-based batch writer for one LanguageSchema
 src/db/core.ts     StoreCore<D, NI, NU>: everything that doesn't depend on note faces
 src/db/store.ts    Store extends StoreCore: the Japanese store (unchanged public API)
+src/db/store-de.ts StoreDe extends StoreCore: the German store (de_* tables, DE_SCHEMA)
 ```
 
 Japanese behaviour is pinned by `test/golden.test.ts` (snapshots in `test/__snapshots__/`).
@@ -47,6 +48,7 @@ interface LanguageSchema {
   tables: LanguageTables;
   notes: NoteAdapter;
   sessionLanguage: string | null;     // value of study_sessions.language, or null = no filter
+  reviewParts?: boolean;              // review log has a parts JSON column (de)
 }
 
 class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNoteFieldUpdate> {
@@ -72,7 +74,9 @@ class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNote
 enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.
 `patchNote` may set any of those columns, plus `extra_merge`.
 
-## Adding a language (e.g. German)
+## Adding a language
+
+German (`src/db/store-de.ts`, `migrations/0007_german.sql`) is the worked example.
 
 1. **Migration** creating `de_decks`, `de_notes`, `de_note_tags`, `de_cards`,
    `de_review_log`, `de_pending_answers` with the columns listed on `LanguageTables`

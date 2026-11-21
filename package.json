@@ -10,7 +10,8 @@
     "cf-typegen": "wrangler types",
     "add-user": "tsx scripts/add-user.ts",
     "import:classify": "tsx scripts/import-kuliko.ts classify",
-    "import:sql": "tsx scripts/import-kuliko.ts sql"
+    "import:sql": "tsx scripts/import-kuliko.ts sql",
+    "import:de": "tsx scripts/import-kuliko-de.ts"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.2.4",

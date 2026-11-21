@@ -133,7 +133,7 @@ Review web UI, audio/sound directions, kanji-component (single-character) tracki
 - Sessions: the unexplained "already ended" was most likely a retried session_end (the first one committed, its response was lost). session_end now stores a hash of the request: an identical retry returns `duplicate_request: true` and writes nothing; a different call on an ended session errors with `ended_by`/`ended_reason` and what was saved, or applies with `append: true` (exact duplicate reviews skipped). session_start lists `recently_closed_sessions` (24 h) with ended_by/ended_reason. The close guard is now optimistic (the session row must still be as read).
 - UI: header is tabs + ⚙; deck, question mode (ask_mode), practice, furigana threshold and account moved to `#/settings`. Review shows ruby + a per-card ふりがな toggle, the trap, last teacher feedback, and "Grade later" (prominent and preselected for unmatched basic answers; key 5).
 
-## Multi-language support (proposal, not started)
+## Multi-language support (phase 1 built)
 
 Goal: German decks first (from a German-teaching agent's handoff: move ~87 Kuliko German cards plus lesson words into a `German` deck), designed so English (for non-native learners) and Modern Standard Arabic can follow. Originally framed with the hard constraint that Japanese output and old tool calls stay unchanged. **Relaxed 2026-11-21: not production-ready, breaking changes are OK** (tool schemas, paths, output shape; claude.ai just reconnects). Still required: **no loss of existing cards or review history**. Golden tests of Japanese output stay useful to catch *accidental* changes, but intentional ones are fine.
 
@@ -241,6 +241,27 @@ Risks: an output path that forgets aliasing and leaks "kana" (the no-"kana" test
 - Done on branch `multi-language`: per-language routes (`/mcp/ja`, stub `/mcp/de`, bare `/mcp` 404); pure German logic in `src/lang/de/` (folding, entry parsing, parts grading, Kölner Phonetik); phase 0 store core (`src/db/schema.ts` `LanguageSchema`/`NoteAdapter`, `StoreCore`, golden tests; design in **`docs/store-core.md`**); review UI (session size, progress, Stop, summary, due forecast `/api/due_forecast`).
 - Sessions: German shares `study_sessions` via a new `language` column (`sessionLanguage`), not a separate table.
 - Next: phase 1 integration: `de_*` tables, German Store, full `/mcp/de` tools, import script.
+
+### Phase 1 status (2026-11-21)
+Done (branch of `multi-language`):
+- `migrations/0007_german.sql` (additive): `de_decks`, `de_notes` (lemma, `lemma_fold`, `lemma_phon` = Kölner code, `form_key` = article|fold(lemma) with a unique index per user for words, article CHECK, plural, pos, verb_forms, separable, meaning, front/back, notes, trap, extra, external_id), `de_note_tags`, `de_cards` (direction CHECK de>meaning / meaning>de / front>back / back>front), `de_review_log` (+ `parts`), `de_pending_answers`; `study_sessions.language` (default 'ja'). Decks are a separate `de_decks` table because `LanguageTables` takes one decks table per language (shared decks would need a language filter in every core query).
+- Core: `JA_SCHEMA.sessionLanguage = 'ja'`, `DE_SCHEMA` (sessions shared with language 'de'), `LanguageSchema.reviewParts` (Writes/planRatings/rate/reviewHistory carry `parts`). Japanese golden snapshots unchanged.
+- `src/db/store-de.ts` (`StoreDe`): decks, add_words (raw teacher entries via parseGermanEntry; skip/update/merge; no article given → the single note with that lemma), add_basic, bulk_import (rows/CSV, `entry` column, schedule → recognition card only), lookup (folded lemma, then Kölner Phonetik + edit distance, `fuzzy: true`), search, update/delete, set_directions, get_due (faces `de`/`meaning`, `parts` on meaning>de nouns, `after_answer.full`), session_start/end (content reviews `{lemma, article?, direction, rating, parts?}`, unknown words created with meaning, fuzzy and article mismatches flagged), pending grading, note_history with parts. rate/stats/set_schedule from the core.
+- `src/mcp-de.ts`: full German tool set and instructions (no Japanese wording; e2e checks tools/list).
+- `scripts/import-kuliko-de.ts` (`npm run import:de`): Kuliko dump → bulk_import JSON for the German connector.
+
+Gaps:
+- Web UI / `/api/*` stay Japanese-only (German cards aren't served there).
+- `scripts/data/german-21-nov.json` not written: the 21 Nov word table wasn't in the handoff. Send those words with add_words (raw entries are fine) or a small bulk_import.
+- The Kuliko dump format has no known schedule field; the script maps `due`/`next_review(_at)` + `stability`/`last_review` when present, otherwise cards start new.
+- No `spelling: lenient|strict` deck setting yet (Claude judges; checkAnswerDe is used by nothing server-side). No article-accuracy stats from `parts` yet (1b).
+- Basic-note matching loads all of the user's German basic notes (fine for hundreds).
+
+Deploy / import:
+1. `npx wrangler d1 migrations apply flash-mcp --remote` (applies 0007; additive).
+2. `npm run deploy`.
+3. claude.ai → Settings → Connectors → add `https://<worker>/mcp/de` (same login) in the German teacher's Project; check the OAuth resource check with claude.ai on first connect.
+4. Dump Kuliko German cards (Kuliko connector) to `import/kuliko-de-raw.json`, run `npm run import:de -- import/kuliko-de-raw.json import/german-bulk.json`, review the warnings, then have Claude call `bulk_import` on the German connector with the file's content (re-runnable: external_id + merge).
 
 ### Defaults taken for unanswered questions (2026-11-21, implementation started; overrule any)
 0 → A (`de_*` tables in the same D1). 3 → extract a shared core from store.ts (golden tests first). 4 → production cards active, not suspended. 5 → lesson sentences as basic notes, phrases as words with pos phrase. 6 → wrong article = hard, logged in `parts`. 7 → MCP-only in phase 1 (no web UI for German). 8 → kanji reading filter is separate work.
