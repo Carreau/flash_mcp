@@ -330,3 +330,19 @@ Gaps:
 - Phrasal verb particle is stored but not graded separately (the whole "give up" is the word).
 
 Deploy: `npx wrangler d1 migrations apply flash-mcp --remote` (applies 0008), `npm run deploy`, then add `https://<worker>/mcp/en` as a connector in the English teacher's claude.ai Project.
+
+### Deploy checklist (branch `multi-language`, prepared 2026-11-21)
+
+`npm run check` is green locally (typecheck, ESLint, Prettier, knip, 242 tests). CI (`.github/workflows/ci.yml`) has not run yet; it runs on the first push.
+
+1. Merge `multi-language` into `main` (or deploy from the branch).
+2. `npx wrangler d1 migrations apply flash-mcp --remote`. Pending: `0007_german.sql`, `0008_english.sql`. Both are additive: new `de_*`/`en_*` tables plus one column, `study_sessions.language` (default `'ja'`). `test/migrations.test.ts` guards against destructive SQL.
+3. `npm run deploy`.
+4. claude.ai connectors (one per language, same login):
+   - Japanese: re-add as `https://flash-mcp.carreau.workers.dev/mcp/ja`. **Bare `/mcp` now returns 404**, so the old connector stops working.
+   - German: `…/mcp/de` in the German teacher's Project.
+   - English (fr→en user): `…/mcp/en` in that user's Project.
+   - **Check on the first connect** that claude.ai accepts the OAuth resource `…/mcp` (the parent path) for a `…/mcp/<lang>` connector. If it doesn't: switch `src/index.ts` to role-based `authorizationServer.resources` (one resource per language).
+5. Second user: `npm run add-user -- them@example.com "Name"` (interactive password prompt; piped input doesn't work), then run the printed `wrangler d1 execute … --remote` command.
+6. German import: `npm run import:de -- <kuliko-dump.json> import/german-bulk.json`, review the warnings, send it through `bulk_import` on the German connector, then `scripts/data/german-21-nov.json` the same way.
+7. Smoke test per connector: `session_start` returns its own `server_version`; `list_decks`; one `get_due`.
