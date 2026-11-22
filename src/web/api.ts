@@ -8,7 +8,7 @@ import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
 // through a store, which scopes all queries by user_id.
-// Paths: /api/<lang>/... with lang ja, de or en; /api/... without a language is Japanese.
+// Paths: /api/<lang>/... with lang ja, de or en.
 // /api/me and /api/languages are language-neutral.
 
 const UI_LANGUAGES = ["ja", "de", "en"] as const;
@@ -133,13 +133,13 @@ export async function handleApi(
   if (m !== "GET" && request.headers.get("X-Requested-With") !== "flash")
     return err("Missing X-Requested-With header", 403);
 
-  const route = /^\/api(?:\/(ja|de|en))?(\/.*)$/.exec(url.pathname);
-  if (!route) return err("Not found", 404);
-  const lang = (route[1] ?? "ja") as UiLang;
-  const path = route[2]!;
   try {
-    if (m === "GET" && path === "/me") return json({ email: user.email, languages: UI_LANGUAGES });
-    if (m === "GET" && path === "/languages") return json(await languageCounts(env, user.userId));
+    if (m === "GET" && url.pathname === "/api/me") return json({ email: user.email, languages: UI_LANGUAGES });
+    if (m === "GET" && url.pathname === "/api/languages") return json(await languageCounts(env, user.userId));
+    const route = /^\/api\/(ja|de|en)(\/.*)$/.exec(url.pathname);
+    if (!route) return err("Not found: use /api/<language>/... (ja, de, en)", 404);
+    const lang = route[1] as UiLang;
+    const path = route[2]!;
     const api: Api = { request, env, user, path, q: url.searchParams, m };
     if (lang === "ja") return await handleJa(api);
     return await handleWord(
@@ -162,20 +162,30 @@ interface Api {
   m: string;
 }
 
-/** Notes and due cards per language, so the UI can offer only the languages in use. */
+/**
+ * Notes, due reviews and available new cards per language (the home page). The counts come
+ * from each store's getDue, so they match the review screen (held-back siblings excluded).
+ */
 async function languageCounts(env: Env, userId: string) {
   const rows = await env.DB.batch(
     UI_LANGUAGES.map((l) =>
-      env.DB.prepare(
-        `SELECT (SELECT COUNT(*) FROM ${TABLES[l].notes} WHERE user_id = ?1) AS notes,
-                (SELECT COUNT(*) FROM ${TABLES[l].cards} WHERE user_id = ?1 AND suspended = 0 AND due <= ?2) AS due`,
-      ).bind(userId, Date.now()),
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM ${TABLES[l].notes} WHERE user_id = ?`).bind(userId),
     ),
   );
-  return UI_LANGUAGES.map((language, i) => {
-    const r = (rows[i]?.results[0] ?? {}) as { notes?: number; due?: number };
-    return { language, notes: r.notes ?? 0, due: r.due ?? 0 };
-  });
+  return Promise.all(
+    UI_LANGUAGES.map(async (language, i) => {
+      const notes = (rows[i]?.results[0] as { n?: number } | undefined)?.n ?? 0;
+      if (!notes) return { language, notes, due_reviews: 0, new_cards: 0 };
+      const store =
+        language === "ja"
+          ? new Store(env.DB, userId)
+          : language === "de"
+            ? new StoreDe(env.DB, userId)
+            : new StoreEn(env.DB, userId);
+      const due = await store.getDue({ limit: 1 });
+      return { language, notes, due_reviews: due.due_review_cards, new_cards: due.new_cards_available };
+    }),
+  );
 }
 
 /** Routes shared by every language; null when the path isn't one of them. */

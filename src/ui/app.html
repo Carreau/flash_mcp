@@ -58,8 +58,24 @@ header.top {
   padding-top: max(4px, env(safe-area-inset-top));
 }
 .brand { font-weight: 700; letter-spacing: .02em; padding: 0 8px; }
-#langsel.running { display: none; }
-#langsel { min-height: 34px; padding: 4px 8px; border-radius: 99px; font-size: .85rem; font-weight: 600; margin-right: 4px; }
+.brand { color: var(--fg); display: flex; align-items: center; min-height: var(--tap); }
+.brand:hover { text-decoration: none; }
+.langchip { display: flex; align-items: center; min-height: 34px; padding: 0 12px; margin: 0 4px 0 2px; border-radius: 99px;
+  background: var(--new-bg); color: var(--accent); font-weight: 700; font-size: .85rem; white-space: nowrap; }
+.langchip:hover { text-decoration: none; }
+.langchip::before { content: "‹ "; opacity: .7; }
+/* Home: one card per language. */
+.langs { display: grid; gap: 12px; }
+.lang-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 14px; color: inherit; }
+.lang-card:hover { text-decoration: none; border-color: var(--accent); }
+.lang-card .nm { font-size: 1.35rem; font-weight: 700; }
+.lang-card .nm small { font-size: .85rem; font-weight: 400; color: var(--muted); margin-left: 8px; }
+.lang-card .counts { grid-column: 1; color: var(--muted); font-size: .9rem; }
+.lang-card .counts b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.lang-card .go { grid-column: 2; grid-row: 1 / span 2; min-width: 96px; min-height: 48px; display: flex; align-items: center; justify-content: center;
+  border-radius: 10px; background: var(--accent); color: var(--accent-fg); font-weight: 600; padding: 0 14px; }
+.lang-card .go.quiet { background: var(--soft); color: var(--fg); font-weight: 400; }
+.lang-card.empty { opacity: .8; }
 .parts { margin: 4px 0 0 28px; display: flex; flex-wrap: wrap; gap: 6px; font-size: .85rem; }
 .parts span { padding: 1px 8px; border-radius: 99px; }
 .parts .ok { background: var(--ok-bg); color: var(--ok); }
@@ -69,7 +85,7 @@ nav.tabs a, .gear { display: flex; align-items: center; justify-content: center;
 nav.tabs a { padding: 0 14px; }
 nav.tabs a.on, .gear.on { background: var(--soft); color: var(--fg); font-weight: 600; text-decoration: none; }
 .gear { font-size: 1.25rem; line-height: 1; min-width: var(--tap); }
-@media (max-width: 400px) { .brand { display: none; } }
+@media (max-width: 480px) { body.in-lang .brand { display: none; } }
 
 main {
   max-width: 860px; margin: 0 auto;
@@ -303,15 +319,15 @@ a.set-row:hover { text-decoration: none; }
 </head>
 <body>
 <header class="top">
-  <span class="brand">flash</span>
-  <select id="langsel" aria-label="Language" hidden></select>
+  <a class="brand" href="#/" title="All languages">flash</a>
+  <a class="langchip" id="langchip" href="#/" title="All languages" hidden></a>
   <nav class="tabs">
-    <a href="#/review" data-tab="review">Review</a>
-    <a href="#/cards" data-tab="cards">Cards</a>
-    <a href="#/stats" data-tab="stats">Stats</a>
+    <a data-tab="review" data-path="review">Review</a>
+    <a data-tab="cards" data-path="cards">Cards</a>
+    <a data-tab="stats" data-path="stats">Stats</a>
   </nav>
   <button type="button" id="stopbtn" hidden title="Stop this review (Esc)">Stop</button>
-  <a href="#/settings" class="gear" data-tab="settings" title="Settings" aria-label="Settings">⚙︎</a>
+  <a class="gear" data-tab="settings" data-path="settings" title="Settings" aria-label="Settings">⚙︎</a>
   <div id="prog"></div>
 </header>
 <main id="main"></main>
@@ -480,47 +496,28 @@ let me = null;
 const curDeck = () => store.get("deck." + LANG);
 let seq = 0; // render token; stale async renders bail out
 
-let languages = []; // [{language, notes, due}]
-/** Header switch: the languages with notes (and the current one); all of them are in Settings. */
-function drawLangSel() {
-  const sel = $("#langsel");
-  const used = Object.keys(LANGS).filter((l) => l === LANG || languages.some((x) => x.language === l && x.notes));
-  // Short codes keep the header fitting on a phone; full names are in Settings.
-  sel.replaceChildren(...used.map((l) => h("option", { value: l, title: LANGS[l].label }, l.toUpperCase())));
-  sel.value = LANG;
-  sel.hidden = used.length < 2;
-}
-async function setLang(l) {
-  if (!LANGS[l] || l === LANG) return;
-  LANG = l; store.set("lang", l);
+let languages = []; // [{language, notes, due_reviews, new_cards}] from /api/languages
+/** In-language link: href("cards") → "#/de/cards". */
+const href = (path) => `#/${LANG}/${path}`;
+let decksLang = null; // language the deck list was loaded for
+
+/** Switch the studied language (from the URL). Per-language state is dropped. */
+async function enterLang(l) {
+  LANG = l;
   document.documentElement.dataset.lang = l;
   R.loaded = false; R.fc = null; R.fcKey = null; R.seen.clear(); R.screen = "home";
   tagsCache = null; C.query = ""; C.tag = ""; C.type = "";
-  drawLangSel();
   await loadTopBar();
-  route();
 }
-$("#langsel").addEventListener("change", (e) => setLang(e.target.value));
 
-/** Pick the language: the stored one, else the one with most due cards, else most notes. */
-async function initLang() {
+async function loadLanguages() {
   try { languages = (await api("/api/languages")) || []; } catch { languages = []; }
-  // The deck choice used to be one key for Japanese.
-  if (store.get("deck") && !store.get("deck.ja")) { store.set("deck.ja", store.get("deck")); store.set("deck", ""); }
-  const saved = store.get("lang");
-  if (LANGS[saved]) LANG = saved;
-  else {
-    const best = [...languages].sort((a, b) => b.due - a.due || b.notes - a.notes)[0];
-    LANG = best && best.notes ? best.language : "ja";
-  }
-  document.documentElement.dataset.lang = LANG;
-  drawLangSel();
 }
 
 async function loadTopBar() {
-  api("/api/me").then((m) => (me = m)).catch(() => {});
   let ok = true;
   try { decks = (await api("/api/decks")) || []; } catch { decks = []; ok = false; }
+  decksLang = LANG;
   if (ok && curDeck() && !decks.some((d) => d.name === curDeck())) store.set("deck." + LANG, "");
 }
 
@@ -549,30 +546,82 @@ function rich(item, field, text, showAll) {
 const hasRuby = (item) => !!(item && item.ruby && Object.values(item.ruby).some((sp) => sp.some((x) => x.reading)));
 
 // ---------- router ----------
-function route() {
+// #/ → languages; #/<lang>/<tab>[/<id>] → that language (review, cards, cards/<id>, stats, feedback, settings);
+// #/settings → account settings.
+const hashParts = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+/** Current tab inside a language, or "" on the language-neutral pages. */
+const curTab = () => { const p = hashParts(); return LANGS[p[0]] ? p[1] || "review" : ""; };
+
+async function route() {
   const tok = ++seq;
-  const parts = (location.hash.replace(/^#\/?/, "") || "review").split("/");
-  const tab = parts[0];
-  document.querySelectorAll("[data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
+  const parts = hashParts();
+  const inLang = !!LANGS[parts[0]];
+  if (inLang && (parts[0] !== LANG || decksLang !== LANG)) {
+    await enterLang(parts[0]);
+    if (tok !== seq) return;
+  }
+  const tab = inLang ? parts[1] || "review" : parts[0] === "settings" ? "settings" : "";
+  syncNav(inLang, tab);
   main.replaceChildren();
   syncHeader();
-  if (tab === "cards" && parts[1]) {
+  if (!inLang) {
+    if (tab === "settings") return viewSettings(tok);
+    if (parts.length) history.replaceState(null, "", "#/");
+    return viewHome(tok);
+  }
+  if (tab === "cards" && parts[2]) {
     let id;
-    try { id = decodeURIComponent(parts[1]); } catch { location.hash = "#/cards"; return; }
+    try { id = decodeURIComponent(parts[2]); } catch { location.hash = href("cards"); return; }
     return viewDetail(tok, id);
   }
   if (tab === "cards") return viewCards(tok);
   if (tab === "stats") return viewStats(tok);
   if (tab === "settings") return viewSettings(tok);
   if (tab === "feedback") return viewFeedback(tok);
-  if (tab !== "review") {
-    history.replaceState(null, "", "#/review");
-    document.querySelectorAll("[data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === "review"));
-  }
+  if (tab !== "review") { history.replaceState(null, "", href("review")); syncNav(true, "review"); }
   return viewReview(tok);
 }
-window.addEventListener("hashchange", route);
-const curTab = () => (location.hash.replace(/^#\/?/, "") || "review").split("/")[0];
+window.addEventListener("hashchange", () => { route(); });
+
+/** Header: language chip and tabs only inside a language; the gear goes to that language's settings. */
+function syncNav(inLang, tab) {
+  document.body.classList.toggle("in-lang", inLang);
+  const chip = $("#langchip");
+  chip.hidden = !inLang;
+  chip.textContent = inLang ? L().name : "";
+  if (inLang) chip.setAttribute("lang", LANG);
+  $("nav.tabs").style.visibility = inLang ? "" : "hidden";
+  document.querySelectorAll("[data-path]").forEach((a) => {
+    a.href = inLang ? href(a.dataset.path) : "#/" + a.dataset.path;
+    a.classList.toggle("on", a.dataset.tab === tab);
+  });
+}
+
+// ---------- Home: languages ----------
+async function viewHome(tok) {
+  main.append(h("p", { class: "muted" }, "Loading…"));
+  await loadLanguages();
+  if (tok !== seq) return;
+  const by = Object.fromEntries(languages.map((x) => [x.language, x]));
+  const all = Object.keys(LANGS);
+  const card = (l) => {
+    const x = by[l] || { notes: 0, due_reviews: 0, new_cards: 0 };
+    const todo = x.due_reviews + x.new_cards;
+    const counts = x.notes
+      ? [h("b", null, x.due_reviews), " due · ", h("b", null, x.new_cards), " new · ", `${x.notes} note${x.notes === 1 ? "" : "s"}`]
+      : ["No cards yet. Add words with the ", h("code", null, "/mcp/" + l), " connector."];
+    return h("a", { class: "panel lang-card" + (x.notes ? "" : " empty"), href: `#/${l}/${x.notes ? "review" : "cards"}` },
+      h("div", { class: "nm", lang: l }, LANGS[l].name, h("small", { lang: "en" }, LANGS[l].label)),
+      h("div", { class: "counts" }, counts),
+      h("span", { class: "go" + (todo ? "" : " quiet") }, todo ? `Review ${todo}` : "Open"));
+  };
+  const used = all.filter((l) => by[l]?.notes);
+  const unused = all.filter((l) => !by[l]?.notes);
+  main.replaceChildren(
+    h("h2", null, "Languages"),
+    h("div", { class: "langs" }, (used.length ? used : all).map(card)),
+    ...(used.length && unused.length ? [h("h2", null, "Not started"), h("div", { class: "langs" }, unused.map(card))] : []));
+}
 
 // ---------- Review ----------
 const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
@@ -748,8 +797,6 @@ function drawSummary() {
 function syncHeader() {
   const run = curTab() === "review" && R.screen === "run";
   $("#stopbtn").hidden = !run;
-  // No language switch mid-session (it also keeps the header fitting on a phone).
-  $("#langsel").classList.toggle("running", run);
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
@@ -762,11 +809,11 @@ function topInfo() {
   const bar = h("div", { class: "rv-bar" },
     R.screen === "run" ? h("span", { class: "count", title: "Cards done / session size" }, `${Math.min(R.done + 1, R.target)} / ${R.target}`) : null,
     h("span", null, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new`),
-    R.pending ? h("a", { class: "hit", href: "#/feedback", title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
+    R.pending ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
     R.practice ? h("span", { class: "badge" }, R.record ? "practice · saved" : "practice · not saved") : null,
-    h("a", { class: "deckname", href: "#/settings", title: "Change deck and review settings" }, curDeck() || "All decks"));
+    h("a", { class: "deckname", href: href("settings"), title: "Change deck and review settings" }, curDeck() || "All decks"));
   const banner = R.unseen
-    ? h("a", { class: "banner", href: "#/feedback" }, `💬 ${R.unseen} new note${R.unseen === 1 ? "" : "s"} from your teacher`)
+    ? h("a", { class: "banner", href: href("feedback") }, `💬 ${R.unseen} new note${R.unseen === 1 ? "" : "s"} from your teacher`)
     : null;
   return banner ? [banner, bar] : [bar];
 }
@@ -919,7 +966,7 @@ function fullNote(item, p) {
   if (item.notes) dl.append(h("dt", null, "notes"), h("dd", { class: "pre" }, rich(item, "notes", item.notes, R.furiAll)));
   if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: LANG }, rich(item, "example", aa.example, R.furiAll)));
   return [dl.children.length ? h("div", { class: "fullnote" }, dl) : null,
-    h("div", { class: "editlink" }, h("a", { class: "hit", href: "#/cards/" + encodeURIComponent(item.note_id) }, "Edit note"))];
+    h("div", { class: "editlink" }, h("a", { class: "hit", href: href("cards/") + encodeURIComponent(item.note_id) }, "Edit note"))];
 }
 
 /** Send the current card's ratings. Returns true when saved (or nothing needed saving). */
@@ -994,7 +1041,7 @@ document.addEventListener("keydown", (e) => {
 async function viewSettings(tok) {
   let server = null;
   // Furigana settings are Japanese only.
-  if (LANG === "ja") { try { server = await api("/api/settings"); } catch {} }
+  if (LANG === "ja" && curTab()) { try { server = await api("/api/settings"); } catch {} }
   if (tok !== seq) return;
   const row = (label, hint, control, stack) => h("label", { class: "set-row" + (stack ? " stack" : "") }, h("span", { class: "lbl" }, label, hint ? h("small", null, hint) : null), control);
   const group = (title, ...rows) => h("section", { class: "set-group" }, h("h3", null, title), rows);
@@ -1009,12 +1056,7 @@ async function viewSettings(tok) {
     LANG === "ja" ? h("option", { value: "same_script" }, "One keyboard at a time") : null,
     h("option", { value: "single" }, "One card at a time"));
   modeSel.value = LANG !== "ja" && askMode() === "same_script" ? "grouped" : askMode();
-  const langSel = h("select", { onchange: (e) => setLang(e.target.value) },
-    Object.entries(LANGS).map(([k, v]) => {
-      const n = languages.find((x) => x.language === k);
-      return h("option", { value: k }, `${v.name} (${v.label})` + (n && n.notes ? ` · ${n.notes} note${n.notes === 1 ? "" : "s"}` : ""));
-    }));
-  langSel.value = LANG;
+  const inLang = !!curTab();
   const recordBox = h("input", { type: "checkbox", checked: R.record, disabled: !R.practice, onchange: (e) => {
     R.record = e.target.checked; store.set("practiceRecord", R.record ? "1" : "0"); reload(); } });
   const practiceBox = h("input", { type: "checkbox", checked: R.practice, onchange: (e) => {
@@ -1029,20 +1071,22 @@ async function viewSettings(tok) {
     } });
 
   main.replaceChildren(...[
-    group("Review",
-      row("Language", "What you are studying. Each language has its own decks.", langSel),
+    inLang ? group(`Review · ${L().label}`,
       row("Deck", null, deckSel),
       row("Questions", LANG === "ja" ? "How many answers one card asks for. “One keyboard at a time” never mixes Japanese and English."
-        : "How many answers one card asks for.", modeSel, true)),
-    group("Practice",
+        : "How many answers one card asks for.", modeSel, true)) : null,
+    inLang ? group("Practice",
       row("Practice ahead", "Also show cards that aren't due yet", practiceBox),
-      row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)),
-    LANG === "ja" ? group("Furigana",
+      row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)) : null,
+    inLang && LANG === "ja" ? group("Furigana",
       row("Hide a reading after", "Days of reliable reading (kanji → kana card) before its furigana is hidden. Shared with your teacher.",
         h("span", { class: "unit" }, days, "days"), true)) : null,
-    group("Teacher",
-      h("a", { class: "set-row", href: "#/feedback" }, h("span", { class: "lbl" }, "Feedback & answers to grade",
-        h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))),
+    inLang ? group("Teacher",
+      h("a", { class: "set-row", href: href("feedback") }, h("span", { class: "lbl" }, "Feedback & answers to grade",
+        h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))) : null,
+    group("Languages",
+      h("a", { class: "set-row", href: "#/" }, h("span", { class: "lbl" }, "All languages",
+        h("small", null, "Switch between the languages you study")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))),
     group("Account",
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Signed in", h("small", null, me?.email || "")),
         h("button", { type: "button", onclick: logout }, "Log out")))].filter(Boolean));
@@ -1063,13 +1107,13 @@ async function viewFeedback(tok) {
   const fbItems = (fb.items || []).map((x) => h("div", { class: "feed-item" },
     h("div", { class: "rv-meta" }, h("span", null, relTime(x.reviewed_at)), h("span", { class: "badge" }, x.rating),
       !x.seen ? h("span", { class: "badge" }, "new") : null,
-      h("a", { class: "push hit", href: "#/cards/" + encodeURIComponent(x.note_id) }, "card")),
+      h("a", { class: "push hit", href: href("cards/") + encodeURIComponent(x.note_id) }, "card")),
     faceLine(x.faces),
     x.answer ? h("div", { class: "small muted" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer)) : null,
     h("div", { class: "teacher" }, h("div", { class: "pre", lang: isJaText(x.feedback) ? "ja" : null }, x.feedback))));
   const pendItems = (pend.items || []).map((x) => h("div", { class: "feed-item" },
     h("div", { class: "rv-meta" }, h("span", null, relTime(x.answered_at)), h("span", null, x.deck),
-      h("a", { class: "push hit", href: "#/cards/" + encodeURIComponent(x.note_id) }, "card")),
+      h("a", { class: "push hit", href: href("cards/") + encodeURIComponent(x.note_id) }, "card")),
     faceLine({ ...x.faces, type: x.type }, x),
     h("div", { class: "small" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer || "(blank)"))));
   main.replaceChildren(
@@ -1108,7 +1152,7 @@ function noteRow(n) {
         h("span", { class: "mean", lang: L().meaning }, n.meaning || ""))
     : h("div", { class: "line" }, n.kanji ? h("span", { class: "k", lang: "ja" }, n.kanji) : null,
         h("span", { lang: "ja", class: n.kanji ? null : "k" }, n.kana || ""), h("span", { class: "mean" }, n.meaning || ""));
-  return h("a", { class: "row", href: "#/cards/" + encodeURIComponent(n.note_id) }, line,
+  return h("a", { class: "row", href: href("cards/") + encodeURIComponent(n.note_id) }, line,
     h("div", { class: "chips" }, (n.tags || []).map((t) => h("span", { class: "tag" }, "#" + t)),
       (n.cards || []).map(chip)));
 }
@@ -1155,7 +1199,7 @@ async function viewCards(tok) {
 async function viewDetail(tok, id) {
   main.append(h("p", { class: "muted" }, "Loading…"));
   let note;
-  try { note = await api("/api/notes/" + encodeURIComponent(id)); } catch { if (tok === seq) main.replaceChildren(h("p", null, h("a", { href: "#/cards" }, "← Back to cards"))); return; }
+  try { note = await api("/api/notes/" + encodeURIComponent(id)); } catch { if (tok === seq) main.replaceChildren(h("p", null, h("a", { href: href("cards") }, "← Back to cards"))); return; }
   if (tok !== seq) return;
   drawDetail(note);
 }
@@ -1235,10 +1279,10 @@ function drawDetail(note) {
     ? h("p", { class: "banner" }, `${note.waiting_for_grading.length} answer(s) waiting for your teacher`) : null;
   main.replaceChildren(...[
     h("div", { class: "detail-top" },
-      h("a", { href: "#/cards" }, "← Cards"),
+      h("a", { href: href("cards") }, "← Cards"),
       h("button", { class: "danger", onclick: async () => {
         if (!confirm("Delete this note and all its cards and history?")) return;
-        try { await api("/api/notes/" + encodeURIComponent(note.note_id), "DELETE"); toast("Deleted", false); location.hash = "#/cards"; } catch {}
+        try { await api("/api/notes/" + encodeURIComponent(note.note_id), "DELETE"); toast("Deleted", false); location.hash = href("cards"); } catch {}
       } }, "Delete")),
     waiting,
     h("h2", null, isWord ? "Word" : "Basic note"), form,
@@ -1287,7 +1331,7 @@ async function viewStats(tok) {
       : Array.isArray(per)
       ? per.map((x) => [x.direction, x.lapses])
       : per && typeof per === "object" ? Object.entries(per).map(([d, v]) => [d, typeof v === "object" && v ? v.lapses : v]) : [];
-    return [h("a", { class: "hit", href: "#/cards/" + encodeURIComponent(n.note_id), lang: LANG === "ja" ? langFor("kanji", label) : LANG }, label),
+    return [h("a", { class: "hit", href: href("cards/") + encodeURIComponent(n.note_id), lang: LANG === "ja" ? langFor("kanji", label) : LANG }, label),
       LANG === "ja" ? h("span", { lang: "ja" }, n.kanji ? n.kana || "" : "") : h("span", { class: "muted" }, n.pos || ""),
       h("span", { class: "muted", lang: LANG === "ja" ? null : L().meaning }, n.meaning || ""),
       n.lapses ?? 0, h("span", { class: "chips", style: "margin:0" }, perList.filter(([, v]) => v).map(([d, v]) =>
@@ -1304,7 +1348,11 @@ async function viewStats(tok) {
 }
 
 // ---------- boot ----------
-initLang().then(loadTopBar).finally(() => { if (!location.hash) history.replaceState(null, "", "#/review"); route(); });
+// The deck choice used to be one key for Japanese; the last language is now in the URL.
+if (store.get("deck") && !store.get("deck.ja")) { store.set("deck.ja", store.get("deck")); store.set("deck", ""); }
+store.set("lang", "");
+api("/api/me").then((m) => (me = m)).catch(() => {});
+route();
 </script>
 </body>
 </html>
