@@ -95,6 +95,11 @@ export const authHandler = {
           metadata: { email },
           scope: approved.request.scope,
           props: { userId: login.userId },
+          // claude.ai uses one client id and redirect URL for every connector, and our ja/de/en
+          // connectors share the /mcp resource: revoking "existing grants" on sign-in would sign
+          // the learner out of the other language connectors. Old grants expire on their own
+          // (refreshTokenIdleTTL).
+          revokeExistingGrants: false,
         });
         approved.headers.set("Location", redirectTo);
         return new Response(null, { status: 302, headers: approved.headers });

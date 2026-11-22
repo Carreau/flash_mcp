@@ -266,6 +266,55 @@ describe("oauth + mcp end to end", () => {
     expect(del.data.deleted[0]).toMatchObject({ kanji: "猫", reviews: 1 });
   });
 
+  it("signing in on a second connector keeps the first one signed in", async () => {
+    const reg = await call("/oauth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "Claude", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" }),
+    });
+    const { client_id } = await reg.json<{ client_id: string }>();
+    const signIn = async () => {
+      const verifier = crypto.randomUUID() + crypto.randomUUID();
+      const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+      const a = await startAuthorize(client_id, challenge);
+      const ok = await postLogin(a.handle, a.cookie, "me@example.com", "correct horse");
+      const code = new URL(ok.headers.get("Location")!).searchParams.get("code")!;
+      const tok = await call("/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: REDIRECT,
+          client_id,
+          code_verifier: verifier,
+          resource: `${BASE}/mcp`,
+        }),
+      });
+      return tok.json<{ access_token: string; refresh_token: string }>();
+    };
+    const ja = await signIn(); // e.g. the Japanese connector
+    await signIn(); // then the German one, same claude.ai client
+    const list = await call("/mcp/ja", {
+      method: "POST",
+      headers: {
+        Host: "localhost",
+        Authorization: `Bearer ${ja.access_token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(list.status).toBe(200);
+    const refreshed = await call("/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: ja.refresh_token, client_id }),
+    });
+    expect(refreshed.status).toBe(200);
+  });
+
   it("serves the German tools on /mcp/de with the same token", async () => {
     const list = await mcp("tools/list", {}, "/mcp/de");
     const tools = list.result.tools as { name: string; description: string; inputSchema: unknown }[];
