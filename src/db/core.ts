@@ -901,9 +901,27 @@ export class StoreCore<
    * review doesn't undo it. later/sooner: at most once per card per day.
    */
   async nudgeCards(items: NudgeInput[], opts: { tz?: string } = {}) {
-    if (!items.length || items.length > 200) throw new UserError("Give 1 to 200 cards");
+    if (!items.length) throw new UserError("Give 1 to 200 cards");
     const now = this.clock();
-    const tz = this.tz(opts.tz);
+    const w = this.writes(now);
+    const out = await this.planNudges(w, items, now, this.tz(opts.tz));
+    await this.commit(w);
+    return out;
+  }
+
+  /**
+   * nudge_cards without the commit (session_end adds nudges to its own batch).
+   * `skip`: cards rated in the same batch (their review wins; the nudge is reported as skipped).
+   */
+  protected async planNudges(
+    w: Writes<NI, NU>,
+    items: NudgeInput[],
+    now: number,
+    tz: string,
+    skip: ReadonlySet<string> = new Set(),
+  ) {
+    if (items.length > 200) throw new UserError("At most 200 nudges per call");
+    if (!items.length) return [];
     const ids = items.map((i) => i.card_id);
     if (new Set(ids).size !== ids.length) throw new UserError("A card is listed twice");
     const cards = await this.cardsByIds(ids);
@@ -924,19 +942,19 @@ export class StoreCore<
       stability_days: Math.round(s.stability * 10) / 10,
       suspended: !!suspended,
     });
-    const w = this.writes(now);
-    const out = items.map((it) => {
+    return items.map((it) => {
       const card = byId.get(it.card_id)!;
       const before = pickState(card);
       const base = { card_id: card.id, direction: card.direction, action: it.action };
-      const skip = (why: string) => ({ ...base, skipped: why });
+      const skipped = (why: string) => ({ ...base, skipped: why });
+      if (skip.has(card.id)) return skipped("rated in this session_end: the review counts, not the nudge");
       let after: SchedState | null = null;
       let suspended = card.suspended;
       let weight: number | null = null;
       switch (it.action) {
         case "later": {
-          if (card.state === 0) return skip("new card: nothing to push back (rate it, or use set_schedule)");
-          if (nudgedToday.has(card.id)) return skip("already nudged later/sooner in the last 24 h");
+          if (card.state === 0) return skipped("new card: nothing to push back (rate it, or use set_schedule)");
+          if (nudgedToday.has(card.id)) return skipped("already nudged later/sooner in the last 24 h");
           weight = Math.min(1, Math.max(0, it.weight ?? 0.5));
           // Part of what a "good" review now would give: stability and interval scale by weight,
           // difficulty stays; never earlier than the current due date.
@@ -954,7 +972,7 @@ export class StoreCore<
           break;
         }
         case "sooner":
-          if (nudgedToday.has(card.id)) return skip("already nudged later/sooner in the last 24 h");
+          if (nudgedToday.has(card.id)) return skipped("already nudged later/sooner in the last 24 h");
           // Due now, no lapse: the next real review decides.
           after = { ...before, due: Math.min(before.due, now) };
           break;
@@ -1004,8 +1022,6 @@ export class StoreCore<
       );
       return { ...base, ...res, ...(weight != null ? { weight } : {}) };
     });
-    await this.commit(w);
-    return out;
   }
 
   // ---------- due cards ----------
@@ -1232,7 +1248,102 @@ export class StoreCore<
         ...(l != null ? [l] : []),
       )
       .run();
-    return { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons: await this.recentLessons(3) };
+    return {
+      sessionId,
+      since,
+      sinceSource,
+      openSessions,
+      recentlyClosed,
+      recentLessons: await this.recentLessons(3),
+      patterns: await this.errorPatterns(since, now),
+    };
+  }
+
+  /**
+   * Recurring mistakes over the last `days` (and since `since`), for the lesson brief:
+   * per direction (reviews, again, hard, fail share), per answer part where the language
+   * logs parts (de: article/plural, en: past/participle) with the notes most often wrong,
+   * and the teacher's nudges. Scheduling reviews only; all decks of the language.
+   */
+  protected async errorPatterns(since: number, now: number, days = 30) {
+    const t = this.t;
+    const from = now - days * DAY;
+    const { results: dirs } = await this.db
+      .prepare(
+        `SELECT c.direction, COUNT(*) AS reviews, SUM(r.rating = 1) AS again, SUM(r.rating = 2) AS hard,
+           SUM(r.reviewed_at >= ?3) AS reviews_since, SUM(r.rating = 1 AND r.reviewed_at >= ?3) AS again_since
+         FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
+         WHERE r.user_id = ?1 AND r.affects_schedule = 1 AND r.reviewed_at >= ?2
+         GROUP BY c.direction ORDER BY (SUM(r.rating <= 2) * 1.0 / COUNT(*)) DESC`,
+      )
+      .bind(this.userId, from, since)
+      .all<{
+        direction: D;
+        reviews: number;
+        again: number;
+        hard: number;
+        reviews_since: number;
+        again_since: number;
+      }>();
+    const byDirection = dirs.map((d) => ({
+      direction: d.direction,
+      reviews: d.reviews,
+      again: d.again,
+      hard: d.hard,
+      fail_share: round2((d.again + d.hard) / d.reviews),
+      ...(d.reviews_since ? { since_last: { reviews: d.reviews_since, again: d.again_since } } : {}),
+    }));
+    let parts: {
+      part: string;
+      graded: number;
+      wrong: number;
+      wrong_since: number;
+      notes: Record<string, unknown>[];
+    }[] = [];
+    if (this.schema.reviewParts) {
+      const { results: totals } = await this.db
+        .prepare(
+          `SELECT j.key AS part, COUNT(*) AS graded, SUM(j.value = 0) AS wrong, SUM(j.value = 0 AND r.reviewed_at >= ?3) AS wrong_since
+           FROM ${t.reviewLog} r, json_each(r.parts) j
+           WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.parts IS NOT NULL
+           GROUP BY j.key ORDER BY wrong DESC`,
+        )
+        .bind(this.userId, from, since)
+        .all<{ part: string; graded: number; wrong: number; wrong_since: number }>();
+      const { results: worst } = await this.db
+        .prepare(
+          `SELECT j.key AS part, n.id AS note_id, n.type, ${this.summarySql}, COUNT(*) AS wrong
+           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id JOIN ${t.notes} n ON n.id = c.note_id, json_each(r.parts) j
+           WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.parts IS NOT NULL AND j.value = 0
+           GROUP BY j.key, n.id ORDER BY wrong DESC LIMIT 60`,
+        )
+        .bind(this.userId, from)
+        .all<Record<string, unknown> & { part: string; note_id: string; type: string; wrong: number }>();
+      parts = totals
+        .filter((p) => p.wrong > 0)
+        .map((p) => ({
+          ...p,
+          notes: worst
+            .filter((w) => w.part === p.part)
+            .slice(0, 5)
+            .map((w) => {
+              const [faces] = this.splitSummary(w);
+              return { note_id: w.note_id, ...faces, wrong: w.wrong };
+            }),
+        }));
+    }
+    const { results: nudges } = await this.db
+      .prepare(
+        `SELECT action, COUNT(*) AS n FROM card_nudges WHERE user_id = ? AND language = ? AND created_at >= ? GROUP BY action`,
+      )
+      .bind(this.userId, this.schema.language, from)
+      .all<{ action: string; n: number }>();
+    return {
+      window_days: days,
+      by_direction: byDirection,
+      ...(parts.length ? { parts } : {}),
+      ...(nudges.length ? { nudges: Object.fromEntries(nudges.map((x) => [x.action, x.n])) } : {}),
+    };
   }
 
   /**

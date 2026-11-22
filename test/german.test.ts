@@ -239,3 +239,17 @@ describe("German connector instructions", async () => {
     expect(INSTRUCTIONS_DE.length).toBeLessThan(5000);
   });
 });
+
+describe("lesson brief", () => {
+  it("session_start lists recurring part mistakes with the notes behind them", async () => {
+    const [k] = await de.addWords("German", [{ lemma: "Zeitung", article: "die", meaning: "newspaper" }]);
+    const card = (await de.getNote(k!.note_id!)).cards.find((c) => c.direction === "meaning>de")!;
+    await de.rate([{ card_id: card.card_id, rating: "hard", parts: { article: false, word: true } }]);
+    now += HOUR;
+    await de.rate([{ card_id: card.card_id, rating: "hard", parts: { article: false, word: true } }]);
+    const s = await de.sessionStart({ include_due: false });
+    expect(s.patterns.by_direction[0]).toMatchObject({ direction: "meaning>de", reviews: 2, hard: 2, fail_share: 1 });
+    expect(s.patterns.parts?.[0]).toMatchObject({ part: "article", graded: 2, wrong: 2 });
+    expect(s.patterns.parts?.[0]?.notes[0]).toMatchObject({ lemma: "Zeitung", article: "die", wrong: 2 });
+  });
+});

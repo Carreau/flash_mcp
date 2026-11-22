@@ -3005,6 +3005,66 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
   ],
   "now": "2026-11-20T13:00:00.000Z",
   "open_sessions": [],
+  "patterns": {
+    "by_direction": [
+      {
+        "again": 1,
+        "direction": "meaning>kana",
+        "fail_share": 1,
+        "hard": 0,
+        "reviews": 1,
+        "since_last": {
+          "again": 1,
+          "reviews": 1,
+        },
+      },
+      {
+        "again": 1,
+        "direction": "front>back",
+        "fail_share": 1,
+        "hard": 0,
+        "reviews": 1,
+        "since_last": {
+          "again": 1,
+          "reviews": 1,
+        },
+      },
+      {
+        "again": 0,
+        "direction": "kanji>meaning",
+        "fail_share": 0.5,
+        "hard": 1,
+        "reviews": 2,
+        "since_last": {
+          "again": 0,
+          "reviews": 1,
+        },
+      },
+      {
+        "again": 1,
+        "direction": "kana>meaning",
+        "fail_share": 0.5,
+        "hard": 0,
+        "reviews": 2,
+        "since_last": {
+          "again": 1,
+          "reviews": 2,
+        },
+      },
+      {
+        "again": 0,
+        "direction": "kanji>kana",
+        "fail_share": 0,
+        "hard": 0,
+        "reviews": 2,
+        "since_last": {
+          "again": 0,
+          "reviews": 1,
+        },
+      },
+    ],
+    "window_days": 30,
+  },
   "pending_grading": 0,
   "recent_lessons": [
     {
@@ -3296,6 +3356,22 @@ exports[`golden: sessions > session_start 1`] = `
   },
   "now": "2026-11-20T10:00:00.000Z",
   "open_sessions": [],
+  "patterns": {
+    "by_direction": [
+      {
+        "again": 0,
+        "direction": "kanji>kana",
+        "fail_share": 0,
+        "hard": 0,
+        "reviews": 1,
+        "since_last": {
+          "again": 0,
+          "reviews": 1,
+        },
+      },
+    ],
+    "window_days": 30,
+  },
   "pending_grading": 0,
   "recent_lessons": [],
   "recently_closed_sessions": [],

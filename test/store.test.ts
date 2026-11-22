@@ -332,3 +332,30 @@ describe("lesson notes", () => {
     expect(s3.recent_lessons).toHaveLength(2);
   });
 });
+
+describe("session_end nudges", () => {
+  it("applies nudges in the same batch, skipping cards rated in it", async () => {
+    await store.addWords("Japanese", [
+      { kanji: "駅", kana: "えき", meaning: "station" },
+      { kanji: "電車", kana: "でんしゃ", meaning: "train" },
+    ]);
+    const [eki] = await store.searchNotes({ query: "駅" });
+    const [densha] = await store.searchNotes({ query: "電車" });
+    const ekiCard = eki!.cards.find((c) => c.direction === "kanji>kana")!.card_id;
+    const denshaCard = densha!.cards.find((c) => c.direction === "kanji>kana")!.card_id;
+    await store.rate([{ card_id: denshaCard, rating: "good" }]);
+    now += 2 * 86_400_000;
+    const s = await store.sessionStart({ include_due: false });
+    const out = (await store.sessionEnd(s.session_id, {
+      reviews: [{ card_id: ekiCard, rating: "good" }],
+      nudges: [
+        { card_id: ekiCard, action: "sooner" },
+        { card_id: denshaCard, action: "sooner", reason: "said でんき" },
+      ],
+    })) as any;
+    expect(out.nudges[0].skipped).toMatch(/rated in this session_end/);
+    expect(Date.parse(out.nudges[1].after.due)).toBeLessThanOrEqual(now);
+    const hist = await store.noteHistory(densha!.note_id);
+    expect(hist.nudges).toMatchObject([{ action: "sooner", reason: "said でんき" }]);
+  });
+});

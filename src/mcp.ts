@@ -215,8 +215,23 @@ export function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unkn
   };
 }
 
+const nudgeItem = z.object({
+  card_id: z.string(),
+  action: z.enum(["later", "sooner", "due", "reset", "suspend", "unsuspend"]),
+  weight: z.number().min(0).max(1).optional().describe("later only (default 0.5)"),
+  due: z.string().optional().describe("due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'"),
+  reason: z.string().max(500).optional().describe("Short reason, kept in the nudge log"),
+});
+
 /** session_end fields for the teacher's own memory (every language). */
 export const lessonFields = {
+  nudges: z
+    .array(nudgeItem)
+    .max(200)
+    .optional()
+    .describe(
+      "Nudges applied in the same batch (like nudge_cards): words used well (later) or badly (sooner) in sentences or conversation. Skipped for cards rated in this call.",
+    ),
   lesson_note: z
     .string()
     .max(4000)
@@ -231,7 +246,8 @@ export const lessonFields = {
     .describe("What the next lesson should do (words or patterns to reinforce, what to introduce)."),
 };
 export const RECENT_LESSONS_NOTE =
-  "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts.";
+  "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
+  "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson.";
 
 /** nudge_cards: the same tool in every language's server (the store core implements it). */
 export function registerNudgeTool(
@@ -249,18 +265,7 @@ export function registerNudgeTool(
         "later/sooner apply at most once per card per 24 h (else skipped). Each nudge is logged with its reason and shown in note_history. " +
         "Returns before/after (state, due, stability_days, suspended) per card. Find card_ids with lookup or search_notes.",
       inputSchema: z.object({
-        cards: z
-          .array(
-            z.object({
-              card_id: z.string(),
-              action: z.enum(["later", "sooner", "due", "reset", "suspend", "unsuspend"]),
-              weight: z.number().min(0).max(1).optional().describe("later only (default 0.5)"),
-              due: z.string().optional().describe("due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'"),
-              reason: z.string().max(500).optional().describe("Short reason, kept in the nudge log"),
-            }),
-          )
-          .min(1)
-          .max(200),
+        cards: z.array(nudgeItem).min(1).max(200),
         tz: tzSchema(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

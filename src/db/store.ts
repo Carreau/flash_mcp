@@ -55,6 +55,7 @@ import {
   parseJson,
   round2,
   uniqueMessage as coreUniqueMessage,
+  type NudgeInput,
 } from "./core";
 import { JA_SCHEMA } from "./schema";
 import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from "./writes";
@@ -1673,10 +1674,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
 
-    const { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons } = await this.openSession(
-      { since: opts.since, tz, kind: opts.kind, decks: wanted },
-      now,
-    );
+    const { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons, patterns } =
+      await this.openSession({ since: opts.since, tz, kind: opts.kind, decks: wanted }, now);
     const perDeck = await this.deckOverview(decks, since, now, DEFAULT_WORD_DIRECTIONS);
 
     const includeDue = opts.include_due ?? true;
@@ -1693,6 +1692,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       open_sessions: openSessions,
       recently_closed_sessions: recentlyClosed,
       recent_lessons: recentLessons,
+      patterns,
       pending_grading: perDeck.reduce((a, d) => a + d.pending_grading, 0),
       decks: perDeck,
       ...(due ? { due } : {}),
@@ -1711,6 +1711,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   async sessionEnd(
     sessionId: string,
     input: {
+      /** Nudges applied in the same batch (see nudge_cards). */
+      nudges?: NudgeInput[];
       /** The teacher's notes for the next lessons (see LessonInput). */
       lesson_note?: string | null;
       next_steps?: string | null;
@@ -2084,10 +2086,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       graded_pending: entries.filter((e) => e.graded).length,
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
+    // Nudges go in the same batch; a card rated above keeps its review instead.
+    const nudged = await this.planNudges(w, input.nudges ?? [], now, tz, new Set(entries.map((e) => e.card.id)));
+    if (nudged.length) (summary as Record<string, unknown>).nudges = nudged.filter((n) => !("skipped" in n)).length;
     this.closeSession(w, session, summary, requestHash, now, input);
     await this.commit(w);
 
     return {
+      ...(nudged.length ? { nudges: nudged } : {}),
       session_id: sessionId,
       started_at: iso(session.started_at),
       ended_at: iso(now),
