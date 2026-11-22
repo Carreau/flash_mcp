@@ -759,6 +759,6 @@ describe("unclosed sessions", () => {
     expect(res.summary).toMatchObject({ appended: true, reviews_applied: 1 });
     expect(await count(`SELECT COUNT(*) AS n FROM review_log WHERE session_id = ?`, a.session_id)).toBe(2);
     const s2 = await store.sessionStart({ include_due: false });
-    expect(s2.recently_closed_sessions[0]).toMatchObject({ session_id: a.session_id, ended_by: "session_end" });
+    expect(s2.recent_lessons[0]).toMatchObject({ session_id: a.session_id, ended_by: "session_end" });
   });
 });

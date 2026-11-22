@@ -196,6 +196,7 @@ describe("oauth + mcp end to end", () => {
       "note_history",
       "nudge_cards",
       "rate",
+      "regrade_reviews",
       "search_notes",
       "session_end",
       "session_start",

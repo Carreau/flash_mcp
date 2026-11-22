@@ -1675,6 +1675,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     include_due?: boolean;
     due_limit?: number;
     ask_mode?: AskMode;
+    compact?: boolean;
+    include_held_cards?: boolean;
   }) {
     const now = this.clock();
     const tz = this.tz(opts.tz);
@@ -1683,29 +1685,30 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
 
-    const { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons, patterns } =
-      await this.openSession({ since: opts.since, tz, kind: opts.kind, decks: wanted }, now);
+    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns } = await this.openSession(
+      { since: opts.since, tz, kind: opts.kind, decks: wanted },
+      now,
+    );
     const perDeck = await this.deckOverview(decks, since, now, DEFAULT_WORD_DIRECTIONS);
-
-    const includeDue = opts.include_due ?? true;
+    const includeDue = !opts.compact && (opts.include_due ?? true);
     const due = includeDue
       ? await this.getDue({ decks: decks.map((d) => d.name), limit: opts.due_limit ?? 20, ask_mode: opts.ask_mode })
       : null;
-    return {
-      session_id: sessionId,
-      now: iso(now),
+    return this.sessionBrief({
+      sessionId,
+      now,
       tz,
-      since: iso(since),
-      since_source: sinceSource,
-      ...(unknown.length ? { unknown_decks: unknown } : {}),
-      open_sessions: openSessions,
-      recently_closed_sessions: recentlyClosed,
-      recent_lessons: recentLessons,
+      since,
+      sinceSource,
+      unknown,
+      openSessions,
+      recentLessons,
       patterns,
-      pending_grading: perDeck.reduce((a, d) => a + d.pending_grading, 0),
-      decks: perDeck,
-      ...(due ? { due } : {}),
-    };
+      perDeck,
+      due,
+      compact: opts.compact,
+      includeHeldCards: opts.include_held_cards,
+    });
   }
 
   /**
@@ -1814,7 +1817,6 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       if (!n) throw new UserError(`${what}: no deck given (set deck on the entry or session_end.deck)`);
       return deckFor(n);
     };
-    const wordItems = words.map((x, i) => ({ ...x, deck: needDeck(x.deckName, `add_words[${i}]`) }));
     const basicItems = basics.map((x, i) => ({ ...x, deck: needDeck(x.deckName, `add_basic[${i}]`) }));
 
     const kanaKeys = lookupKeys([...parsedReviews.map((p) => p.r.kana), ...addWords.map((x) => x.kana)]);
@@ -1893,6 +1895,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       createdNotes.push({ note_id: row.id, deck: p.deck.name, via, ...faceFields(row), cards: [...p.cardIds.keys()] });
     };
     const onConflict = input.on_conflict ?? "skip";
+    // A word that already exists keeps its note's deck; a deck is only required to create one.
+    const existingDeck = (key: string) =>
+      [...notes.values()].find((n) => n.type === "word" && wordKey(n.kanji, n.kana) === key)?.deck_name ?? null;
+    const wordItems = words.map((x, i) => ({
+      ...x,
+      deck: needDeck(x.deckName ?? (defaultDeckName ? null : existingDeck(x.key)), `add_words[${i}]`),
+    }));
     const merge = onConflict === "merge" ? await this.mergeContext(wordItems.map((x) => x.kana)) : undefined;
     const wordsOut = this.planWords(w, wordItems, this.existingWordsFrom(notes.values()), onConflict, merge);
     wordsOut.forEach((o) => o.planned && registerPlanned(o.planned, "add_words"));

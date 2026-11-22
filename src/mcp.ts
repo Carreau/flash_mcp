@@ -249,6 +249,41 @@ export const RECENT_LESSONS_NOTE =
   "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
   "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson.";
 
+/** regrade_reviews: correct earlier ratings (every language). */
+export function registerRegradeTool(
+  server: McpServer,
+  store: {
+    regradeReviews: (
+      items: { review_id: string; rating: "again" | "hard" | "good" | "easy"; reason?: string | null }[],
+    ) => Promise<unknown>;
+  },
+) {
+  server.registerTool(
+    "regrade_reviews",
+    {
+      description:
+        "Correct earlier reviews, e.g. a right answer the phone UI rated again. Give review_id (from note_history) and the corrected rating. " +
+        "The old review stays in note_history with superseded_by; a new review with the same time, answer and source replaces it, and the card's schedule is replayed (lapses and struggled lists follow). " +
+        "reason becomes the review's feedback, shown to the learner (keep it short and kind).",
+      inputSchema: z.object({
+        reviews: z
+          .array(
+            z.object({
+              review_id: z.string(),
+              rating: z.enum(["again", "hard", "good", "easy"]),
+              reason: z.string().max(500).optional(),
+            }),
+          )
+          .min(1)
+          .max(100),
+        tz: tzSchema(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    wrap(async (a) => store.regradeReviews(a.reviews)),
+  );
+}
+
 /** lesson_history: the same tool in every language's server. */
 export function registerLessonHistoryTool(
   server: McpServer,
@@ -359,7 +394,6 @@ function registerTools(server: McpServer, store: Store): void {
         "Counts: decks[].due.due_reviews = available_now + held_back (cards held back for a few hours because a sibling direction was just reviewed). " +
         "server_version / tools_hash: compare with earlier calls in this conversation (see instructions). " +
         "open_sessions: sessions younger than 12 h that were never closed (session_id, started_at, age_hours, kind): close them with session_end (pass their reviews) or ignore them; older unclosed sessions are auto-closed here (closed at their last logged review) and a later session_end on one is still accepted. " +
-        "recently_closed_sessions: sessions closed in the last 24 h with ended_by (session_end | auto) and ended_reason. " +
         "pending_grading (total and per deck): answers the learner typed in the UI with 'Grade later'; read them with get_pending_grading and grade them. Cards waiting for grading are not counted as due.",
       inputSchema: z.object({
         decks: z.array(short()).max(50).optional().describe("Deck names; all decks when omitted"),
@@ -372,6 +406,13 @@ function registerTools(server: McpServer, store: Store): void {
           .optional()
           .describe("Override the 'since last time' window start (ISO, or local 'YYYY-MM-DD HH:mm')"),
         include_due: z.boolean().optional().describe("Include due prompts (default true)"),
+        compact: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only counts, struggled_since (with failed answers), pending_grading, patterns and recent_lessons; no prompts (e.g. the start of a voice lesson)",
+          ),
+        include_held_cards: z.boolean().optional().describe("List the held-back cards (default: counts only)"),
         due_limit: z.number().int().min(1).max(100).optional().describe("Max notes in the due list (default 20)"),
         ask_mode: askMode,
         tz: tzSchema(),
@@ -623,7 +664,7 @@ function registerTools(server: McpServer, store: Store): void {
     "update_note",
     {
       description:
-        "Edit a note. Changing faces updates its cards: adding kanji to a kana-only word creates the kanji cards; removing a face suspends the cards that need it (history is kept). " +
+        "Edit a note. Changing faces updates its cards: adding kanji to a kana-only word creates kanji cards only for directions that are switched on (new kana-only words have none, so the kanji is just shown and accepted in answers; switch reading cards on with set_directions); removing a face suspends the cards that need it (history is kept). " +
         "tags are MERGED into the existing tags; use replace_tags: true to replace them, remove_tags to remove some. trap is shown after the answer. " +
         "enabled_directions lists directions with an active card; switched-on directions needing a missing face are in waiting_for_face. " +
         furiganaNote,
@@ -841,6 +882,7 @@ function registerTools(server: McpServer, store: Store): void {
 
   registerNudgeTool(server, store);
   registerLessonHistoryTool(server, store);
+  registerRegradeTool(server, store);
 
   server.registerTool(
     "settings",

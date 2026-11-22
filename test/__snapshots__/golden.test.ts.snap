@@ -2909,6 +2909,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
         {
           "directions": "front>back (lapses 0, stability 0.2d)",
           "front": "It rains today",
+          "in_struggled_since": true,
           "lapses": 0,
           "min_stability_days": 0.21,
           "note_id": "<id:3>",
@@ -2916,6 +2917,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
         },
         {
           "directions": "meaning>kana (lapses 0, stability 0.2d); kanji>kana (lapses 0, stability 2.3d)",
+          "in_struggled_since": true,
           "kana": "ねこ",
           "kanji": "猫",
           "lapses": 0,
@@ -2926,6 +2928,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
         },
         {
           "directions": "kanji>meaning (lapses 0, stability 1.3d)",
+          "in_struggled_since": true,
           "kana": "かみ",
           "kanji": "髪",
           "lapses": 0,
@@ -2936,6 +2939,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
         },
         {
           "directions": "kana>meaning (lapses 0, stability 0.2d)",
+          "in_struggled_since": true,
           "kana": "さとう",
           "kanji": null,
           "lapses": 0,
@@ -2957,6 +2961,11 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
           "front": "It rains today",
           "hard": 0,
           "lapses": 0,
+          "last_failed": {
+            "answer": null,
+            "rating": "again",
+            "source": "lesson",
+          },
           "last_failed_at": "2026-11-20T11:00:00.000Z",
           "latest_rating": "again",
           "next_due": "2026-11-20T11:01:00.000Z",
@@ -2971,6 +2980,11 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
           "kana": "ねこ",
           "kanji": "猫",
           "lapses": 0,
+          "last_failed": {
+            "answer": null,
+            "rating": "again",
+            "source": "lesson",
+          },
           "last_failed_at": "2026-11-20T11:00:00.000Z",
           "latest_rating": "again",
           "meaning": "cat",
@@ -2986,6 +3000,11 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
           "kana": "かみ",
           "kanji": "髪",
           "lapses": 0,
+          "last_failed": {
+            "answer": null,
+            "rating": "hard",
+            "source": "lesson",
+          },
           "last_failed_at": "2026-11-20T11:00:00.000Z",
           "latest_rating": "hard",
           "meaning": "hair",
@@ -3001,6 +3020,11 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
           "kana": "さとう",
           "kanji": null,
           "lapses": 0,
+          "last_failed": {
+            "answer": "salt",
+            "rating": "again",
+            "source": "lesson",
+          },
           "last_failed_at": "2026-11-20T11:00:00.000Z",
           "latest_rating": "again",
           "meaning": "sugar",
@@ -3079,7 +3103,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
       "again": 3,
       "ended_at": "2026-11-20T11:00:00.000Z",
       "ended_by": "session_end",
-      "ended_reason": "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)",
+      "ended_reason": "closed by a session_end call",
       "hard": 1,
       "kind": "voice",
       "lesson_note": null,
@@ -3090,30 +3114,6 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
       "started_at": "2026-11-20T10:00:00.000Z",
     },
   ],
-  "recently_closed_sessions": [
-    {
-      "ended_at": "2026-11-20T11:00:00.000Z",
-      "ended_by": "session_end",
-      "ended_reason": "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)",
-      "kind": "voice",
-      "session_id": "<id:2>",
-      "started_at": "2026-11-20T10:00:00.000Z",
-      "summary": {
-        "deck_mismatch": 0,
-        "graded_pending": 0,
-        "notes_created": 3,
-        "problems": 4,
-        "ratings": {
-          "again": 3,
-          "easy": 0,
-          "good": 3,
-          "hard": 1,
-        },
-        "recalled": 0.57,
-        "reviews_applied": 7,
-      },
-    },
-  ],
   "session_id": "<id:1>",
   "since": "2026-11-20T11:00:00.000Z",
   "since_source": "last_session_end",
@@ -3121,7 +3121,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
 }
 `;
 
-exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T11:00:00.000Z (ended_by: session_end: closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved); what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0,"recalled":0.57}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
+exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T11:00:00.000Z (ended_by: session_end: closed by a session_end call; what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0,"recalled":0.57}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
 
 exports[`golden: sessions > session_start 1`] = `
 {
@@ -3198,7 +3198,6 @@ exports[`golden: sessions > session_start 1`] = `
     "ask_mode": "grouped",
     "due_review_cards": 1,
     "held_back": {
-      "cards": [],
       "due_review_cards": 0,
       "new_cards": 3,
     },
@@ -3383,7 +3382,6 @@ exports[`golden: sessions > session_start 1`] = `
   },
   "pending_grading": 0,
   "recent_lessons": [],
-  "recently_closed_sessions": [],
   "session_id": "<id:1>",
   "since": "2026-11-13T10:00:00.000Z",
   "since_source": "default_7_days",

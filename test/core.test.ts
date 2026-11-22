@@ -105,7 +105,7 @@ beforeAll(async () => {
          state INTEGER NOT NULL DEFAULT 0, last_review INTEGER, initial_state TEXT, created_at INTEGER NOT NULL, UNIQUE (note_id, direction))`,
       `CREATE TABLE IF NOT EXISTS xx_review_log (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, card_id TEXT NOT NULL REFERENCES xx_cards(id) ON DELETE CASCADE, rating INTEGER NOT NULL,
          reviewed_at INTEGER NOT NULL, source TEXT NOT NULL, answer TEXT, session_id TEXT, verified INTEGER NOT NULL DEFAULT 1, affects_schedule INTEGER NOT NULL DEFAULT 1,
-         feedback TEXT, feedback_seen_at INTEGER, created_at INTEGER NOT NULL)`,
+         feedback TEXT, feedback_seen_at INTEGER, created_at INTEGER NOT NULL, superseded_by TEXT)`,
       `CREATE TABLE IF NOT EXISTS xx_pending_answers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, card_id TEXT NOT NULL REFERENCES xx_cards(id) ON DELETE CASCADE, answer TEXT,
          answered_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'ui', created_at INTEGER NOT NULL, graded_at INTEGER, review_id TEXT)`,
       `CREATE TABLE IF NOT EXISTS xx_study_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT, decks TEXT, since INTEGER NOT NULL, started_at INTEGER NOT NULL,

@@ -13,6 +13,7 @@ import {
   listToolDefs,
   registerLessonHistoryTool,
   registerNudgeTool,
+  registerRegradeTool,
   PROGRESS_NOTE,
   scheduleSchema,
   tzSchema,
@@ -153,12 +154,19 @@ function registerTools(server: McpServer, store: StoreEn): void {
       description:
         `${RECENT_LESSONS_NOTE} ` +
         "Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, " +
-        "plus open_sessions (<12 h, never closed), recently_closed_sessions, server_version/tools_hash and the first due prompts (like get_due).",
+        "plus open_sessions (<12 h, never closed), server_version/tools_hash and the first due prompts (like get_due).",
       inputSchema: z.object({
         decks: z.array(short()).max(50).optional().describe("Deck names; all when omitted"),
         kind: z.enum(["text", "voice"]).optional().describe("voice: reviews default to source 'lesson'"),
         since: z.string().optional().describe("Override the window start (ISO or local 'YYYY-MM-DD HH:mm')"),
         include_due: z.boolean().optional().describe("Default true"),
+        compact: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only counts, struggled_since (with failed answers), pending_grading, patterns and recent_lessons; no prompts (e.g. the start of a voice lesson)",
+          ),
+        include_held_cards: z.boolean().optional().describe("List the held-back cards (default: counts only)"),
         due_limit: z.number().int().min(1).max(100).optional().describe("Default 20 notes"),
         ask_mode: askMode,
         tz: tzSchema(),
@@ -555,6 +563,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
 
   registerNudgeTool(server, store);
   registerLessonHistoryTool(server, store);
+  registerRegradeTool(server, store);
 }
 
 export const TOOLS_HASH_EN = await hashToolDefs(

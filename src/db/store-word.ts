@@ -1606,6 +1606,8 @@ export class WordStore<
     include_due?: boolean;
     due_limit?: number;
     ask_mode?: AskMode;
+    compact?: boolean;
+    include_held_cards?: boolean;
   }) {
     const now = this.clock();
     const tz = this.tz(opts.tz);
@@ -1613,28 +1615,30 @@ export class WordStore<
     const wanted = opts.decks?.length ? opts.decks.map((d) => d.trim()) : null;
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
-    const { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons, patterns } =
-      await this.openSession({ since: opts.since, tz, kind: opts.kind, decks: wanted }, now);
+    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns } = await this.openSession(
+      { since: opts.since, tz, kind: opts.kind, decks: wanted },
+      now,
+    );
     const perDeck = await this.deckOverview(decks, since, now, this.lang.defaultWordDirections);
     const due =
-      (opts.include_due ?? true)
+      !opts.compact && (opts.include_due ?? true)
         ? await this.getDue({ decks: decks.map((d) => d.name), limit: opts.due_limit ?? 20, ask_mode: opts.ask_mode })
         : null;
-    return {
-      session_id: sessionId,
-      now: iso(now),
+    return this.sessionBrief({
+      sessionId,
+      now,
       tz,
-      since: iso(since),
-      since_source: sinceSource,
-      ...(unknown.length ? { unknown_decks: unknown } : {}),
-      open_sessions: openSessions,
-      recently_closed_sessions: recentlyClosed,
-      recent_lessons: recentLessons,
+      since,
+      sinceSource,
+      unknown,
+      openSessions,
+      recentLessons,
       patterns,
-      pending_grading: perDeck.reduce((a, d) => a + d.pending_grading, 0),
-      decks: perDeck,
-      ...(due ? { due } : {}),
-    };
+      perDeck,
+      due,
+      compact: opts.compact,
+      includeHeldCards: opts.include_held_cards,
+    });
   }
 
   /**
@@ -1730,7 +1734,6 @@ export class WordStore<
       if (!n) throw new UserError(`${what}: no deck given (set deck on the entry or session_end.deck)`);
       return deckFor(n);
     };
-    const wordItems = words.map((x, i) => ({ ...x, deck: needDeck(x.deckName, `add_words[${i}]`) }));
     const basicItems = basics.map((x, i) => ({ ...x, deck: needDeck(x.deckName, `add_basic[${i}]`) }));
     const cardIds = parsedReviews.filter((p) => p.kind === "card").map((p) => p.r.card_id!);
     const needBasics = basics.length > 0 || parsedReviews.some((p) => p.kind === "basic");
@@ -1742,6 +1745,25 @@ export class WordStore<
       needBasics ? this.basicNotes() : Promise.resolve([] as WordRowWithDeck[]),
       cardIds.length ? this.cardsByIds(cardIds) : Promise.resolve([] as CardRow<D>[]),
     ]);
+    // A word that already exists keeps its note's deck; a deck is only required to create one.
+    const existingDeck = (x: (typeof words)[number]) => {
+      const fold = this.lang.cols.fold;
+      const exact = pool.filter((n) => n.type === "word" && n.form_key === x.keys.form_key);
+      const loose = x.qualifier
+        ? []
+        : pool.filter(
+            (n) =>
+              n.type === "word" &&
+              n[fold] === x.keys[fold] &&
+              (this.lang.identity?.sameCase(text(n[this.wc]), x.word) ?? true),
+          );
+      const hits = exact.length ? exact : loose;
+      return hits.length === 1 ? hits[0]!.deck_name : null;
+    };
+    const wordItems = words.map((x, i) => ({
+      ...x,
+      deck: needDeck(x.deckName ?? (defaultDeckName ? null : existingDeck(x)), `add_words[${i}]`),
+    }));
     const notes = new Map<string, WordRowWithDeck>([...pool, ...basicPool].map((n) => [n.id, n]));
     for (const n of await this.notesByIds([...new Set(idCards.map((c) => c.note_id))].filter((id) => !notes.has(id))))
       notes.set(n.id, n);

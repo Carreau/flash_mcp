@@ -392,3 +392,59 @@ describe("lesson progress", () => {
     expect(hist.lessons.map((l) => l.lesson_note)).toEqual([null, "First lesson."]);
   });
 });
+
+describe("teacher requests 2026-11-22 (ja)", () => {
+  it("struggled_since carries the latest failed answer; regrade replays the schedule", async () => {
+    await store.addWords("Japanese", [{ kana: "よる", meaning: "night" }]);
+    const [yoru] = await store.searchNotes({ query: "よる" });
+    const card = yoru!.cards.find((c) => c.direction === "meaning>kana")!.card_id;
+    const s0 = await store.sessionStart({ include_due: false });
+    await store.rate([{ card_id: card, rating: "again", answer: "夜", source: "ui" }]);
+    now += 60_000;
+    const s1 = await store.sessionStart({ include_due: false, since: new Date(now - 3_600_000).toISOString() });
+    const st = s1.decks[0]!.struggled_since.find((x) => x.direction === "meaning>kana")!;
+    expect(st).toMatchObject({
+      last_failed: { answer: "夜", source: "ui", rating: "again", answer_has_kanji_on_kana_face: true },
+    });
+    void s0;
+
+    const hist = await store.noteHistory(yoru!.note_id);
+    const rid = hist.history.find((h) => h.answer === "夜")!.review_id;
+    const [g] = (await store.regradeReviews([{ review_id: rid, rating: "good", reason: "夜 is right" }])) as any[];
+    expect(g).toMatchObject({ replaces: rid, rating: "good", was: "again", lapses: 0 });
+    const after = await store.noteHistory(yoru!.note_id);
+    expect(after.history.find((h) => h.review_id === rid)).toMatchObject({ superseded_by: g.review_id, early: false });
+    expect(after.history.find((h) => h.review_id === g.review_id)).toMatchObject({
+      rating: "good",
+      answer: "夜",
+      feedback: "夜 is right",
+    });
+    const s2 = await store.sessionStart({ include_due: false, since: new Date(now - 3_600_000).toISOString() });
+    expect(s2.decks[0]!.struggled_since).toEqual([]);
+    await expect(store.regradeReviews([{ review_id: rid, rating: "good" }])).rejects.toThrow(/already regraded/);
+  });
+
+  it("session_end add_words merges into an existing word's own deck when no deck is given", async () => {
+    await store.addWords("Kanji reading", [{ kanji: "歩きます", kana: "あるきます", meaning: "to walk" }]);
+    await store.addWords("Other", [{ kana: "ねこ", meaning: "cat" }]);
+    const s = await store.sessionStart({ include_due: false });
+    const out = (await store.sessionEnd(s.session_id, {
+      add_words: [
+        { kanji: "歩きます", kana: "あるきます", meaning: "to walk", directions: ["kana>meaning", "meaning>kana"] },
+      ],
+      on_conflict: "merge",
+    })) as any;
+    expect(out.add_words[0]).toMatchObject({ status: "merged" });
+  });
+
+  it("compact session_start: counts and struggled only; held-back cards only on request", async () => {
+    await store.addWords("Japanese", [{ kanji: "駅", kana: "えき", meaning: "station" }]);
+    const c = (await store.sessionStart({ compact: true })) as any;
+    expect(c.due).toBeUndefined();
+    expect(c.decks[0]).not.toHaveProperty("hardest_notes");
+    expect(c.decks[0].due.by_direction).toBeUndefined();
+    const full = (await store.sessionStart({})) as any;
+    expect(full.due.held_back).not.toHaveProperty("cards");
+    expect(full).not.toHaveProperty("recently_closed_sessions");
+  });
+});
