@@ -340,6 +340,12 @@ Deploy: `npx wrangler d1 migrations apply flash-mcp --remote` (applies 0008), `n
 - The first language on a new device is the one with the most due cards, so the fr/en user lands on English.
 - Still open: a lenient spelling option; "Grade later" works but the teacher grades it over MCP only.
 
+### UI design pass (2026-11-22, after a design review)
+
+Done: home `#/` with one card per language, sorted by work to do ("Review N" / "Learn N new" start a session in one tap via `#/<lang>/review/start`; a user with one language skips the home page); session header keeps only Review and Stop; session top bar shows only progress; consistent counts (forecast "now" = what the review offers); forecast shows a week on phones; "Grade later" only on free answers or single-question cards; keyboard badge always a language code (あ for Japanese).
+
+Not done yet (ideas from the review): highlight the differing letters between "you" and the answer; "next due in 3h" / "done today" on the home cards (needs a next_due field); one global "reviewed today" line; check that iOS raises the keyboard after Next (the focus happens after an await).
+
 ### Deploy checklist (branch `multi-language`, prepared 2026-11-21)
 
 `npm run check` is green locally (typecheck, ESLint, Prettier, knip, 242 tests). CI (`.github/workflows/ci.yml`) has not run yet; it runs on the first push.

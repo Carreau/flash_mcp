@@ -65,10 +65,15 @@ header.top {
 .langchip:hover { text-decoration: none; }
 .langchip::before { content: "‹ "; opacity: .7; }
 /* Home: one card per language. */
-.langs { display: grid; gap: 12px; }
+.langs { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .lang-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 14px; color: inherit; }
-.lang-card:hover { text-decoration: none; border-color: var(--accent); }
-.lang-card .nm { font-size: 1.35rem; font-weight: 700; }
+@media (hover: hover) { .lang-card:hover { border-color: var(--accent); } }
+.lang-card { cursor: pointer; }
+.lang-card .nm { font-size: 1.35rem; font-weight: 700; color: inherit; }
+.lang-card .nm:hover { text-decoration: none; }
+.notstarted { margin-top: 22px; }
+.notstarted summary { color: var(--muted); cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
+.notstarted .langs { margin-top: 8px; }
 .lang-card .nm small { font-size: .85rem; font-weight: 400; color: var(--muted); margin-left: 8px; }
 .lang-card .counts { grid-column: 1; color: var(--muted); font-size: .9rem; }
 .lang-card .counts b { color: var(--fg); font-variant-numeric: tabular-nums; }
@@ -80,7 +85,9 @@ header.top {
 .parts span { padding: 1px 8px; border-radius: 99px; }
 .parts .ok { background: var(--ok-bg); color: var(--ok); }
 .parts .bad { background: var(--bad-bg); color: var(--bad); }
-nav.tabs { display: flex; gap: 2px; flex: 1; min-width: 0; }
+nav.tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
+/* In a session only Review stays: no mis-taps, and Stop always fits. */
+body.running nav.tabs a:not(.on) { display: none; }
 nav.tabs a, .gear { display: flex; align-items: center; justify-content: center; min-height: var(--tap); border-radius: 10px; color: var(--muted); white-space: nowrap; }
 nav.tabs a { padding: 0 14px; }
 nav.tabs a.on, .gear.on { background: var(--soft); color: var(--fg); font-weight: 600; text-decoration: none; }
@@ -126,7 +133,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .ask-actions button { min-height: 50px; white-space: nowrap; }
 .ask-actions .flip { flex: 0 0 auto; }
 
-.result { border-top: 1px solid var(--line); padding: 14px 0 12px; }
+.result { border-top: 1px solid var(--line); padding: 10px 0 8px; }
 .result .head { display: flex; align-items: baseline; gap: 8px; }
 .mark { font-weight: 700; min-width: 20px; text-align: center; white-space: nowrap; }
 .r-ok .mark { color: var(--ok); } .r-close .mark { color: var(--warn); } .r-bad .mark { color: var(--bad); }
@@ -140,7 +147,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .expected:has(ruby) { line-height: 1.8; }
 .also { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .warn-note { color: var(--warn); font-size: .85rem; margin-top: 4px; }
-.seg { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 12px; }
+.seg { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 8px; }
 .seg button { border: none; border-radius: 0; background: var(--card); padding: 4px 2px; min-height: 48px; font-size: .95rem; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button:focus-visible { outline-offset: -3px; }
@@ -198,16 +205,17 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 /* Forecast: one column per bucket (now, 14 days, later); bars are plain CSS. */
 .fc { margin: 0 0 14px; text-align: left; }
 .fc-title { font-size: .78rem; color: var(--muted); margin: 0 0 4px; }
-.fc-bars { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; align-items: end; height: 64px; }
-.fc-col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; align-items: stretch; min-width: 0; padding: 0; min-height: 0; background: none; border: none; border-radius: 4px; font-size: .62rem; }
+.fc-bars { display: grid; grid-template-columns: repeat(var(--fc-n, 16), minmax(0, 1fr)); gap: 2px; align-items: end; height: 64px; }
+.fc-col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; align-items: stretch; min-width: 0; padding: 0; min-height: 0; background: none; border: none; border-radius: 4px; font-size: .72rem; }
+.fc-key { display: inline-block; width: .7em; height: .7em; border-radius: 2px; background: var(--warn); margin: 0 3px 0 6px; vertical-align: baseline; }
 .fc-col .n { text-align: center; color: var(--muted); line-height: 1.2; font-variant-numeric: tabular-nums; }
 .fc-col .stack-bar { display: flex; flex-direction: column; justify-content: flex-end; }
 .fc-col i { display: block; min-height: 0; }
 .fc-col .rv { background: var(--accent); border-radius: 3px 3px 0 0; }
 .fc-col .nw { background: var(--warn); }
-.fc-col.sel { background: var(--soft); }
+.fc-col.sel { background: var(--new-bg); }
 .fc-col.today .n, .fc-col.now .n { color: var(--fg); font-weight: 700; }
-.fc-lbls { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; font-size: .6rem; color: var(--muted); text-align: center; margin-top: 2px; }
+.fc-lbls { display: grid; grid-template-columns: repeat(var(--fc-n, 16), minmax(0, 1fr)); gap: 2px; font-size: .72rem; color: var(--muted); text-align: center; margin-top: 2px; }
 .fc-lbls .today { color: var(--fg); font-weight: 700; border-bottom: 2px solid var(--accent); }
 .fc-detail { font-size: .8rem; color: var(--muted); min-height: 1.2em; margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) { #prog { transition: none; } }
@@ -220,7 +228,8 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 @media (min-width: 640px) { .filters input[type=search] { flex: 1 1 240px; } .filters select { flex: 0 1 auto; } }
 .list { display: flex; flex-direction: column; gap: 8px; }
 .row { display: block; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
-.row:hover { text-decoration: none; border-color: var(--accent); }
+.row:hover { text-decoration: none; }
+@media (hover: hover) { .row:hover { border-color: var(--accent); } }
 .row .line { display: flex; gap: 10px; align-items: baseline; overflow: hidden; white-space: nowrap; }
 .row .k { font-size: 1.25rem; font-weight: 600; }
 .row .mean { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
@@ -298,6 +307,7 @@ a.set-row:hover { text-decoration: none; }
 .set-row .lbl small { display: block; color: var(--muted); font-size: .82rem; margin-top: 2px; }
 .set-row select { max-width: 55%; }
 .set-row input[type=number] { width: 5.5em; }
+.set-row:has(:disabled) { opacity: .5; }
 .set-row input[type=checkbox] { width: 26px; height: 26px; flex: none; margin: 0; }
 .set-row .unit { display: flex; align-items: center; gap: 8px; }
 .set-row .chev { color: var(--muted); font-size: 1.3rem; }
@@ -314,7 +324,7 @@ a.set-row:hover { text-decoration: none; }
 .feed-item .face { font-size: 1.05rem; margin: 4px 0 2px; overflow-wrap: anywhere; }
 .feed-item .face:has(ruby) { line-height: 1.8; }
 .feed-item .teacher { margin-top: 8px; }
-.kb { display: inline-block; min-width: 1.4em; padding: 0 .3em; border: 1px solid currentColor; border-radius: 4px; font-size: .75em; text-align: center; opacity: .75; }
+.kb { display: inline-block; min-width: 1.4em; padding: 0 .3em; border: 1px solid currentColor; border-radius: 4px; font-size: .8em; text-align: center; }
 </style>
 </head>
 <body>
@@ -503,6 +513,7 @@ let decksLang = null; // language the deck list was loaded for
 
 /** Switch the studied language (from the URL). Per-language state is dropped. */
 async function enterLang(l) {
+  if (!languages.length) loadLanguages().then(() => syncNav(true, curTab())).catch(() => {});
   LANG = l;
   document.documentElement.dataset.lang = l;
   R.loaded = false; R.fc = null; R.fcKey = null; R.seen.clear(); R.screen = "home";
@@ -579,7 +590,7 @@ async function route() {
   if (tab === "settings") return viewSettings(tok);
   if (tab === "feedback") return viewFeedback(tok);
   if (tab !== "review") { history.replaceState(null, "", href("review")); syncNav(true, "review"); }
-  return viewReview(tok);
+  return viewReview(tok, parts[2] === "start");
 }
 window.addEventListener("hashchange", () => { route(); });
 
@@ -587,7 +598,8 @@ window.addEventListener("hashchange", () => { route(); });
 function syncNav(inLang, tab) {
   document.body.classList.toggle("in-lang", inLang);
   const chip = $("#langchip");
-  chip.hidden = !inLang;
+  // One language: home would just bounce back, so no chip.
+  chip.hidden = !inLang || (languages.length > 0 && usedLangs().length <= 1);
   chip.textContent = inLang ? L().name : "";
   if (inLang) chip.setAttribute("lang", LANG);
   $("nav.tabs").style.visibility = inLang ? "" : "hidden";
@@ -598,29 +610,41 @@ function syncNav(inLang, tab) {
 }
 
 // ---------- Home: languages ----------
+const usedLangs = () => languages.filter((x) => x.notes).map((x) => x.language);
+
 async function viewHome(tok) {
   main.append(h("p", { class: "muted" }, "Loading…"));
   await loadLanguages();
   if (tok !== seq) return;
+  // One language: no list to choose from, go straight to it.
+  const used = usedLangs();
+  if (used.length === 1) { location.replace(`#/${used[0]}/review`); return; }
   const by = Object.fromEntries(languages.map((x) => [x.language, x]));
-  const all = Object.keys(LANGS);
+  const todo = (l) => (by[l] ? by[l].due_reviews + by[l].new_cards : 0);
+  const all = Object.keys(LANGS).sort((a, b) => todo(b) - todo(a));
   const card = (l) => {
     const x = by[l] || { notes: 0, due_reviews: 0, new_cards: 0 };
-    const todo = x.due_reviews + x.new_cards;
-    const counts = x.notes
-      ? [h("b", null, x.due_reviews), " due · ", h("b", null, x.new_cards), " new · ", `${x.notes} note${x.notes === 1 ? "" : "s"}`]
-      : ["No cards yet. Add words with the ", h("code", null, "/mcp/" + l), " connector."];
-    return h("a", { class: "panel lang-card" + (x.notes ? "" : " empty"), href: `#/${l}/${x.notes ? "review" : "cards"}` },
-      h("div", { class: "nm", lang: l }, LANGS[l].name, h("small", { lang: "en" }, LANGS[l].label)),
-      h("div", { class: "counts" }, counts),
-      h("span", { class: "go" + (todo ? "" : " quiet") }, todo ? `Review ${todo}` : "Open"));
+    const n = todo(l);
+    const counts = !x.notes ? ["No cards yet. Add words with the ", h("code", null, "/mcp/" + l), " connector."]
+      : n ? [h("b", null, x.due_reviews), " due", x.new_cards ? [" · ", h("b", null, x.new_cards), " new"] : null]
+      : ["All done for now ✓"];
+    // The button starts a session; the rest of the card opens the review home (size picker, forecast).
+    const go = n ? h("a", { class: "go", href: `#/${l}/review/start` }, x.due_reviews ? `Review ${n}` : `Learn ${n} new`)
+      : h("span", { class: "go quiet" }, "Open");
+    return h("div", { class: "panel lang-card" + (x.notes ? "" : " empty"), onclick: (e) => {
+        if (!e.target.closest("a")) location.hash = `#/${l}/${x.notes ? "review" : "cards"}`;
+      } },
+      h("a", { class: "nm", lang: l, href: `#/${l}/${x.notes ? "review" : "cards"}` }, LANGS[l].name,
+        LANGS[l].name !== LANGS[l].label ? h("small", { lang: "en" }, LANGS[l].label) : null),
+      h("div", { class: "counts" }, counts), go);
   };
-  const used = all.filter((l) => by[l]?.notes);
-  const unused = all.filter((l) => !by[l]?.notes);
+  const shown = all.filter((l) => by[l]?.notes);
+  const rest = all.filter((l) => !by[l]?.notes);
+  const more = h("details", { class: "notstarted" }, h("summary", null, "Start another language"), h("div", { class: "langs" }, rest.map(card)));
   main.replaceChildren(
     h("h2", null, "Languages"),
-    h("div", { class: "langs" }, (used.length ? used : all).map(card)),
-    ...(used.length && unused.length ? [h("h2", null, "Not started"), h("div", { class: "langs" }, unused.map(card))] : []));
+    h("div", { class: "langs" }, (shown.length ? shown : all).map(card)),
+    ...(shown.length && rest.length ? [more] : []));
 }
 
 // ---------- Review ----------
@@ -680,15 +704,21 @@ function ensureForecast() {
 function forecastView() {
   const f = R.fc;
   if (!f) return null;
-  const cols = [{ k: "now", label: "now", n: f.now.reviews + f.now.new, rv: f.now.reviews, nw: f.now.new,
-      text: `Now: ${f.now.reviews} due` + (f.now.new ? ` + ${f.now.new} new` : "") },
-    ...f.days.map((d, i) => {
+  // "Now" is what a review offers right now (held-back siblings excluded), like the headline.
+  const nowRv = R.counts?.due_review_cards ?? f.now.reviews, nowNw = R.counts?.new_cards_available ?? f.now.new;
+  // A phone shows a week; the rest goes into "+".
+  const nDays = matchMedia("(max-width: 480px)").matches ? 7 : f.days.length;
+  const shownDays = f.days.slice(0, nDays);
+  const later = f.later.reviews + f.days.slice(nDays).reduce((a, d) => a + d.reviews, 0);
+  const cols = [{ k: "now", label: "now", n: nowRv + nowNw, rv: nowRv, nw: nowNw,
+      text: `Now: ${nowRv} due` + (nowNw ? ` + ${nowNw} new` : "") },
+    ...shownDays.map((d, i) => {
       const dt = new Date(d.date + "T12:00:00");
       const nice = isNaN(dt) ? d.date : dt.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
       return { k: d.date, label: String(+d.date.slice(8)), n: d.reviews, rv: d.reviews, nw: 0, today: i === 0,
         text: `${i === 0 ? "Later today" : nice}: ${d.reviews} review${d.reviews === 1 ? "" : "s"}` };
     }),
-    { k: "later", label: "+", n: f.later.reviews, rv: f.later.reviews, nw: 0, text: `Later than 2 weeks: ${f.later.reviews} reviews` }];
+    { k: "later", label: "+", n: later, rv: later, nw: 0, text: `Later than ${nDays === 7 ? "a week" : "2 weeks"}: ${later} reviews` }];
   if (cols.every((c) => !c.n)) return null;
   const max = Math.max(1, ...cols.map((c) => c.n));
   const detail = h("div", { class: "fc-detail", "aria-live": "polite" }, cols[R.fcSel]?.text);
@@ -701,19 +731,28 @@ function forecastView() {
       h("span", { class: "n" }, c.n || ""),
       h("span", { class: "stack-bar" }, h("i", { class: "nw", style: `height:${nh}px` }), h("i", { class: "rv", style: `height:${hpx - nh}px` })));
   });
-  return h("div", { class: "fc" },
-    h("p", { class: "fc-title" }, "Coming due", f.now.new ? h("span", null, " · orange = new") : null),
+  return h("div", { class: "fc", style: `--fc-n:${cols.length}` },
+    h("p", { class: "fc-title" }, "Coming due", nowNw ? h("span", null, h("i", { class: "fc-key", "aria-hidden": "true" }), "new") : null),
     h("div", { class: "fc-bars" }, btns),
     h("div", { class: "fc-lbls" }, cols.map((c) => h("span", { class: c.today ? "today" : null }, c.label))),
     detail);
 }
 
-async function viewReview(tok) {
+async function viewReview(tok, autostart) {
+  if (autostart) {
+    // From the home page's Review button: start straight away with the usual session size.
+    history.replaceState(null, "", href("review"));
+    R.loaded = false;
+  }
   if (!R.loaded || R.key !== reviewKey()) {
     R.key = reviewKey(); R.done = 0; R.screen = "home"; R.queue = [];
     main.append(h("p", { class: "muted" }, "Loading…"));
     try { await loadDue(1); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
     if (tok !== seq) return;
+  }
+  if (autostart && R.screen === "home" && totalDue()) {
+    const want = pickedSize() === "all" ? 100 : +pickedSize() || 20;
+    return startSession(Math.min(want, totalDue(), 100));
   }
   resetItem();
   drawReview();
@@ -761,7 +800,7 @@ function drawHome() {
   const pick = pickedSize();
   const opts = R.practice ? [...SIZES, 100].map((n) => ({ key: String(n), n, label: String(n) }))
     : [...SIZES.filter((n) => n < total).map((n) => ({ key: String(n), n, label: String(n) })),
-       { key: "all", n: Math.min(total, 100), label: "All", sub: `${total} due` }];
+       { key: "all", n: Math.min(total, 100), label: "All", sub: `${total} card${total === 1 ? "" : "s"}` }];
   // Selected: the stored choice if offered, else the smallest offered not below it (20 with 12 due → All).
   const sel = opts.find((o) => o.key === pick) || opts.find((o) => o.n >= (+pick || 20)) || opts[opts.length - 1];
   const buttons = opts.map((o) => h("button", { type: "button", class: o.key === sel.key ? "on" : null,
@@ -770,7 +809,7 @@ function drawHome() {
   main.replaceChildren(...topInfo(), h("div", { class: "panel home" },
     h("div", { class: "big" }, R.practice ? "Practice" : `${total} to review`),
     h("p", { class: "sub" }, R.practice ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new. How many now?`),
-    h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons),
+    opts.length > 1 ? h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons) : null,
     h("button", { class: "primary start", id: "start", onclick: () => startSession(sel.n) }, `Start ${sel.n}`),
     h("div", { style: "margin-top:16px" }, fc)));
   $("#start")?.focus({ preventScroll: true });
@@ -797,6 +836,7 @@ function drawSummary() {
 function syncHeader() {
   const run = curTab() === "review" && R.screen === "run";
   $("#stopbtn").hidden = !run;
+  document.body.classList.toggle("running", run);
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
@@ -805,13 +845,11 @@ const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
 function topInfo() {
-  const c = R.counts || {};
   const bar = h("div", { class: "rv-bar" },
     R.screen === "run" ? h("span", { class: "count", title: "Cards done / session size" }, `${Math.min(R.done + 1, R.target)} / ${R.target}`) : null,
-    h("span", null, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new`),
-    R.pending ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
+    R.pending && R.screen !== "run" ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
     R.practice ? h("span", { class: "badge" }, R.record ? "practice · saved" : "practice · not saved") : null,
-    h("a", { class: "deckname", href: href("settings"), title: "Change deck and review settings" }, curDeck() || "All decks"));
+    R.screen !== "run" ? h("a", { class: "deckname", href: href("settings"), title: "Change deck and review settings" }, curDeck() || "All decks") : null);
   const banner = R.unseen
     ? h("a", { class: "banner", href: href("feedback") }, `💬 ${R.unseen} new note${R.unseen === 1 ? "" : "s"} from your teacher`)
     : null;
@@ -830,7 +868,7 @@ function drawReview() {
   const len = [...plain(shown)].length;
   const size = len <= 4 ? "xl" : len <= 10 ? "l" : len <= 30 ? "m" : "s";
   const meta = h("div", { class: "rv-meta" },
-    h("span", null, askLabel(p.ask.map((a) => a.face))),
+    p.ask.length > 1 ? h("span", null, askLabel(p.ask.map((a) => a.face))) : null,
     item.is_new ? h("span", { class: "badge" }, "new") : null,
     h("span", { class: "push" }, curDeck() ? "" : item.deck || ""),
     hasRuby(item) ? h("button", { type: "button", class: "furi-toggle hit" + (R.furiAll ? " on" : ""), "aria-pressed": R.furiAll ? "true" : "false",
@@ -860,7 +898,7 @@ function askForm(p) {
     // Browsers can't switch the keyboard for us, so say which one this box expects.
     const kbLang = inLang || "en";
     const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
-      ja ? "あ" : LANG === "ja" ? "A" : kbLang.toUpperCase());
+      ja ? "あ" : kbLang.toUpperCase());
     return h("div", { class: "field" }, h("label", { for: id }, faceLabel(a.face), " ", kb), inp);
   });
   return h("div", null, inputs, h("div", { class: "actions ask-actions" },
@@ -917,7 +955,7 @@ function resultView(item, p) {
         title: p.ask.length === 1 ? `${rt} (${i + 1})` : rt,
         onclick: () => { R.ratings[a.card_id] = rt; drawReview(); } }, rt[0].toUpperCase() + rt.slice(1))));
     // "Grade later": keep the typed answer for the teacher; the card waits until graded.
-    const later = saving() ? h("button", { type: "button", class: "later" + (freeAnswer(item, a) ? " big" : "") + (rated === "later" ? " on" : ""),
+    const later = saving() && (freeAnswer(item, a) || p.ask.length === 1) ? h("button", { type: "button", class: "later" + (freeAnswer(item, a) ? " big" : "") + (rated === "later" ? " on" : ""),
       "aria-pressed": rated === "later" ? "true" : "false", disabled: !ans,
       title: ans ? "Send your answer to your teacher; this card waits until it is graded" + (p.ask.length === 1 ? " (5)" : "") : "Type an answer first",
       onclick: () => { R.ratings[a.card_id] = "later"; drawReview(); } }, "Grade later (teacher)") : null;
