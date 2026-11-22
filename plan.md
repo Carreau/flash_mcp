@@ -1,5 +1,22 @@
 # flash-mcp: Japanese-aware flashcard service as a remote MCP server
 
+## Main goal (2026-11-22, from Matthias): the teaching agent's memory
+
+flash-mcp exists first for an **AI teacher using it over MCP**. At the start of a lesson the agent must learn from the MCP alone what to reinforce now; at the end it records what happened and sees how the learner improved. The agent should never need to read previous lesson transcripts to decide where to go next. The browser UI and self-review are secondary: they produce review data, they don't drive the design.
+
+So every MCP change is judged by one question: does it let a fresh agent with no transcript run a good lesson in a few calls? Concretely:
+
+- **Start (session_start)** should be a lesson brief: what to reinforce (struggling notes, error patterns such as "wrong article on die-nouns 4×" or "past participle of irregular verbs", answers graded by the teacher since last time), what is due, what was introduced recently and not yet stable, the previous lessons' own notes and planned next steps. Already there: due counts, struggled_since, hardest notes, reviews by source, pending grading, first prompts. Missing: the teacher's own notes from earlier lessons, error patterns from `parts`, nudges, recently introduced words.
+- **End (session_end)** should record the lesson for the next agent: reviews (already), new words (already), nudges (now a separate tool; could also be accepted here), and a short **lesson note**: what was covered, what went wrong, what to do next. It should return a **progress summary**: notes that moved out of "struggling", retention in this session vs the previous ones, new words now stable, cards that lapsed.
+- **Between lessons**: a cheap `progress` / `lesson_history` call (last N sessions: date, kind, cards reviewed, retention, the lesson note) so the agent can see trends without transcripts.
+- Keep results compact and ranked (the agent's context is the scarce resource): top items with counts, ids to drill down, never full dumps by default.
+
+Proposed next work, in this order (not started):
+1. `lesson_note` (+ `next_steps`) on session_end, stored on study_sessions (additive column or a small table); session_start returns the last 3 lessons' notes.
+2. Error patterns in session_start: aggregate `parts` failures (de: article/plural, en: past/participle) and recurring "again" directions (e.g. meaning>kanji) per deck since the last session and over 30 days.
+3. Progress summary returned by session_end and by a `lesson_history` tool: per session retention, new/stable/lapsed counts, notes that left or entered the struggling list.
+4. Accept `nudges` inside session_end so a voice lesson can write everything in one atomic call.
+
 ## Context
 
 Kuliko stores each card as a flat question/answer pair ("Read: 妻 → つま: (my) wife"). That doesn't fit Japanese, where one word has three faces (kanji, kana, meaning) and each face→face link is a separate skill to schedule. The original brief asked for a personal flashcard service on Cloudflare (Workers + McpAgent + D1 + ts-fsrs) that works as a claude.ai custom connector. Scope for this project: **storage, scheduling and recall over MCP**. The review web UI is a later, separate project, so the data model must already support it (show 犬, the user types `いぬ, dog`, and each part gets its own grade).
