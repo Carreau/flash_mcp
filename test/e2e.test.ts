@@ -193,6 +193,7 @@ describe("oauth + mcp end to end", () => {
       "list_decks",
       "lookup",
       "note_history",
+      "nudge_cards",
       "rate",
       "search_notes",
       "session_end",

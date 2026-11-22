@@ -242,3 +242,62 @@ describe("review", () => {
     expect(hist.history.map((h) => h.rating)).toEqual(["again", "good", "good"]);
   });
 });
+
+describe("nudges", () => {
+  const DAY = 86_400_000;
+  async function reviewedCard() {
+    const [w] = await store.addWords("Japanese", [{ kanji: "寿司", kana: "すし", meaning: "sushi" }]);
+    const note = await store.getNote(w!.note_id);
+    const card = note.cards.find((c) => c.direction === "kanji>kana")!;
+    await store.rate([{ card_id: card.card_id, rating: "good" }]);
+    now += 2 * DAY;
+    await store.rate([{ card_id: card.card_id, rating: "good" }]);
+    return { note_id: w!.note_id, card_id: card.card_id };
+  }
+
+  it("later moves a card forward by part of a good review, once a day", async () => {
+    const { note_id, card_id } = await reviewedCard();
+    now += 1 * DAY;
+    const before = (await store.getNote(note_id)).cards.find((c) => c.card_id === card_id)!;
+    const [half] = (await store.nudgeCards([
+      { card_id, action: "later", weight: 0.5, reason: "used in a sentence" },
+    ])) as any[];
+    expect(half.after.stability_days).toBeGreaterThan(half.before.stability_days);
+    expect(Date.parse(half.after.due)).toBeGreaterThanOrEqual(Date.parse(before.due!));
+    const [again] = (await store.nudgeCards([{ card_id, action: "later" }])) as any[];
+    expect(again.skipped).toMatch(/24 h/);
+    const hist = await store.noteHistory(note_id);
+    expect(hist.nudges).toMatchObject([{ action: "later", weight: 0.5, reason: "used in a sentence" }]);
+  });
+
+  it("sooner makes a card due now without a lapse; reset, due and suspend work", async () => {
+    const { note_id, card_id } = await reviewedCard();
+    const [s] = (await store.nudgeCards([{ card_id, action: "sooner" }])) as any[];
+    expect(Date.parse(s.after.due)).toBeLessThanOrEqual(now);
+    const card = (await store.getNote(note_id)).cards.find((c) => c.card_id === card_id)!;
+    expect(card.lapses).toBe(0);
+    expect(card.is_due).toBe(true);
+
+    const [d] = (await store.nudgeCards([{ card_id, action: "due", due: "2026-12-24 09:00" }], {
+      tz: "Europe/Paris",
+    })) as any[];
+    expect(d.after.due).toBe("2026-12-24T08:00:00.000Z");
+    const [p] = (await store.nudgeCards([{ card_id, action: "suspend" }])) as any[];
+    expect(p.after.suspended).toBe(true);
+    now += 60_000;
+    const [r] = (await store.nudgeCards([{ card_id, action: "reset" }])) as any[];
+    expect(r.after.state).toBe("new");
+    // Reset sticks even when an older review is replayed later.
+    await store.rate([{ card_id, rating: "good", reviewed_at: now - 3 * DAY }]);
+    const after = (await store.getNote(note_id)).cards.find((c) => c.card_id === card_id)!;
+    expect(after.reps).toBe(0);
+  });
+
+  it("rejects unknown cards and skips later on new cards", async () => {
+    const [w] = await store.addWords("Japanese", [{ kanji: "猫", kana: "ねこ", meaning: "cat" }]);
+    const card = (await store.getNote(w!.note_id)).cards[0]!;
+    const [n] = (await store.nudgeCards([{ card_id: card.card_id, action: "later" }])) as any[];
+    expect(n.skipped).toMatch(/new card/);
+    await expect(store.nudgeCards([{ card_id: "nope", action: "sooner" }])).rejects.toBeInstanceOf(UserError);
+  });
+});

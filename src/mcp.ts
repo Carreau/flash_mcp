@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./model/directions";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
+import type { NudgeInput } from "./db/core";
 import { FIELD_MAX, type Store, UserError } from "./db/store";
 
 // Length limits keep every value (and every set-based insert chunk) far below D1's limits.
@@ -154,6 +155,10 @@ export const DEFAULT_TZ = (() => {
   return t && isValidTz(t) ? t : FALLBACK_TZ;
 })();
 
+/** Teacher guidance on nudges, shared by every language's instructions. */
+export const NUDGE_NOTE =
+  "Nudges: when the learner works with a word outside its card (a sentence you asked for, a mistake in conversation), change that word's cards with nudge_cards instead of rating them: later (used well; part of a good review, weight 0..1, default 0.5), sooner (got it wrong; due now, no lapse), due (set a date), reset (back to new), suspend / unsuspend. Give a short reason. later/sooner count once per card per day. Exact FSRS numbers: set_schedule.";
+
 const INSTRUCTIONS = `Personal flashcards with spaced repetition (FSRS), built for Japanese. You are usually acting as the learner's Japanese teacher.
 
 Decks are referenced by exact, case-sensitive name and are created automatically on first use, so call list_decks first and reuse existing names.
@@ -186,6 +191,7 @@ Versions: session_start returns server_version and tools_hash. If server_version
 Unclosed sessions: session_start auto-closes the learner's sessions open for over 12 h and lists younger ones as open_sessions; close or ignore them. "since" starts at the latest end of any closed session.
 
 Grade later: the learner can type an answer in the phone UI and press "Grade later" (free answers: sentences, "Say in Japanese" builds). That card is then neither asked nor counted as due until graded. session_start returns pending_grading per deck; get_pending_grading lists them (faces, accept, trap, notes, the learner's answer, answered_at). Grade each with rate (or session_end): card_id + rating; reviewed_at, answer and source default to the waiting answer's, so you can omit them. Add "feedback" (a short correction or encouragement, e.g. the natural sentence) whenever useful: the learner sees it in the UI.
+${NUDGE_NOTE}
 
 Furigana: in front, back, notes, trap and extra.example write {今日|きょう} (base|reading) over words the learner may not read yet. {漢字} without a reading takes the reading of the one word note whose kanji face is exactly that text; none or several → kept bare and returned in furigana_problems (then write the reading yourself). Readings change inside compounds (今日 きょう, 日 ひ/にち), so prefer explicit readings. Prompts return the raw text (with markup) plus display (readings in brackets, only those still needed: a reading is hidden once the word's kanji>kana card is in review with stability ≥ the learner's furigana_known_days setting) and ruby spans {text, reading, show}. Show the asked face (e.g. the Japanese model answer of a production card) only AFTER the learner answered. Typed answers are checked span by span: each marked word may be typed in kanji or in kana, in any mix. So mark every kanji word of a Japanese answer ({寿司|すし}), or the learner must type it in kanji; add_basic lists unmarked kanji in unmarked_kanji (fix with update_note).
 
@@ -207,6 +213,42 @@ export function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unkn
       throw e;
     }
   };
+}
+
+/** nudge_cards: the same tool in every language's server (the store core implements it). */
+export function registerNudgeTool(
+  server: McpServer,
+  store: { nudgeCards: (items: NudgeInput[], opts: { tz?: string }) => Promise<unknown> },
+) {
+  server.registerTool(
+    "nudge_cards",
+    {
+      description:
+        "Change cards' schedules without a review, e.g. after sentence work or conversation. " +
+        "later: the word was used well in context; the card moves forward by `weight` (0..1, default 0.5) of what a good review would give now, never earlier than its current due date, difficulty unchanged (not for new cards). " +
+        "sooner: got it wrong in context; due now, no lapse, stability kept. due: set the due date (ISO or local 'YYYY-MM-DD HH:mm'). " +
+        "reset: back to new (history kept). suspend / unsuspend: stop or resume asking the card. " +
+        "later/sooner apply at most once per card per 24 h (else skipped). Each nudge is logged with its reason and shown in note_history. " +
+        "Returns before/after (state, due, stability_days, suspended) per card. Find card_ids with lookup or search_notes.",
+      inputSchema: z.object({
+        cards: z
+          .array(
+            z.object({
+              card_id: z.string(),
+              action: z.enum(["later", "sooner", "due", "reset", "suspend", "unsuspend"]),
+              weight: z.number().min(0).max(1).optional().describe("later only (default 0.5)"),
+              due: z.string().optional().describe("due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'"),
+              reason: z.string().max(500).optional().describe("Short reason, kept in the nudge log"),
+            }),
+          )
+          .min(1)
+          .max(200),
+        tz: tzSchema(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    wrap(async (a, tz) => store.nudgeCards(a.cards, { tz })),
+  );
 }
 
 const wordFields = {
@@ -746,6 +788,8 @@ function registerTools(server: McpServer, store: Store): void {
     },
     wrap(async (a, tz) => store.setSchedule(a.cards as never, { tz })),
   );
+
+  registerNudgeTool(server, store);
 
   server.registerTool(
     "settings",

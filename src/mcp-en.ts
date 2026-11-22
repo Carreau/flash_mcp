@@ -3,7 +3,17 @@ import { z } from "zod";
 import { FIELD_MAX } from "./db/core";
 import { EN_ASK_MODES, EN_BASIC_DIRECTIONS, EN_DIRECTIONS, EN_WORD_DIRECTIONS, type StoreEn } from "./db/store-en";
 import { ENGLISH_RULES } from "./lang/en";
-import { DEFAULT_TZ, SERVER_DATE, hashToolDefs, listToolDefs, scheduleSchema, tzSchema, wrap } from "./mcp";
+import {
+  DEFAULT_TZ,
+  SERVER_DATE,
+  NUDGE_NOTE,
+  hashToolDefs,
+  listToolDefs,
+  registerNudgeTool,
+  scheduleSchema,
+  tzSchema,
+  wrap,
+} from "./mcp";
 
 // English connector (/mcp/en) for a French-speaking learner: the English store (en_* tables)
 // with English-shaped tools. Meanings are French. Own INSTRUCTIONS and tools_hash.
@@ -126,6 +136,7 @@ Counts: due_reviews = available now + held_back (a sibling direction was reviewe
 Times: ISO UTC plus "<field>_local" in the learner's zone (tz, default ${DEFAULT_TZ}). reviewed_at: ISO with offset or local "YYYY-MM-DD HH:mm"; past times are fine (history is replayed).
 Versions: session_start returns server_version and tools_hash; if they changed during the conversation, ask the user to reconnect the connector.
 Grade later: answers typed in the phone UI with "Grade later" are listed by get_pending_grading; grade with rate (card_id, rating, feedback?).
+${NUDGE_NOTE}
 Editing: add_words on_conflict update/merge; update_note(s) merge tags; bulk_import for lists (schedule goes to the en>meaning card, meaning>en starts new); lookup checks which words exist (either UK/US spelling finds the word). Only delete notes when the learner explicitly asks.`;
 
 function registerTools(server: McpServer, store: StoreEn): void {
@@ -534,6 +545,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
     },
     wrap(async (a, tz) => store.setSchedule(a.cards as never, { tz })),
   );
+
+  registerNudgeTool(server, store);
 }
 
 export const TOOLS_HASH_EN = await hashToolDefs(

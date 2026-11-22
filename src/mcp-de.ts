@@ -3,7 +3,17 @@ import { z } from "zod";
 import { FIELD_MAX } from "./db/core";
 import { DE_ASK_MODES, DE_BASIC_DIRECTIONS, DE_DIRECTIONS, DE_WORD_DIRECTIONS, type StoreDe } from "./db/store-de";
 import { GERMAN_RULES } from "./lang/de";
-import { DEFAULT_TZ, SERVER_DATE, hashToolDefs, listToolDefs, scheduleSchema, tzSchema, wrap } from "./mcp";
+import {
+  DEFAULT_TZ,
+  SERVER_DATE,
+  NUDGE_NOTE,
+  hashToolDefs,
+  listToolDefs,
+  registerNudgeTool,
+  scheduleSchema,
+  tzSchema,
+  wrap,
+} from "./mcp";
 
 // German connector (/mcp/de): the German store (de_* tables) with German-shaped tools.
 // Own INSTRUCTIONS and tools_hash; nothing here mentions Japanese.
@@ -117,6 +127,7 @@ Counts: due_reviews = available now + held_back (a sibling direction was reviewe
 Times: ISO UTC plus "<field>_local" in the learner's zone (tz, default ${DEFAULT_TZ}). reviewed_at: ISO with offset or local "YYYY-MM-DD HH:mm"; past times are fine (history is replayed).
 Versions: session_start returns server_version and tools_hash; if they changed during the conversation, ask the user to reconnect the connector.
 Grade later: answers typed in the phone UI with "Grade later" are listed by get_pending_grading; grade with rate (card_id, rating, feedback?).
+${NUDGE_NOTE}
 Editing: add_words on_conflict update/merge; update_note(s) merge tags; bulk_import for lists (schedule goes to the de>meaning card, meaning>de starts new); lookup checks which words exist. Only delete notes when the learner explicitly asks.`;
 
 function registerTools(server: McpServer, store: StoreDe): void {
@@ -526,6 +537,8 @@ function registerTools(server: McpServer, store: StoreDe): void {
     },
     wrap(async (a, tz) => store.setSchedule(a.cards as never, { tz })),
   );
+
+  registerNudgeTool(server, store);
 }
 
 export const TOOLS_HASH_DE = await hashToolDefs(

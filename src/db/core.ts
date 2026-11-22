@@ -66,6 +66,19 @@ export interface ReviewInput {
   parts?: Record<string, boolean> | null;
 }
 
+/**
+ * A teacher nudge on one card: later (used well in context: part of a good review's gain,
+ * `weight` 0..1, default 0.5), sooner (due now, no lapse), due (set the due date), reset (back
+ * to new), suspend / unsuspend. `reason` is kept in the nudge log.
+ */
+export interface NudgeInput {
+  card_id: string;
+  action: "later" | "sooner" | "due" | "reset" | "suspend" | "unsuspend";
+  weight?: number;
+  due?: string | number;
+  reason?: string | null;
+}
+
 /** Imported schedule as given over the API (times as ISO / local strings). */
 export interface ScheduleArg {
   state?: string | number;
@@ -671,9 +684,35 @@ export class StoreCore<
       )
       .bind(noteId, this.userId)
       .all<{ card_id: string; direction: D; answer: string | null; answered_at: number }>();
+    const { results: nudges } = await this.db
+      .prepare(
+        `SELECT c.direction, g.action, g.weight, g.reason, g.after, g.created_at FROM card_nudges g
+         JOIN ${t.cards} c ON c.id = g.card_id
+         WHERE c.note_id = ? AND g.user_id = ? AND g.language = ? ORDER BY g.created_at`,
+      )
+      .bind(noteId, this.userId, this.schema.language)
+      .all<{
+        direction: D;
+        action: string;
+        weight: number | null;
+        reason: string | null;
+        after: string | null;
+        created_at: number;
+      }>();
     return {
       ...(waiting.length
         ? { waiting_for_grading: waiting.map((x) => ({ ...x, answered_at: iso(x.answered_at) })) }
+        : {}),
+      ...(nudges.length
+        ? {
+            nudges: nudges.map(({ after, created_at, weight, reason, ...n }) => ({
+              ...n,
+              ...(weight != null ? { weight } : {}),
+              ...(reason ? { reason } : {}),
+              at: iso(created_at),
+              after: parseJson(after, null),
+            })),
+          }
         : {}),
       history: results.map(({ verified, affects_schedule, feedback, parts, ...r }) => ({
         ...r,
@@ -836,6 +875,120 @@ export class StoreCore<
         stability_days: Math.round(state.stability * 10) / 10,
         reviews_applied_after_import: hist.filter((h) => h.reviewed_at >= (p.state.last_review ?? -Infinity)).length,
       };
+    });
+    await this.commit(w);
+    return out;
+  }
+
+  /**
+   * Teacher nudges: change cards' schedules without a review (see NudgeInput). Each nudge is
+   * logged in card_nudges (shared table, with the language). The new state also becomes the
+   * card's replay starting point (initial_state), like set_schedule, so a later backdated
+   * review doesn't undo it. later/sooner: at most once per card per day.
+   */
+  async nudgeCards(items: NudgeInput[], opts: { tz?: string } = {}) {
+    if (!items.length || items.length > 200) throw new UserError("Give 1 to 200 cards");
+    const now = this.clock();
+    const tz = this.tz(opts.tz);
+    const ids = items.map((i) => i.card_id);
+    if (new Set(ids).size !== ids.length) throw new UserError("A card is listed twice");
+    const cards = await this.cardsByIds(ids);
+    const byId = new Map(cards.map((c) => [c.id, c]));
+    const missing = ids.filter((id) => !byId.has(id));
+    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
+    const { results: recent } = await this.db
+      .prepare(
+        `SELECT DISTINCT card_id FROM card_nudges WHERE user_id = ? AND language = ? AND action IN ('later', 'sooner')
+           AND created_at > ? AND card_id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(this.userId, this.schema.language, now - DAY, JSON.stringify(ids))
+      .all<{ card_id: string }>();
+    const nudgedToday = new Set(recent.map((r) => r.card_id));
+    const view = (s: SchedState, suspended: number) => ({
+      state: STATE_NAMES[s.state],
+      due: iso(s.due),
+      stability_days: Math.round(s.stability * 10) / 10,
+      suspended: !!suspended,
+    });
+    const w = this.writes(now);
+    const out = items.map((it) => {
+      const card = byId.get(it.card_id)!;
+      const before = pickState(card);
+      const base = { card_id: card.id, direction: card.direction, action: it.action };
+      const skip = (why: string) => ({ ...base, skipped: why });
+      let after: SchedState | null = null;
+      let suspended = card.suspended;
+      let weight: number | null = null;
+      switch (it.action) {
+        case "later": {
+          if (card.state === 0) return skip("new card: nothing to push back (rate it, or use set_schedule)");
+          if (nudgedToday.has(card.id)) return skip("already nudged later/sooner in the last 24 h");
+          weight = Math.min(1, Math.max(0, it.weight ?? 0.5));
+          // Part of what a "good" review now would give: stability and interval scale by weight,
+          // difficulty stays; never earlier than the current due date.
+          const good = applyReview(before, RATINGS.good, now);
+          const stability = before.stability + weight * (good.stability - before.stability);
+          const due = Math.max(before.due, Math.round(now + weight * (good.due - now)));
+          after = {
+            ...before,
+            stability,
+            due,
+            last_review: now,
+            elapsed_days: 0,
+            scheduled_days: Math.round((due - now) / DAY),
+          };
+          break;
+        }
+        case "sooner":
+          if (nudgedToday.has(card.id)) return skip("already nudged later/sooner in the last 24 h");
+          // Due now, no lapse: the next real review decides.
+          after = { ...before, due: Math.min(before.due, now) };
+          break;
+        case "due": {
+          const at =
+            it.due == null || it.due === "" ? NaN : typeof it.due === "number" ? it.due : parseTime(it.due, tz);
+          if (Number.isNaN(at))
+            throw new UserError(`Bad due for ${card.id}: ${String(it.due)} (ISO 8601 or "YYYY-MM-DD HH:mm")`);
+          after = { ...before, due: at };
+          break;
+        }
+        case "reset":
+          // Back to new; history is kept but no longer replayed (last_review marks the cut).
+          after = { ...emptyState(now), last_review: now };
+          break;
+        case "suspend":
+        case "unsuspend":
+          suspended = it.action === "suspend" ? 1 : 0;
+          w.cardFlags.push([card.id, suspended]);
+          break;
+        default:
+          throw new UserError(`Unknown action "${String(it.action)}" (later|sooner|due|reset|suspend|unsuspend)`);
+      }
+      if (after) {
+        w.imported.push({ id: card.id, ...after });
+        w.states.push({ id: card.id, ...after });
+      }
+      const res = { before: view(before, card.suspended), after: view(after ?? before, suspended) };
+      w.post.push(
+        this.db
+          .prepare(
+            `INSERT INTO card_nudges (id, user_id, language, card_id, action, weight, reason, before, after, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            this.id(),
+            this.userId,
+            this.schema.language,
+            card.id,
+            it.action,
+            weight,
+            clean(it.reason),
+            JSON.stringify(res.before),
+            JSON.stringify(res.after),
+            now,
+          ),
+      );
+      return { ...base, ...res, ...(weight != null ? { weight } : {}) };
     });
     await this.commit(w);
     return out;
