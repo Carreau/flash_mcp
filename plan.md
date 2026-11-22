@@ -354,7 +354,8 @@ Goal: fresh prompts from the teacher, answered once and graded later, so the lea
 - Storage: one shared `exercises` table with a `language` column (like study_sessions): prompt, hints, model_answers JSON, targets JSON, created_at, expires_at, answer, answered_at, graded_at, rating, feedback, session_id.
 - MCP: `add_exercises` (batch); answers show up in get_pending_grading; `grade_exercises` (rating + feedback). session_start lists struggled notes, so the teacher can write exercises for exactly those.
 - UI: a session ends with up to N open exercises (or a separate "Exercises (3)" button on the language card); free-text answer, always sent to the teacher. If it matches a model answer (span-by-span for Japanese), it is marked correct straight away and the teacher only sees it in a summary.
-- Open: should a graded exercise also count for its target cards? Proposal: log it as evidence (review_log with affects_schedule = 0) first, and decide later whether a good answer may push the target card's schedule.
+- Decided 2026-11-22: exercises/sentences are decided later. For now the teacher grades sentence work itself and nudges the underlying word cards with a `nudge_cards` tool (to build): `later` = partial gain (weight × what a good review would add, default 0.5, difficulty unchanged), `sooner` = due now without a lapse; at most one nudge per card per day, logged with source "nudge" and a reason. The MCP description will tell the teacher about it.
+- (Superseded) Open: should a graded exercise also count for its target cards? Proposal: log it as evidence (review_log with affects_schedule = 0) first, and decide later whether a good answer may push the target card's schedule.
 
 ### Deploy checklist (branch `multi-language`, prepared 2026-11-21)
 

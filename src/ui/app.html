@@ -310,6 +310,7 @@ a.set-row:hover { text-decoration: none; }
 .set-row:has(:disabled) { opacity: .5; }
 .set-row input[type=checkbox] { width: 26px; height: 26px; flex: none; margin: 0; }
 .set-row .unit { display: flex; align-items: center; gap: 8px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .set-row .chev { color: var(--muted); font-size: 1.3rem; }
 /* Rows with a long hint: control goes under the text instead of squeezing it. */
 .set-row.stack { flex-wrap: wrap; }
@@ -1127,7 +1128,12 @@ async function viewSettings(tok) {
         h("small", null, "Switch between the languages you study")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))),
     group("Account",
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Signed in", h("small", null, me?.email || "")),
-        h("button", { type: "button", onclick: logout }, "Log out")))].filter(Boolean));
+        h("button", { type: "button", onclick: logout }, "Log out")),
+      // For debugging: which build is live.
+      h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Version",
+        h("small", { class: "mono" }, me?.version?.commit
+          ? `${me.version.commit} · deployed ${me.version.deployed_at ? fmtDate(me.version.deployed_at) : "?"}`
+          : "development build"))))].filter(Boolean));
 }
 
 // ---------- Teacher feedback ----------

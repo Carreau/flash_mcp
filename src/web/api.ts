@@ -143,7 +143,12 @@ export async function handleApi(
     return err("Missing X-Requested-With header", 403);
 
   try {
-    if (m === "GET" && url.pathname === "/api/me") return json({ email: user.email, languages: UI_LANGUAGES });
+    if (m === "GET" && url.pathname === "/api/me")
+      return json({
+        email: user.email,
+        languages: UI_LANGUAGES,
+        version: { commit: env.GIT_COMMIT ?? null, deployed_at: env.DEPLOYED_AT ?? null },
+      });
     if (m === "GET" && url.pathname === "/api/languages") return json(await languageCounts(env, user.userId));
     const route = /^\/api\/(ja|de|en)(\/.*)$/.exec(url.pathname);
     if (!route) return err("Not found: use /api/<language>/... (ja, de, en)", 404);

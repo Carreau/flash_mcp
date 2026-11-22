@@ -150,6 +150,8 @@ describe("web ui", () => {
     await new StoreDe(env.DB, "u-web").addWords("Deutsch", [{ lemma: "der Schlüssel, die Schlüssel", meaning: "key" }]);
     const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
     expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ ja: 1, de: 1, en: 0 });
+    const me = await (await api("/me")).json<any>();
+    expect(me).toMatchObject({ email: "web@example.com", version: { commit: null, deployed_at: null } });
     // Every language route needs its prefix now.
     expect((await api("/due")).status).toBe(404);
 
