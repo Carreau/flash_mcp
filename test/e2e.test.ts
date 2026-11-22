@@ -272,6 +272,8 @@ describe("oauth + mcp end to end", () => {
       expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]),
     );
     expect(tools.map((t) => t.name)).not.toContain("settings");
+    // Same shared tools as the Japanese server.
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["nudge_cards", "lesson_history"]));
     for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/])
       expect(JSON.stringify(tools)).not.toMatch(bad);
     const addWords = tools.find((t) => t.name === "add_words")!;

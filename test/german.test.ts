@@ -330,3 +330,60 @@ describe("German identity (teacher feedback 2026-11-22)", () => {
     });
   });
 });
+
+describe("German lookup and updates (follow-up 2026-11-22)", () => {
+  it("lookup prefers the lemma as written; pos narrows; candidates carry pos", async () => {
+    await de.addWords("Lessons", [
+      { lemma: "Morgen", article: "der", meaning: "morning" },
+      { lemma: "morgen", pos: "adv", meaning: "tomorrow" },
+      { lemma: "sein", pos: "verb", meaning: "to be" },
+      { lemma: "sein", pos: "possessive", meaning: "his" },
+    ]);
+    const r = (await de.lookup({
+      words: [
+        { lemma: "morgen" },
+        { lemma: "Morgen" },
+        { lemma: "MORGEN" },
+        { lemma: "sein", pos: "verb" },
+        { lemma: "sein" },
+      ],
+    })) as any;
+    const [low, cap, upper, seinVerb, sein] = r.words;
+    expect(low).toMatchObject({ found: true });
+    expect(JSON.stringify(low)).toContain("tomorrow");
+    expect(cap).toMatchObject({ found: true });
+    expect(JSON.stringify(cap)).toContain("morning");
+    expect(upper.status).toBe("ambiguous");
+    expect(seinVerb).toMatchObject({ found: true });
+    expect(JSON.stringify(seinVerb)).toContain("to be");
+    expect(sein.status).toBe("ambiguous");
+    expect(sein.candidates.map((c: any) => c.pos).sort()).toEqual(["possessive", "verb"]);
+  });
+
+  it("session_end: morgen and Morgen resolve to their own notes", async () => {
+    await de.addWords("Lessons", [
+      { lemma: "Morgen", article: "der", meaning: "morning" },
+      { lemma: "morgen", pos: "adv", meaning: "tomorrow" },
+    ]);
+    const s = await de.sessionStart({ include_due: false });
+    const out = (await de.sessionEnd(s.session_id, {
+      reviews: [
+        { lemma: "morgen", direction: "de>meaning", rating: "good" },
+        { lemma: "Morgen", direction: "de>meaning", rating: "good" },
+      ],
+    })) as any;
+    expect(out.problems).toEqual([]);
+  });
+
+  it("on_conflict update returns the note after the change, and before", async () => {
+    await de.addWords("Lessons", [{ lemma: "Ferien", article: "die", plural: "die Ferien", meaning: "holidays" }]);
+    const [u] = (await de.addWords(
+      "Lessons",
+      [{ lemma: "Ferien", article: "die", plural_only: true, meaning: "holidays" }],
+      {
+        on_conflict: "update",
+      },
+    )) as any[];
+    expect(u).toMatchObject({ status: "updated", matched: { plural: "(pl.)" }, before: { plural: "die Ferien" } });
+  });
+});

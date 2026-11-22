@@ -354,13 +354,20 @@ function registerTools(server: McpServer, store: StoreDe): void {
     "lookup",
     {
       description:
-        "Check which words exist (up to 500). Match on the folded lemma (ae/oe/ue/ss, case); article and meaning narrow; no exact match → same sound (Kölner Phonetik) returned with fuzzy: true. " +
-        "Per word: found, note_id, article, plural, meaning, trap, cards (direction, state, last rating, next due, lapses). Several hits → ambiguous with candidates.",
+        "Check which words exist (up to 500). The lemma exactly as written wins (morgen → the adverb, Morgen → der Morgen); otherwise the folded lemma (ae/oe/ue/ss, case: MORGEN matches both); article, pos and meaning narrow; no exact match → same sound (Kölner Phonetik) returned with fuzzy: true. " +
+        "Per word: found, note_id, article, plural, pos, meaning, trap, cards (direction, state, last rating, next due, lapses). Several hits → ambiguous with candidates (with pos).",
       inputSchema: z.object({
         deck: short().optional(),
         deck_only: z.boolean().optional(),
         words: z
-          .array(z.object({ lemma: short(), article, meaning: text().nullish() }))
+          .array(
+            z.object({
+              lemma: short(),
+              article,
+              pos: short().nullish().describe("Narrows homographs without an article (sein verb / sein possessive)"),
+              meaning: text().nullish(),
+            }),
+          )
           .min(1)
           .max(500),
         tz: tzSchema(),

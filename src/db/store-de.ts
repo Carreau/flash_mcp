@@ -94,7 +94,7 @@ interface BulkRowDe extends BulkRowBase {
   verb_forms?: string | null;
   separable?: string | null;
 }
-type LookupDe = { lemma: string; article?: string | null; meaning?: string | null };
+type LookupDe = { lemma: string; article?: string | null; pos?: string | null; meaning?: string | null };
 
 // ---------- German rules ----------
 
@@ -258,7 +258,7 @@ const GERMAN: WordLang<DeDirection> = {
   wordInfo: (n) => pick(n, ["lemma", "article", "plural", "pos", "verb_forms", "separable"]),
   afterAnswer: (n) => ({ full: fullForm(n) }),
   presentFaces: (n) => pick(n, WORD_FIELDS),
-  briefFaces: (n) => ({ lemma: n.lemma, article: n.article, meaning: n.meaning }),
+  briefFaces: (n) => ({ lemma: n.lemma, article: n.article, pos: n.pos ?? null, meaning: n.meaning }),
   lookupExtra: (n) => ({ plural: n.plural, pos: n.pos }),
   accept: (n, face, extra) => acceptedAnswersDe(asDeNote(n, extra), face),
   parts: (n, extra) => answerPartsDe(asDeNote(n, extra)),

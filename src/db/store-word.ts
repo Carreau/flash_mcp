@@ -321,17 +321,22 @@ function matchWord<D extends string>(
     let hits = list;
     let qualifierMismatch = false;
     const id = lang.identity;
-    if (q.strict && id) {
-      let caseOff: WordRowWithDeck[] = [];
-      if (!qualifier) {
-        const shape = hits.filter((n) => id.sameCase(text(n[lang.cols.word]), word));
-        caseOff = hits.filter((n) => !shape.includes(n));
-        hits = shape;
-      }
-      if (q.secondary) hits = hits.filter((n) => !n[id.secondary] || n[id.secondary] === q.secondary);
-      if (!hits.length)
-        return { status: "not_found", candidates: caseOff, ...(caseOff.length ? { case_mismatch: true } : {}) };
+    // The word exactly as written wins over folded matches (morgen → the adverb, Morgen → der Morgen);
+    // folding (voice transcripts, MORGEN) only applies when nothing is written the same.
+    if (!fuzzy) {
+      const nfc = word.normalize("NFC").trim();
+      const same = hits.filter((n) => text(n[lang.cols.word]).normalize("NFC").trim() === nfc);
+      if (same.length) hits = same;
     }
+    let caseOff: WordRowWithDeck[] = [];
+    if (q.strict && id && !qualifier) {
+      const shape = hits.filter((n) => id.sameCase(text(n[lang.cols.word]), word));
+      caseOff = hits.filter((n) => !shape.includes(n));
+      hits = shape;
+    }
+    if (id && q.secondary) hits = hits.filter((n) => !n[id.secondary] || n[id.secondary] === q.secondary);
+    if (!hits.length)
+      return { status: "not_found", candidates: caseOff, ...(caseOff.length ? { case_mismatch: true } : {}) };
     if (qualifier) {
       const same = hits.filter((n) => n[qcol] === qualifier);
       if (same.length) hits = same;
@@ -747,7 +752,7 @@ export class WordStore<
         target = same[0];
         if (target) reason = `no ${this.qc} given, matched by ${this.wc}${sec ? ` and ${id!.secondary}` : ""}`;
       }
-      const matched = target ? { matched: this.matched(target), reason } : {};
+      const matched = target ? { matched: this.matched({ ...target }), reason } : {};
       if (target && planned.has(target.id)) {
         out.push({ note_id: target.id, ...base, status: "exists", cards: [], ...matched });
         continue;
@@ -761,7 +766,17 @@ export class WordStore<
           if (it.extra) u.extra_merge = JSON.stringify(it.extra);
           w.patchNote(u as unknown as NU);
           w.addTags(target.id, it.input.tags);
-          out.push({ note_id: target.id, ...base, status: "updated", cards: [], ...matched });
+          // matched = the note as it will be; before = as it was.
+          const { id: _id, extra_merge: _x, ...changed } = u;
+          out.push({
+            note_id: target.id,
+            ...base,
+            status: "updated",
+            cards: [],
+            matched: this.matched({ ...target, ...changed }),
+            before: matched.matched,
+            reason,
+          });
         } else if (onConflict === "merge") {
           const requested = this.wordDirections(
             it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections,
@@ -794,7 +809,9 @@ export class WordStore<
             ...base,
             status: "merged",
             cards: [...plan.create, ...plan.activate],
-            ...matched,
+            matched: this.matched(target),
+            before: matched.matched,
+            reason,
           });
         } else {
           out.push({ note_id: target.id, ...base, status: "exists", cards: [], ...matched });
@@ -1288,7 +1305,9 @@ export class WordStore<
       const word = text(q(x)[this.wc]);
       const qualifier = (q(x)[this.qc] as string | null | undefined) ?? null;
       const query = { [this.wc]: word, [this.qc]: qualifier };
-      const m = matchWord(this.lang, pool, { word, qualifier, meaning: x.meaning, deck: opts.deck });
+      const secCol = this.lang.identity?.secondary;
+      const secondary = secCol ? this.lang.normalizeField(secCol, q(x)[secCol]) : null;
+      const m = matchWord(this.lang, pool, { word, qualifier, meaning: x.meaning, deck: opts.deck, secondary });
       if (m.status === "found") {
         const n = m.note!;
         return {
@@ -1309,7 +1328,7 @@ export class WordStore<
         found: false,
         status: m.status,
         ...(m.fuzzy ? { fuzzy: true } : {}),
-        ...(m.candidates.length ? { candidates: dedupe(m.candidates.map((n) => this.brief(n))) } : {}),
+        ...(m.candidates.length ? { candidates: dedupe(m.candidates.map((n) => this.matched(n))) } : {}),
       };
     });
     return {
