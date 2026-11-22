@@ -550,6 +550,9 @@ exports[`golden: checkAnswer > verdict table 1`] = `
     "verdict": {
       "close": false,
       "correct": false,
+      "unverifiable": true,
+      "verified": false,
+      "warning": "Typed with kanji: the reading can't be checked; your teacher will grade it.",
     },
   },
   {
@@ -575,8 +578,11 @@ exports[`golden: checkAnswer > verdict table 1`] = `
     "face": "kana",
     "shown": "水",
     "verdict": {
-      "close": true,
+      "close": false,
       "correct": false,
+      "unverifiable": true,
+      "verified": false,
+      "warning": "Typed with kanji: the reading can't be checked; your teacher will grade it.",
     },
   },
   {
@@ -796,8 +802,9 @@ exports[`golden: checkAnswer > verdict table 1`] = `
     "face": "meaning",
     "shown": undefined,
     "verdict": {
-      "close": true,
-      "correct": false,
+      "close": false,
+      "correct": true,
+      "warning": "typo accepted: friend",
     },
   },
   {

@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../src/model/directions";
 import { checkAnswer, normalizeJa } from "../src/model/grading";
+
+type Note = Parameters<typeof acceptedAnswers>[0];
+/** What POST /api/ja/check does for one card. */
+function check(note: Note, direction: Direction, answer: string) {
+  const [show, face] = splitDirection(direction);
+  const shown = (note as unknown as Record<string, string | undefined>)[show];
+  const marked = face === "front" || face === "back" ? [note[face]].filter((x): x is string => !!x) : [];
+  return checkAnswer(
+    face,
+    answer,
+    acceptedAnswers(note, face, show),
+    shown,
+    marked,
+    acceptedWithWarning(note, face, show),
+  );
+}
 
 describe("grading", () => {
   it("kana: katakana/hiragana, width and spaces don't matter", () => {
@@ -54,7 +71,7 @@ describe("grading", () => {
     expect(checkAnswer("meaning", "meal", ["cooked rice, meal"]).correct).toBe(true);
     expect(checkAnswer("meaning", "to walk", ["walk"]).correct).toBe(true);
     expect(checkAnswer("meaning", "cold", ["cold (weather)"]).correct).toBe(true);
-    expect(checkAnswer("meaning", "frend", ["friend"])).toEqual({ correct: false, close: true });
+    expect(checkAnswer("meaning", "bok", ["book"])).toEqual({ correct: false, close: true });
     expect(checkAnswer("meaning", "cat", ["dog"]).correct).toBe(false);
     expect(checkAnswer("meaning", "", ["dog"]).correct).toBe(false);
   });
@@ -107,5 +124,104 @@ describe("grading", () => {
       warning: expect.stringMatching(/reading can't be checked/),
     });
     expect(checkAnswer("kana", "猫", ["いぬ"], "犬").correct).toBe(false);
+  });
+
+  describe("teacher cases (answers typed on a phone IME)", () => {
+    const kanaOnly = (kana: string, meaning: string, extra?: Record<string, unknown>): Note => ({
+      type: "word",
+      kana,
+      meaning,
+      extra: extra ?? null,
+    });
+
+    it("kana-only word typed in kanji is unverifiable, never plain wrong", () => {
+      for (const [kana, typed] of [
+        ["よる", "夜"],
+        ["わすれました", "忘れました"],
+        ["こうしん", "更新"],
+      ] as const) {
+        expect(check(kanaOnly(kana, "x"), "meaning>kana", typed)).toMatchObject({
+          correct: false,
+          unverifiable: true,
+          verified: false,
+          warning: expect.stringMatching(/teacher/),
+        });
+      }
+      // Plain kana answers are still judged normally.
+      expect(check(kanaOnly("よる", "night"), "meaning>kana", "あさ")).toEqual({ correct: false, close: false });
+    });
+
+    it("kanji face with some kanji written in kana is correct, unverified", () => {
+      const note: Note = { type: "word", kanji: "お茶碗", kana: "おちゃわん", meaning: "rice bowl" };
+      for (const typed of ["お茶わん", "おちゃ碗", "お茶碗"]) {
+        expect(check(note, "meaning>kana", typed)).toMatchObject({ correct: true, verified: false });
+      }
+      expect(check(note, "meaning>kana", "お茶わん").warning).toMatch(/Mixed/);
+      // Kana must be consistent with the reading.
+      expect(check(note, "meaning>kana", "お茶わ").correct).toBe(false);
+      expect(check(note, "meaning>kana", "お茶ばん").correct).toBe(false);
+      // Also on kanji>kana (the shown kanji is the kanji form).
+      expect(check(note, "kanji>kana", "お茶わん")).toMatchObject({ correct: true, verified: false });
+      // Okurigana: 食べる / たべる.
+      const taberu: Note = { type: "word", kanji: "食べる", kana: "たべる", meaning: "eat" };
+      expect(check(taberu, "meaning>kana", "食べる").correct).toBe(true);
+      expect(check(taberu, "meaning>kana", "食る").correct).toBe(false);
+    });
+
+    it("alt_kana and alt_kanji are honoured on kana faces", () => {
+      const nomu: Note = {
+        type: "word",
+        kanji: "飲む",
+        kana: "のむ",
+        meaning: "to drink",
+        extra: { alt_kana: ["のみます"], alt_kanji: ["飲みます"] },
+      };
+      expect(check(nomu, "meaning>kana", "のみます")).toEqual({ correct: true, close: false });
+      expect(check(nomu, "meaning>kana", "飲みます")).toMatchObject({ correct: true, verified: false });
+      expect(check(nomu, "meaning>kana", "飲む")).toMatchObject({ correct: true, verified: false });
+      expect(check(nomu, "kanji>kana", "のみます")).toEqual({ correct: true, close: false });
+      // kanji>kana: the alt kanji typed back is accepted like the shown kanji.
+      expect(check(nomu, "kanji>kana", "飲みます")).toMatchObject({ correct: true, verified: false });
+      // Mixed spelling of the alt kanji against the alt kana.
+      expect(check(nomu, "meaning>kana", "飲まない").correct).toBe(false);
+      // meaning>kanji uses alt_kanji too.
+      expect(check(nomu, "meaning>kanji", "飲みます")).toEqual({ correct: true, close: false });
+    });
+
+    it("alt_meanings are honoured on meaning faces", () => {
+      const oshii = kanaOnly("おしい", "regrettable", { alt_meanings: ["almost", "nearly right"] });
+      expect(check(oshii, "kana>meaning", "almost")).toEqual({ correct: true, close: false });
+      expect(check(oshii, "kana>meaning", "nearly right")).toEqual({ correct: true, close: false });
+      expect(check(oshii, "kana>meaning", "regrettable")).toEqual({ correct: true, close: false });
+    });
+
+    it("alt_backs and alt_fronts are honoured on basic notes", () => {
+      const note: Note = {
+        type: "basic",
+        front: "Good morning",
+        back: "おはようございます",
+        extra: { alt_backs: ["おはよう"], alt_fronts: ["Morning"] },
+      };
+      expect(check(note, "front>back", "おはよう").correct).toBe(true);
+      expect(check(note, "back>front", "Morning").correct).toBe(true);
+    });
+
+    it("meaning: small typos on longer words are accepted with a warning", () => {
+      const kaisha: Note = { type: "word", kanji: "会社", kana: "かいしゃ", meaning: "company" };
+      expect(check(kaisha, "kanji>meaning", "companie")).toMatchObject({
+        correct: true,
+        warning: "typo accepted: company",
+      });
+      expect(checkAnswer("meaning", "frend", ["friend"])).toMatchObject({
+        correct: true,
+        warning: "typo accepted: friend",
+      });
+      // 5-6 letters: one edit only.
+      expect(checkAnswer("meaning", "fiend", ["friend"]).correct).toBe(true);
+      expect(checkAnswer("meaning", "fiendd", ["friends"]).correct).toBe(true);
+      expect(checkAnswer("meaning", "fend", ["friend"]).correct).toBe(false);
+      // Short words keep the old "close" behaviour.
+      expect(checkAnswer("meaning", "bok", ["book"])).toEqual({ correct: false, close: true });
+    });
   });
 });
