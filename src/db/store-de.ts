@@ -1,8 +1,10 @@
 import {
+  type AnswerPartDe,
   type DeArticle,
   type DeNote,
   acceptedAnswersDe,
   answerPartsDe,
+  checkAnswerDe,
   foldDe,
   formKeyDe,
   koelnerPhonetik,
@@ -242,6 +244,8 @@ const GERMAN: WordLang<DeDirection> = {
   lookupExtra: (n) => ({ plural: n.plural, pos: n.pos }),
   accept: (n, face, extra) => acceptedAnswersDe(asDeNote(n, extra), face),
   parts: (n, extra) => answerPartsDe(asDeNote(n, extra)),
+  check: (face, answer, accept, parts) =>
+    checkAnswerDe(face, answer, accept, { spelling: "strict", parts: parts as AnswerPartDe[] }),
 };
 
 /** The German store (de_* tables). rate, gradeLater, setSchedule, listDecks and stats come from StoreCore. */

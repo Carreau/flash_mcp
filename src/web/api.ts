@@ -1,10 +1,25 @@
+import { type LanguageTables, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA } from "../db/schema";
 import { Store, UserError } from "../db/store";
+import { StoreDe } from "../db/store-de";
+import { StoreEn } from "../db/store-en";
 import { acceptedAnswers, splitDirection, type Direction } from "../model/directions";
 import { checkAnswer } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
-// through Store, which scopes all queries by user_id.
+// through a store, which scopes all queries by user_id.
+// Paths: /api/<lang>/... with lang ja, de or en; /api/... without a language is Japanese.
+// /api/me and /api/languages are language-neutral.
+
+const UI_LANGUAGES = ["ja", "de", "en"] as const;
+type UiLang = (typeof UI_LANGUAGES)[number];
+const TABLES: Record<UiLang, LanguageTables> = { ja: JA_SCHEMA.tables, de: DE_SCHEMA.tables, en: EN_SCHEMA.tables };
+/** Word fields the note form may edit, besides deck/meaning/front/back/notes/trap/tags. */
+const WORD_EDIT_FIELDS = {
+  de: ["lemma", "article", "plural", "pos", "verb_forms", "separable"],
+  en: ["word", "pos", "ipa", "verb_forms", "particle", "variants"],
+} as const;
+const COMMON_EDIT_FIELDS = ["deck", "meaning", "front", "back", "notes", "trap", "tags"];
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -62,7 +77,12 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
  * (index 0 = the rest of today), then "later". Active cards only; cards with an answer
  * waiting for grading are skipped, like the due counts. Read-only, one query.
  */
-async function dueForecast(env: Env, userId: string, opts: { deck?: string; days: number; tz: string }) {
+async function dueForecast(
+  env: Env,
+  userId: string,
+  t: LanguageTables,
+  opts: { deck?: string; days: number; tz: string },
+) {
   const days = Math.max(1, Math.min(60, Math.floor(opts.days) || 14));
   if (!isValidTz(opts.tz)) throw new UserError(`Unknown time zone "${opts.tz}"`);
   const now = Date.now();
@@ -77,9 +97,9 @@ async function dueForecast(env: Env, userId: string, opts: { deck?: string; days
     `SELECT bucket, is_new, COUNT(*) AS n FROM (
        SELECT c.state = 0 AS is_new,
               CASE WHEN c.state = 0 OR c.due <= ?2 THEN -1 ELSE (SELECT COUNT(*) FROM json_each(?3) WHERE value <= c.due) END AS bucket
-       FROM cards c JOIN notes n ON n.id = c.note_id JOIN decks dk ON dk.id = n.deck_id
+       FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} dk ON dk.id = n.deck_id
        WHERE c.user_id = ?1 AND c.suspended = 0
-         AND NOT EXISTS (SELECT 1 FROM pending_answers pa WHERE pa.card_id = c.id AND pa.graded_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM ${t.pendingAnswers} pa WHERE pa.card_id = c.id AND pa.graded_at IS NULL)
          -- Like get_due: a new card is only offered once its due time has passed.
          AND NOT (c.state = 0 AND c.due > ?2)
          AND (?4 IS NULL OR dk.name = ?4))
@@ -108,117 +128,200 @@ export async function handleApi(
   user: { userId: string; email: string },
 ): Promise<Response> {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/api/, "");
-  const q = url.searchParams;
   const m = request.method;
-  const store = new Store(env.DB, user.userId);
-
   // CSRF: a custom header can't be sent cross-origin without a CORS preflight, which we never allow.
   if (m !== "GET" && request.headers.get("X-Requested-With") !== "flash")
     return err("Missing X-Requested-With header", 403);
 
+  const route = /^\/api(?:\/(ja|de|en))?(\/.*)$/.exec(url.pathname);
+  if (!route) return err("Not found", 404);
+  const lang = (route[1] ?? "ja") as UiLang;
+  const path = route[2]!;
   try {
-    if (m === "GET" && path === "/me") return json({ email: user.email });
-    if (m === "GET" && path === "/decks") return json(await store.listDecks());
-    if (m === "GET" && path === "/tags") {
-      const { results } = await env.DB.prepare(
-        `SELECT t.tag, COUNT(*) AS notes FROM note_tags t JOIN notes n ON n.id = t.note_id
-         WHERE n.user_id = ? GROUP BY t.tag ORDER BY t.tag`,
-      )
-        .bind(user.userId)
-        .all();
-      return json(results);
-    }
-    if (m === "GET" && path === "/notes") {
-      const type = str(q.get("type"));
-      return json(
-        await store.searchNotes({
-          query: str(q.get("query")),
-          deck: str(q.get("deck")),
-          tag: str(q.get("tag")),
-          type: type === "word" || type === "basic" ? type : undefined,
-          limit: num(q.get("limit")),
-          offset: num(q.get("offset")),
-        }),
-      );
-    }
-    const noteMatch = /^\/notes\/([^/]+)(\/directions)?$/.exec(path);
-    if (noteMatch) {
-      const id = decodeURIComponent(noteMatch[1]!);
-      if (noteMatch[2]) {
-        if (m !== "POST") return err("Method not allowed", 405);
-        const b = await body<{ enable?: Direction[]; disable?: Direction[] }>(request);
-        return json(await store.setDirections(id, b.enable ?? [], b.disable ?? []));
-      }
-      if (m === "GET") return json(await store.noteHistory(id));
-      if (m === "PATCH") {
-        const b = await body<Record<string, unknown>>(request);
-        const allowed = ["deck", "kanji", "kana", "meaning", "front", "back", "notes", "trap", "tags"];
-        const update = Object.fromEntries(Object.entries(b).filter(([k]) => allowed.includes(k)));
-        // The web form edits the full tag list, so replace rather than merge.
-        return json(await store.updateNote(id, { ...update, replace_tags: true }));
-      }
-      if (m === "DELETE") return json(await store.deleteNote(id));
-    }
-    if (m === "GET" && path === "/due") {
-      return json(
-        await store.getDue({
-          deck: str(q.get("deck")),
-          tag: str(q.get("tag")),
-          limit: num(q.get("limit")),
-          new_limit: num(q.get("new_limit")),
-          include_new: bool(q.get("include_new")),
-          ask_mode: ["grouped", "same_script", "single"].includes(q.get("ask_mode") ?? "")
-            ? q.get("ask_mode")
-            : undefined,
-          // Practice ahead of schedule (cards not due yet).
-          include_not_due: bool(q.get("include_not_due")),
-        } as Parameters<Store["getDue"]>[0]),
-      );
-    }
-    if (m === "GET" && path === "/due_forecast") {
-      return json(
-        await dueForecast(env, user.userId, {
-          deck: str(q.get("deck")),
-          days: num(q.get("days")) ?? 14,
-          tz: str(q.get("tz")) ?? FALLBACK_TZ,
-        }),
-      );
-    }
-    if (m === "POST" && path === "/check") {
-      const b = await body<{ answers: { card_id: string; answer: string }[] }>(request);
-      return json(await checkAnswers(env, user.userId, b.answers));
-    }
-    if (m === "POST" && path === "/rate") {
-      const b = await body<{ reviews: Parameters<Store["rate"]>[0] }>(request);
-      if (!Array.isArray(b.reviews)) throw new UserError("reviews must be a list");
-      return json(await store.rate(b.reviews.map((r) => ({ ...r, source: "ui" as const }))));
-    }
-    if (m === "POST" && path === "/grade-later") {
-      const b = await body<{ answers: { card_id: string; answer?: string }[] }>(request);
-      if (!Array.isArray(b.answers)) throw new UserError("answers must be a list");
-      // Time is the server's: the learner answers now.
-      return json(
-        await store.gradeLater(
-          b.answers.map((a) => ({ card_id: String(a.card_id), answer: a.answer == null ? null : String(a.answer) })),
-        ),
-      );
-    }
-    if (m === "GET" && path === "/pending")
-      return json(await store.pendingGrading({ deck: str(q.get("deck")), limit: num(q.get("limit")) }));
-    if (m === "GET" && path === "/feedback")
-      return json(await store.feedbackInbox({ unseen_only: bool(q.get("unseen")), limit: num(q.get("limit")) }));
-    if (m === "POST" && path === "/feedback/seen") {
-      const b = await body<{ review_ids: string[] }>(request);
-      return json(await store.markFeedbackSeen(b.review_ids));
-    }
-    if (m === "GET" && path === "/settings") return json(await store.getSettings());
-    if (m === "PUT" && path === "/settings") return json(await store.updateSettings(await body(request)));
-    if (m === "GET" && path === "/stats")
-      return json(await store.stats({ deck: str(q.get("deck")), days: num(q.get("days")) }));
-    return err("Not found", 404);
+    if (m === "GET" && path === "/me") return json({ email: user.email, languages: UI_LANGUAGES });
+    if (m === "GET" && path === "/languages") return json(await languageCounts(env, user.userId));
+    const api: Api = { request, env, user, path, q: url.searchParams, m };
+    if (lang === "ja") return await handleJa(api);
+    return await handleWord(
+      api,
+      lang,
+      lang === "de" ? new StoreDe(env.DB, user.userId) : new StoreEn(env.DB, user.userId),
+    );
   } catch (e) {
     if (e instanceof UserError) return err(e.message, 400);
     throw e;
   }
+}
+
+interface Api {
+  request: Request;
+  env: Env;
+  user: { userId: string; email: string };
+  path: string;
+  q: URLSearchParams;
+  m: string;
+}
+
+/** Notes and due cards per language, so the UI can offer only the languages in use. */
+async function languageCounts(env: Env, userId: string) {
+  const rows = await env.DB.batch(
+    UI_LANGUAGES.map((l) =>
+      env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM ${TABLES[l].notes} WHERE user_id = ?1) AS notes,
+                (SELECT COUNT(*) FROM ${TABLES[l].cards} WHERE user_id = ?1 AND suspended = 0 AND due <= ?2) AS due`,
+      ).bind(userId, Date.now()),
+    ),
+  );
+  return UI_LANGUAGES.map((language, i) => {
+    const r = (rows[i]?.results[0] ?? {}) as { notes?: number; due?: number };
+    return { language, notes: r.notes ?? 0, due: r.due ?? 0 };
+  });
+}
+
+/** Routes shared by every language; null when the path isn't one of them. */
+async function shared(api: Api, store: Store | StoreDe | StoreEn, lang: UiLang): Promise<Response | null> {
+  const { path, q, m, env, user, request } = api;
+  if (m === "GET" && path === "/decks") return json(await store.listDecks());
+  if (m === "GET" && path === "/tags") return json(await store.listTags());
+  if (m === "GET" && path === "/due_forecast") {
+    return json(
+      await dueForecast(env, user.userId, TABLES[lang], {
+        deck: str(q.get("deck")),
+        days: num(q.get("days")) ?? 14,
+        tz: str(q.get("tz")) ?? FALLBACK_TZ,
+      }),
+    );
+  }
+  if (m === "POST" && path === "/rate") {
+    const b = await body<{ reviews: Parameters<Store["rate"]>[0] }>(request);
+    if (!Array.isArray(b.reviews)) throw new UserError("reviews must be a list");
+    return json(await store.rate(b.reviews.map((r) => ({ ...r, source: "ui" as const }))));
+  }
+  if (m === "POST" && path === "/grade-later") {
+    const b = await body<{ answers: { card_id: string; answer?: string }[] }>(request);
+    if (!Array.isArray(b.answers)) throw new UserError("answers must be a list");
+    // Time is the server's: the learner answers now.
+    return json(
+      await store.gradeLater(
+        b.answers.map((a) => ({ card_id: String(a.card_id), answer: a.answer == null ? null : String(a.answer) })),
+      ),
+    );
+  }
+  if (m === "GET" && path === "/pending")
+    return json(await store.pendingGrading({ deck: str(q.get("deck")), limit: num(q.get("limit")) }));
+  if (m === "GET" && path === "/feedback")
+    return json(await store.feedbackInbox({ unseen_only: bool(q.get("unseen")), limit: num(q.get("limit")) }));
+  if (m === "POST" && path === "/feedback/seen") {
+    const b = await body<{ review_ids: string[] }>(request);
+    return json(await store.markFeedbackSeen(b.review_ids));
+  }
+  if (m === "GET" && path === "/stats")
+    return json(await store.stats({ deck: str(q.get("deck")), days: num(q.get("days")) }));
+  if (m === "GET" && path === "/notes") {
+    const type = str(q.get("type"));
+    return json(
+      await store.searchNotes({
+        query: str(q.get("query")),
+        deck: str(q.get("deck")),
+        tag: str(q.get("tag")),
+        type: type === "word" || type === "basic" ? type : undefined,
+        limit: num(q.get("limit")),
+        offset: num(q.get("offset")),
+      }),
+    );
+  }
+  return null;
+}
+
+const pickFields = (b: Record<string, unknown>, allowed: readonly string[]) =>
+  Object.fromEntries(Object.entries(b).filter(([k]) => allowed.includes(k)));
+
+async function handleWord(api: Api, lang: "de" | "en", store: StoreDe | StoreEn): Promise<Response> {
+  const { path, q, m, request } = api;
+  const done = await shared(api, store, lang);
+  if (done) return done;
+  const noteMatch = /^\/notes\/([^/]+)(\/directions)?$/.exec(path);
+  if (noteMatch) {
+    const id = decodeURIComponent(noteMatch[1]!);
+    if (noteMatch[2]) {
+      if (m !== "POST") return err("Method not allowed", 405);
+      const b = await body<{ enable?: string[]; disable?: string[] }>(request);
+      return json(await store.setDirections(id, b.enable ?? [], b.disable ?? []));
+    }
+    if (m === "GET") return json(await store.noteHistory(id));
+    if (m === "PATCH") {
+      const b = await body<Record<string, unknown>>(request);
+      const update = pickFields(b, [...COMMON_EDIT_FIELDS, ...WORD_EDIT_FIELDS[lang]]);
+      // The web form edits the full tag list, so replace rather than merge.
+      return json(await store.updateNote(id, { ...update, replace_tags: true }));
+    }
+    if (m === "DELETE") return json(await store.deleteNotes([id], { confirm: true }));
+  }
+  if (m === "GET" && path === "/due") {
+    // Word languages answer on one keyboard, so "same_script" is the same as "grouped".
+    const mode = q.get("ask_mode") === "single" ? "single" : "grouped";
+    return json(
+      await store.getDue({
+        deck: str(q.get("deck")),
+        tag: str(q.get("tag")),
+        limit: num(q.get("limit")),
+        new_limit: num(q.get("new_limit")),
+        include_new: bool(q.get("include_new")),
+        ask_mode: mode,
+        include_not_due: bool(q.get("include_not_due")),
+      }),
+    );
+  }
+  if (m === "POST" && path === "/check") {
+    const b = await body<{ answers: { card_id: string; answer: string }[] }>(request);
+    return json(await store.checkAnswers(b.answers));
+  }
+  return err("Not found", 404);
+}
+
+async function handleJa(api: Api): Promise<Response> {
+  const { path, q, m, env, user, request } = api;
+  const store = new Store(env.DB, user.userId);
+  const done = await shared(api, store, "ja");
+  if (done) return done;
+  const noteMatch = /^\/notes\/([^/]+)(\/directions)?$/.exec(path);
+  if (noteMatch) {
+    const id = decodeURIComponent(noteMatch[1]!);
+    if (noteMatch[2]) {
+      if (m !== "POST") return err("Method not allowed", 405);
+      const b = await body<{ enable?: Direction[]; disable?: Direction[] }>(request);
+      return json(await store.setDirections(id, b.enable ?? [], b.disable ?? []));
+    }
+    if (m === "GET") return json(await store.noteHistory(id));
+    if (m === "PATCH") {
+      const b = await body<Record<string, unknown>>(request);
+      const update = pickFields(b, [...COMMON_EDIT_FIELDS, "kanji", "kana"]);
+      // The web form edits the full tag list, so replace rather than merge.
+      return json(await store.updateNote(id, { ...update, replace_tags: true }));
+    }
+    if (m === "DELETE") return json(await store.deleteNote(id));
+  }
+  if (m === "GET" && path === "/due") {
+    return json(
+      await store.getDue({
+        deck: str(q.get("deck")),
+        tag: str(q.get("tag")),
+        limit: num(q.get("limit")),
+        new_limit: num(q.get("new_limit")),
+        include_new: bool(q.get("include_new")),
+        ask_mode: ["grouped", "same_script", "single"].includes(q.get("ask_mode") ?? "")
+          ? q.get("ask_mode")
+          : undefined,
+        // Practice ahead of schedule (cards not due yet).
+        include_not_due: bool(q.get("include_not_due")),
+      } as Parameters<Store["getDue"]>[0]),
+    );
+  }
+  if (m === "POST" && path === "/check") {
+    const b = await body<{ answers: { card_id: string; answer: string }[] }>(request);
+    return json(await checkAnswers(env, user.userId, b.answers));
+  }
+  if (m === "GET" && path === "/settings") return json(await store.getSettings());
+  if (m === "PUT" && path === "/settings") return json(await store.updateSettings(await body(request)));
+  return err("Not found", 404);
 }

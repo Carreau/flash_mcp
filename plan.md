@@ -298,7 +298,7 @@ Deploy / import:
 
 ### Defaults taken for unanswered questions (2026-11-21, implementation started; overrule any)
 
-0 → A (`de_*` tables in the same D1). 3 → extract a shared core from store.ts (golden tests first). 4 → production cards active, not suspended. 5 → lesson sentences as basic notes, phrases as words with pos phrase. 6 → wrong article = hard, logged in `parts`. 7 → MCP-only in phase 1 (no web UI for German). 8 → kanji reading filter is separate work.
+0 → A (`de_*` tables in the same D1). 3 → extract a shared core from store.ts (golden tests first). 4 → production cards active, not suspended. 5 → lesson sentences as basic notes, phrases as words with pos phrase. 6 → wrong article = hard, logged in `parts`. 7 → ~~MCP-only in phase 1~~ answered 2026-11-22: web UI for German and English done (see below). 8 → kanji reading filter is separate work.
 
 ### Questions for Matthias
 
@@ -309,7 +309,7 @@ Deploy / import:
 4. **Production cards**: the recommendation is _not_ to start suspended. Recognition (`de>meaning`) keeps its Kuliko schedule; `meaning>de` starts as new, limited by `new_limit`. Or recognition-only until speaking lessons start (or a later `unlock_production_after_days` setting)?
 5. **Lesson sentences**: basic notes, German front → English back, with `accept` for alternative translations; fixed phrases (zu Hause) as words with `pos: phrase`. Agree?
 6. **Wrong article = hard**, tracked in `review_log.parts`. Or should repeated article errors eventually get their own card?
-7. **Web UI** for German in phase 1, or MCP-only first?
+7. ~~**Web UI** for German in phase 1, or MCP-only first?~~ Done 2026-11-22 (web UI section below).
 8. **Kanji reading filter** (the teacher's earlier request): do it separately on the Japanese side, independent of this work?
 
 ### English (/mcp/en) status (2026-11-21)
@@ -330,6 +330,15 @@ Gaps:
 - Phrasal verb particle is stored but not graded separately (the whole "give up" is the word).
 
 Deploy: `npx wrangler d1 migrations apply flash-mcp --remote` (applies 0008), `npm run deploy`, then add `https://<worker>/mcp/en` as a connector in the English teacher's claude.ai Project.
+
+### Web UI for German and English (2026-11-22)
+
+- API: `/api/<lang>/...` with lang `ja`, `de` or `en`; `/api/...` without a language stays Japanese. `/api/me` and `/api/languages` (notes and due cards per language) are language-neutral. Settings (furigana) are Japanese only.
+- New store methods: `StoreCore.listTags`, `WordStore.checkAnswers` (strict spelling, per-part verdicts through a new `WordLang.check` hook) and `WordStore.feedbackInbox`.
+- UI: a language switch in the header (short codes, only languages with notes, hidden during a review) and in Settings (all languages). The deck choice is stored per language. Faces, keyboard hints (DE/EN/FR), directions, the note edit form (German: article select, plural, verb forms, separable; English: pos, IPA, verb forms, particle, spellings) and stats follow the language.
+- Part-graded answers show ✓/✗ per part (article/word/plural, word/past/participle); "almost" defaults to Hard, and the parts are logged with the rating.
+- The first language on a new device is the one with the most due cards, so the fr/en user lands on English.
+- Still open: a lenient spelling option; "Grade later" works but the teacher grades it over MCP only.
 
 ### Deploy checklist (branch `multi-language`, prepared 2026-11-21)
 

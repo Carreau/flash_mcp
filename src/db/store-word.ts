@@ -1,6 +1,14 @@
 import { csvObjects, splitTags } from "../model/csv";
-import { levenshtein } from "../model/grading";
-import { RATINGS, type RatingName, STATE_NAMES, type SchedState, emptyState, retrievability } from "../model/scheduler";
+import { checkAnswer, levenshtein } from "../model/grading";
+import {
+  RATINGS,
+  RATING_NAMES,
+  type RatingName,
+  STATE_NAMES,
+  type SchedState,
+  emptyState,
+  retrievability,
+} from "../model/scheduler";
 import {
   type CoreCardRow,
   type DeckInfo as CoreDeckInfo,
@@ -146,6 +154,17 @@ export interface WordLang<D extends string> {
   accept(n: WordRow, face: string, extra: Rec | null): string[];
   /** Parts of the targetFace answer ([] = none). */
   parts(n: WordRow, extra: Rec | null): AnswerPart[];
+  /** Judge a typed answer to `face` of a word note (web UI). `parts` is [] unless face is targetFace. */
+  check(face: string, answer: string, accept: string[], parts: AnswerPart[]): WordVerdict;
+}
+
+/** A typed answer judged by the language rules. */
+interface WordVerdict {
+  correct: boolean;
+  /** Not right, but only a part (article, past form) was off, or a near-miss spelling. */
+  close: boolean;
+  warnings: string[];
+  parts?: Record<string, boolean>;
 }
 
 type CardRow<D extends string> = CoreCardRow<D>;
@@ -1324,6 +1343,100 @@ export class WordStore<
       ...counts,
       notes_returned: items.length,
       items,
+    };
+  }
+
+  /** Check answers typed in the web UI. Cards are scoped to the user; spelling is strict. */
+  async checkAnswers(answers: { card_id: string; answer: string }[]) {
+    if (!Array.isArray(answers) || answers.length > 50) throw new UserError("answers must be a list of at most 50");
+    const t = this.t;
+    const { results } = await this.db
+      .prepare(
+        `SELECT n.*, c.id AS card_id, c.direction FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
+         WHERE c.user_id = ? AND c.id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(this.userId, JSON.stringify(answers.map((a) => a.card_id)))
+      .all<WordRow & { card_id: string; direction: D }>();
+    const byId = new Map(results.map((r) => [r.card_id, r]));
+    return answers.map(({ card_id, answer }) => {
+      const r = byId.get(card_id);
+      if (!r) throw new UserError(`No card ${card_id}`);
+      const extra = parseJson<Rec | null>(r.extra, null);
+      const face = r.direction.split(">")[1]!;
+      const expected = this.acceptFor(r, face, extra);
+      const given = typeof answer === "string" ? answer : "";
+      if (r.type !== "word") {
+        const v = checkAnswer(face, given, expected);
+        return {
+          card_id,
+          face,
+          correct: v.correct,
+          close: v.close,
+          ...(v.warning ? { warning: v.warning } : {}),
+          expected,
+        };
+      }
+      const parts = face === this.lang.targetFace ? this.lang.parts(r, extra) : [];
+      const v = this.lang.check(face, given, expected, parts);
+      return {
+        card_id,
+        face,
+        correct: v.correct,
+        close: v.close,
+        ...(v.warnings.length ? { warning: v.warnings.join("; ") } : {}),
+        ...(v.parts ? { parts: v.parts } : {}),
+        expected,
+      };
+    });
+  }
+
+  /** Reviews with teacher feedback, newest first (web UI inbox). */
+  async feedbackInbox(opts: { unseen_only?: boolean; limit?: number } = {}) {
+    const t = this.t;
+    const unseenOnly = opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : "";
+    const [{ results }, unseen] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT n.*, r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at
+           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id JOIN ${t.notes} n ON n.id = c.note_id
+           WHERE r.user_id = ? AND r.feedback IS NOT NULL ${unseenOnly}
+           ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
+        )
+        .bind(this.userId, Math.min(opts.limit ?? 30, 100))
+        .all<
+          WordRow & {
+            review_id: string;
+            card_id: string;
+            direction: D;
+            rating: number;
+            answer: string | null;
+            feedback: string;
+            reviewed_at: number;
+            feedback_seen_at: number | null;
+          }
+        >(),
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM ${t.reviewLog} WHERE user_id = ? AND feedback IS NOT NULL AND feedback_seen_at IS NULL`,
+        )
+        .bind(this.userId)
+        .first<{ n: number }>(),
+    ]);
+    return {
+      unseen: unseen?.n ?? 0,
+      items: results.map((r) => ({
+        review_id: r.review_id,
+        card_id: r.card_id,
+        note_id: r.id,
+        type: r.type,
+        direction: r.direction,
+        faces: r.type === "word" ? this.lang.dueFaces(r) : { front: r.front, back: r.back },
+        rating: RATING_NAMES[r.rating] ?? r.rating,
+        answer: r.answer,
+        feedback: r.feedback,
+        reviewed_at: iso(r.reviewed_at),
+        seen: r.feedback_seen_at != null,
+      })),
     };
   }
 

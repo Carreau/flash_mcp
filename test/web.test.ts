@@ -2,6 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/password";
 import { Store } from "../src/db/store";
+import { StoreDe } from "../src/db/store-de";
+import { StoreEn } from "../src/db/store-en";
 
 const BASE = "http://localhost";
 const worker = (exports as unknown as { default: { fetch: (r: Request) => Promise<Response> } }).default;
@@ -139,6 +141,86 @@ describe("web ui", () => {
     const theirs = await new Store(env.DB, "u-x").addWords("J", [{ kanji: "猫", kana: "ねこ", meaning: "cat" }]);
     expect((await api(`/notes/${theirs[0]!.note_id}`)).status).toBe(400);
     expect(other).toHaveLength(1);
+  });
+
+  it("German: languages, due, check by parts, rate with parts, edit", async () => {
+    await new StoreDe(env.DB, "u-web").addWords("Deutsch", [{ lemma: "der Schlüssel, die Schlüssel", meaning: "key" }]);
+    const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
+    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ ja: 1, de: 1, en: 0 });
+
+    const due = await (await api("/de/due?ask_mode=same_script")).json<any>();
+    expect(due.ask_mode).toBe("grouped");
+    expect(due.items[0].faces.de).toBe("der Schlüssel");
+    // Japanese notes stay out of the German API.
+    const notes = await (await api("/de/notes")).json<any[]>();
+    expect(notes.map((n) => n.lemma)).toEqual(["Schlüssel"]);
+
+    const card = await env.DB.prepare(
+      `SELECT c.id FROM de_cards c WHERE c.user_id = 'u-web' AND c.direction = 'meaning>de'`,
+    ).first<{ id: string }>();
+    const [wrongArticle] = await (
+      await api("/de/check", {
+        method: "POST",
+        body: JSON.stringify({ answers: [{ card_id: card!.id, answer: "die Schlüssel, die Schlüssel" }] }),
+      })
+    ).json<any[]>();
+    expect(wrongArticle).toMatchObject({
+      face: "de",
+      correct: false,
+      close: true,
+      parts: { article: false, word: true },
+    });
+    const rated = await api("/de/rate", {
+      method: "POST",
+      body: JSON.stringify({ reviews: [{ card_id: card!.id, rating: "hard", parts: wrongArticle.parts }] }),
+    });
+    expect(rated.status).toBe(200);
+    const log = await env.DB.prepare(`SELECT source, parts FROM de_review_log WHERE card_id = ?`)
+      .bind(card!.id)
+      .first<{ source: string; parts: string }>();
+    expect(log?.source).toBe("ui");
+    expect(JSON.parse(log!.parts)).toMatchObject({ article: false, word: true });
+
+    const id = notes[0].note_id as string;
+    const upd = await (
+      await api(`/de/notes/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ meaning: "key, wrench", tags: ["haus"], kanji: "x" }),
+      })
+    ).json<any>();
+    expect(upd).toMatchObject({ meaning: "key, wrench", tags: ["haus"] });
+    expect((await (await api("/de/tags")).json<any[]>()).map((t) => t.tag)).toEqual(["haus"]);
+    for (const path of ["/de/decks", "/de/stats", "/de/feedback", "/de/pending", "/de/due_forecast?days=7"])
+      expect((await api(path)).status, path).toBe(200);
+    expect((await api("/de/settings")).status).toBe(404);
+  });
+
+  it("English: verb parts and French meanings", async () => {
+    await new StoreEn(env.DB, "u-web").addWords("English", [
+      { word: "go", verb_forms: "went, gone", meaning: "aller" },
+    ]);
+    const cards = await env.DB.prepare(`SELECT id, direction FROM en_cards WHERE user_id = 'u-web'`).all<{
+      id: string;
+      direction: string;
+    }>();
+    const by = Object.fromEntries(cards.results.map((c) => [c.direction, c.id]));
+    const checked = await (
+      await api("/en/check", {
+        method: "POST",
+        body: JSON.stringify({
+          answers: [
+            { card_id: by["meaning>en"], answer: "go, went, goed" },
+            { card_id: by["en>meaning"], answer: "Aller" },
+          ],
+        }),
+      })
+    ).json<any[]>();
+    expect(checked[0]).toMatchObject({
+      correct: false,
+      close: true,
+      parts: { word: true, past: true, participle: false },
+    });
+    expect(checked[1]).toMatchObject({ face: "meaning", correct: true });
   });
 
   it("logout ends the session", async () => {

@@ -58,6 +58,12 @@ header.top {
   padding-top: max(4px, env(safe-area-inset-top));
 }
 .brand { font-weight: 700; letter-spacing: .02em; padding: 0 8px; }
+#langsel.running { display: none; }
+#langsel { min-height: 34px; padding: 4px 8px; border-radius: 99px; font-size: .85rem; font-weight: 600; margin-right: 4px; }
+.parts { margin: 4px 0 0 28px; display: flex; flex-wrap: wrap; gap: 6px; font-size: .85rem; }
+.parts span { padding: 1px 8px; border-radius: 99px; }
+.parts .ok { background: var(--ok-bg); color: var(--ok); }
+.parts .bad { background: var(--bad-bg); color: var(--bad); }
 nav.tabs { display: flex; gap: 2px; flex: 1; min-width: 0; }
 nav.tabs a, .gear { display: flex; align-items: center; justify-content: center; min-height: var(--tap); border-radius: 10px; color: var(--muted); white-space: nowrap; }
 nav.tabs a { padding: 0 14px; }
@@ -298,6 +304,7 @@ a.set-row:hover { text-decoration: none; }
 <body>
 <header class="top">
   <span class="brand">flash</span>
+  <select id="langsel" aria-label="Language" hidden></select>
   <nav class="tabs">
     <a href="#/review" data-tab="review">Review</a>
     <a href="#/cards" data-tab="cards">Cards</a>
@@ -346,7 +353,11 @@ function toLogin() {
   location.href = "/login?next=" + encodeURIComponent(location.pathname + location.hash);
 }
 
+/** The language being studied: every /api/ call goes to /api/<lang>/ except the language-neutral ones. */
+let LANG = "ja";
+const NEUTRAL_API = /^\/api\/(me|languages)\b/;
 async function api(path, method = "GET", body) {
+  if (path.startsWith("/api/") && !NEUTRAL_API.test(path)) path = "/api/" + LANG + path.slice(4);
   const init = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
   if (method !== "GET") {
     init.headers["X-Requested-With"] = "flash";
@@ -374,34 +385,70 @@ function qs(params) {
   return s ? "?" + s : "";
 }
 
-const JA_RE = /[぀-ヿ㐀-鿿豈-﫿ｦ-ﾟ]/;
+const JA_RE = /[぀-ヿ㐀-鿿豈-﫿ｦ-ﾟ]/;
 const isJaText = (s) => JA_RE.test(s || "");
 const JA_FACES = new Set(["kanji", "kana"]);
-const langFor = (face, text) => (JA_FACES.has(face) || isJaText(text) ? "ja" : null);
 
-const FACE_LABEL = { kana: "reading (kana)", meaning: "meaning", kanji: "kanji", back: "answer", front: "question" };
-const FACE_NOUN = { kana: "Reading", meaning: "meaning", kanji: "kanji", back: "answer", front: "question" };
+/**
+ * What differs per studied language. target: face names of the language itself; meaning: the
+ * language glosses are written in; col: note column behind a face (for "needs …" hints).
+ */
+const LANGS = {
+  ja: { name: "日本語", label: "Japanese", meaning: "en",
+    wordDirs: ["kanji>kana", "kanji>meaning", "kana>meaning", "meaning>kana", "kana>kanji", "meaning>kanji"],
+    faces: ["kanji", "kana", "meaning"], col: {} },
+  de: { name: "Deutsch", label: "German", meaning: "en", wordDirs: ["de>meaning", "meaning>de"],
+    faces: ["de", "meaning"], col: { de: "lemma" } },
+  en: { name: "English", label: "English", meaning: "fr", wordDirs: ["en>meaning", "meaning>en"],
+    faces: ["en", "meaning"], col: { en: "word" } },
+};
+const L = () => LANGS[LANG] || LANGS.ja;
+const LANG_NAME = { en: "English", fr: "French", de: "German", ja: "Japanese" };
+
+/** BCP 47 tag for text on a face, so fonts, spellcheck and screen readers pick the right language. */
+function langFor(face, text) {
+  if (JA_FACES.has(face) || isJaText(text)) return "ja";
+  if (face === "de" || face === "en") return face;
+  if (face === "meaning" && LANG !== "ja") return L().meaning;
+  return null;
+}
+
+const FACE_LABEL = { kana: "reading (kana)", meaning: "meaning", kanji: "kanji", back: "answer", front: "question", de: "German", en: "English" };
+const FACE_NOUN = { kana: "Reading", meaning: "meaning", kanji: "kanji", back: "answer", front: "question", de: "German", en: "English" };
+const faceLabel = (f) => (f === "meaning" && LANG === "en" ? "meaning (French)" : FACE_LABEL[f] || f);
 function askLabel(faces) {
   const words = faces.map((f, i) => {
     const w = FACE_NOUN[f] || f;
-    return i === 0 ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase();
+    return i === 0 ? w[0].toUpperCase() + w.slice(1) : f === "de" || f === "en" ? w : w.toLowerCase();
   });
   return words.length > 1 ? words.slice(0, -1).join(", ") + " & " + words[words.length - 1] : words[0];
 }
 
-const WORD_DIRS = ["kanji>kana", "kanji>meaning", "kana>meaning", "meaning>kana", "kana>kanji", "meaning>kanji"];
+const wordDirs = () => L().wordDirs;
 const BASIC_DIRS = ["front>back", "back>front"];
 const DIR_SHORT = {
   "kanji>kana": "漢→か", "kanji>meaning": "漢→意", "kana>meaning": "か→意", "meaning>kana": "意→か",
   "kana>kanji": "か→漢", "meaning>kanji": "意→漢", "front>back": "表→裏", "back>front": "裏→表",
+  "de>meaning": "DE→M", "meaning>de": "M→DE", "en>meaning": "EN→M", "meaning>en": "M→EN",
 };
 const DIR_NAME = {
   "kanji>kana": "kanji → kana (reading)", "kanji>meaning": "kanji → meaning (recognition)",
   "kana>meaning": "kana → meaning (comprehension)", "meaning>kana": "meaning → kana (production)",
   "kana>kanji": "kana → kanji (writing)", "meaning>kanji": "meaning → kanji (writing from meaning)",
   "front>back": "front → back", "back>front": "back → front",
+  "de>meaning": "German → meaning (recognition)", "meaning>de": "meaning → German (production)",
+  "en>meaning": "English → meaning (recognition)", "meaning>en": "meaning → English (production)",
 };
-const dirShort = (d) => h("span", { lang: "ja", title: DIR_NAME[d] || d }, DIR_SHORT[d] || d);
+// The front/back shorthands are Japanese only in the Japanese UI.
+const dirShortText = (d) => (LANG !== "ja" && d === "front>back" ? "F→B" : LANG !== "ja" && d === "back>front" ? "B→F" : DIR_SHORT[d] || d);
+const dirShort = (d) => h("span", { lang: isJaText(dirShortText(d)) ? "ja" : null, title: DIR_NAME[d] || d }, dirShortText(d));
+
+/** The written word of a word note as listed: 猫 / der Schlüssel / give up. */
+function wordHead(n) {
+  if (LANG === "de") return (n.article ? n.article + " " : "") + (n.lemma || "");
+  if (LANG === "en") return n.word || "";
+  return n.kanji || n.kana || "";
+}
 
 function relTime(iso) {
   const t = Date.parse(iso);
@@ -430,14 +477,51 @@ const store = {
 };
 let decks = [];
 let me = null;
-const curDeck = () => store.get("deck");
+const curDeck = () => store.get("deck." + LANG);
 let seq = 0; // render token; stale async renders bail out
+
+let languages = []; // [{language, notes, due}]
+/** Header switch: the languages with notes (and the current one); all of them are in Settings. */
+function drawLangSel() {
+  const sel = $("#langsel");
+  const used = Object.keys(LANGS).filter((l) => l === LANG || languages.some((x) => x.language === l && x.notes));
+  // Short codes keep the header fitting on a phone; full names are in Settings.
+  sel.replaceChildren(...used.map((l) => h("option", { value: l, title: LANGS[l].label }, l.toUpperCase())));
+  sel.value = LANG;
+  sel.hidden = used.length < 2;
+}
+async function setLang(l) {
+  if (!LANGS[l] || l === LANG) return;
+  LANG = l; store.set("lang", l);
+  document.documentElement.dataset.lang = l;
+  R.loaded = false; R.fc = null; R.fcKey = null; R.seen.clear(); R.screen = "home";
+  tagsCache = null; C.query = ""; C.tag = ""; C.type = "";
+  drawLangSel();
+  await loadTopBar();
+  route();
+}
+$("#langsel").addEventListener("change", (e) => setLang(e.target.value));
+
+/** Pick the language: the stored one, else the one with most due cards, else most notes. */
+async function initLang() {
+  try { languages = (await api("/api/languages")) || []; } catch { languages = []; }
+  // The deck choice used to be one key for Japanese.
+  if (store.get("deck") && !store.get("deck.ja")) { store.set("deck.ja", store.get("deck")); store.set("deck", ""); }
+  const saved = store.get("lang");
+  if (LANGS[saved]) LANG = saved;
+  else {
+    const best = [...languages].sort((a, b) => b.due - a.due || b.notes - a.notes)[0];
+    LANG = best && best.notes ? best.language : "ja";
+  }
+  document.documentElement.dataset.lang = LANG;
+  drawLangSel();
+}
 
 async function loadTopBar() {
   api("/api/me").then((m) => (me = m)).catch(() => {});
   let ok = true;
   try { decks = (await api("/api/decks")) || []; } catch { decks = []; ok = false; }
-  if (ok && curDeck() && !decks.some((d) => d.name === curDeck())) store.set("deck", "");
+  if (ok && curDeck() && !decks.some((d) => d.name === curDeck())) store.set("deck." + LANG, "");
 }
 
 async function logout() {
@@ -499,7 +583,7 @@ const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   pending: 0, unseen: 0,
   seen: new Set() };
 const askMode = () => store.get("askMode", "grouped");
-const reviewKey = () => [curDeck(), askMode(), R.practice, R.record].join("|");
+const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record].join("|");
 const saving = () => !R.practice || R.record;
 
 const SIZES = [10, 20, 50];
@@ -532,7 +616,7 @@ async function loadDue(n = 1) {
 
 /** Due forecast for the home screen: best effort, drawn when it arrives. */
 function ensureForecast() {
-  const key = curDeck() + "|" + R.done + "|" + R.screen;
+  const key = LANG + "|" + curDeck() + "|" + R.done + "|" + R.screen;
   if (R.fcKey === key) return;
   R.fcKey = key;
   let tz = "";
@@ -664,6 +748,8 @@ function drawSummary() {
 function syncHeader() {
   const run = curTab() === "review" && R.screen === "run";
   $("#stopbtn").hidden = !run;
+  // No language switch mid-session (it also keeps the header fitting on a phone).
+  $("#langsel").classList.toggle("running", run);
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
@@ -713,9 +799,10 @@ function drawReview() {
 function askForm(p) {
   const inputs = p.ask.map((a, i) => {
     const ja = JA_FACES.has(a.face) || (a.accept || []).some(isJaText);
+    const inLang = ja ? "ja" : langFor(a.face, "");
     const last = i === p.ask.length - 1;
     const id = "ans-" + a.card_id;
-    const inp = h("input", { id, type: "text", lang: ja ? "ja" : null, autocapitalize: "off", autocomplete: "off",
+    const inp = h("input", { id, type: "text", lang: inLang, autocapitalize: "off", autocomplete: "off",
       autocorrect: "off", spellcheck: "false", enterkeyhint: last ? "done" : "next", value: R.answers[a.card_id] || "",
       oninput: (e) => (R.answers[a.card_id] = e.target.value),
       onkeydown: (e) => {
@@ -724,8 +811,10 @@ function askForm(p) {
         if (last) doCheck(); else $("#ans-" + p.ask[i + 1].card_id)?.focus();
       } });
     // Browsers can't switch the keyboard for us, so say which one this box expects.
-    const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : "English keyboard" }, ja ? "あ" : "A");
-    return h("div", { class: "field" }, h("label", { for: id }, FACE_LABEL[a.face] || a.face, " ", kb), inp);
+    const kbLang = inLang || "en";
+    const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
+      ja ? "あ" : LANG === "ja" ? "A" : kbLang.toUpperCase());
+    return h("div", { class: "field" }, h("label", { for: id }, faceLabel(a.face), " ", kb), inp);
   });
   return h("div", null, inputs, h("div", { class: "actions ask-actions" },
     h("button", { class: "primary", id: "check", onclick: doCheck }, "Check"),
@@ -763,6 +852,7 @@ async function doCheck() {
 function doFlip() { R.results = null; R.ratings = {}; R.phase = "checked"; drawReview(); }
 
 const RATINGS = ["again", "hard", "good", "easy"];
+const PART_NAME = { article: "article", word: "word", plural: "plural", past: "past", participle: "past participle" };
 function resultView(item, p) {
   const rows = p.ask.map((a) => {
     const r = R.results?.[a.card_id];
@@ -774,7 +864,7 @@ function resultView(item, p) {
     const expected = (r?.expected?.length ? r.expected : a.accept) || [];
     const lang = langFor(a.face, expected.join(" "));
     const rated = R.ratings[a.card_id];
-    const seg = h("div", { class: "seg", role: "group", "aria-label": "Rate " + (FACE_LABEL[a.face] || a.face) },
+    const seg = h("div", { class: "seg", role: "group", "aria-label": "Rate " + faceLabel(a.face) },
       RATINGS.map((rt, i) => h("button", { type: "button", "data-r": rt, class: rated === rt ? "on" : null,
         "aria-pressed": rated === rt ? "true" : "false",
         title: p.ask.length === 1 ? `${rt} (${i + 1})` : rt,
@@ -789,12 +879,16 @@ function resultView(item, p) {
     const others = model ? expected.filter((x) => x !== plain(item.faces[a.face]) && !/^[ぁ-ゖー\s、。！？]+$/.test(x)) : [];
     return h("div", { class: "result " + cls },
       h("div", { class: "head" }, h("span", { class: "mark" }, mark),
-        h("span", { class: "muted small" }, FACE_LABEL[a.face] || a.face, r?.close && !r?.correct ? " · almost" : "")),
+        h("span", { class: "muted small" }, faceLabel(a.face), r?.close && !r?.correct ? " · almost" : "")),
       // A correct answer identical to the single expected one isn't repeated.
       R.results && !(r?.correct && expected.length === 1 && expected[0] === ans) ? h("div", { class: "yours" + (ans ? "" : " blank"), lang: ans ? langFor(a.face, ans) : null },
         h("span", { class: "lead", lang: "en" }, "you"), ans || "(blank)") : null,
-      h("div", { class: "expected", lang }, model || expected.join(" · ")),
+      // Asked the word itself (German/English): the full form says it all ("der Kuchen, die Kuchen").
+      h("div", { class: "expected", lang }, model || (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || expected.join(" · ")),
       others.length ? h("div", { class: "also", lang }, "also: " + others.join(" · ")) : null,
+      // German nouns (article / word / plural) and English verbs (word / past / participle) are judged per part.
+      r?.parts ? h("div", { class: "parts" }, Object.entries(r.parts).map(([k, ok]) =>
+        h("span", { class: ok ? "ok" : "bad" }, (ok ? "✓ " : "✗ ") + (PART_NAME[k] || k)))) : null,
       r?.warning ? h("div", { class: "warn-note" }, "⚠ " + r.warning) : null,
       seg, later);
   });
@@ -814,12 +908,16 @@ function resultView(item, p) {
 function fullNote(item, p) {
   const f = item.faces || {};
   const onScreen = new Set([p.show, ...p.ask.map((a) => a.face)]);
-  const keys = (item.type === "basic" ? ["front", "back"] : ["kanji", "kana", "meaning"]).filter((k) => !onScreen.has(k));
+  const keys = (item.type === "basic" ? ["front", "back"] : L().faces).filter((k) => !onScreen.has(k));
   const dl = h("dl", null, keys.filter((k) => f[k]).map((k) =>
-    [h("dt", null, k), h("dd", { lang: langFor(k, plain(f[k])), class: "pre" }, rich(item, k, f[k], R.furiAll))]));
+    [h("dt", null, faceLabel(k)), h("dd", { lang: langFor(k, plain(f[k])), class: "pre" }, rich(item, k, f[k], R.furiAll))]));
   const aa = item.after_answer || {};
+  // German/English: the full form (plural, verb forms) unless it is just the word already on screen.
+  const tf = L().faces[0];
+  if (aa.full && aa.full !== f[tf] && !p.ask.some((a) => a.face === tf)) dl.append(h("dt", null, "full form"), h("dd", { lang: LANG, class: "pre" }, aa.full));
+  if (aa.ipa) dl.append(h("dt", null, "IPA"), h("dd", null, aa.ipa));
   if (item.notes) dl.append(h("dt", null, "notes"), h("dd", { class: "pre" }, rich(item, "notes", item.notes, R.furiAll)));
-  if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: "ja" }, rich(item, "example", aa.example, R.furiAll)));
+  if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: LANG }, rich(item, "example", aa.example, R.furiAll)));
   return [dl.children.length ? h("div", { class: "fullnote" }, dl) : null,
     h("div", { class: "editlink" }, h("a", { class: "hit", href: "#/cards/" + encodeURIComponent(item.note_id) }, "Edit note"))];
 }
@@ -844,6 +942,7 @@ async function submitCurrent() {
         review.answer = ans;
         // Accepted via IME kanji: the reading itself wasn't checked.
         if (R.results[a.card_id]?.verified === false) review.verified = false;
+        if (R.results[a.card_id]?.parts) review.parts = R.results[a.card_id].parts;
       }
       return review;
     }) });
@@ -894,21 +993,28 @@ document.addEventListener("keydown", (e) => {
 // ---------- Settings ----------
 async function viewSettings(tok) {
   let server = null;
-  try { server = await api("/api/settings"); } catch {}
+  // Furigana settings are Japanese only.
+  if (LANG === "ja") { try { server = await api("/api/settings"); } catch {} }
   if (tok !== seq) return;
   const row = (label, hint, control, stack) => h("label", { class: "set-row" + (stack ? " stack" : "") }, h("span", { class: "lbl" }, label, hint ? h("small", null, hint) : null), control);
   const group = (title, ...rows) => h("section", { class: "set-group" }, h("h3", null, title), rows);
   const reload = () => { R.loaded = false; R.seen.clear(); };
 
-  const deckSel = h("select", { onchange: (e) => { store.set("deck", e.target.value); reload(); } },
+  const deckSel = h("select", { onchange: (e) => { store.set("deck." + LANG, e.target.value); reload(); } },
     h("option", { value: "" }, "All decks"),
     decks.map((d) => h("option", { value: d.name }, `${d.name} (${d.due_reviews ?? 0} due)`)));
   deckSel.value = curDeck();
   const modeSel = h("select", { onchange: (e) => { store.set("askMode", e.target.value); reload(); } },
     h("option", { value: "grouped" }, "All faces at once"),
-    h("option", { value: "same_script" }, "One keyboard at a time"),
+    LANG === "ja" ? h("option", { value: "same_script" }, "One keyboard at a time") : null,
     h("option", { value: "single" }, "One card at a time"));
-  modeSel.value = askMode();
+  modeSel.value = LANG !== "ja" && askMode() === "same_script" ? "grouped" : askMode();
+  const langSel = h("select", { onchange: (e) => setLang(e.target.value) },
+    Object.entries(LANGS).map(([k, v]) => {
+      const n = languages.find((x) => x.language === k);
+      return h("option", { value: k }, `${v.name} (${v.label})` + (n && n.notes ? ` · ${n.notes} note${n.notes === 1 ? "" : "s"}` : ""));
+    }));
+  langSel.value = LANG;
   const recordBox = h("input", { type: "checkbox", checked: R.record, disabled: !R.practice, onchange: (e) => {
     R.record = e.target.checked; store.set("practiceRecord", R.record ? "1" : "0"); reload(); } });
   const practiceBox = h("input", { type: "checkbox", checked: R.practice, onchange: (e) => {
@@ -922,22 +1028,24 @@ async function viewSettings(tok) {
       catch { e.target.value = server.furigana_known_days; }
     } });
 
-  main.replaceChildren(
+  main.replaceChildren(...[
     group("Review",
+      row("Language", "What you are studying. Each language has its own decks.", langSel),
       row("Deck", null, deckSel),
-      row("Questions", "How many answers one card asks for. “One keyboard at a time” never mixes Japanese and English.", modeSel, true)),
+      row("Questions", LANG === "ja" ? "How many answers one card asks for. “One keyboard at a time” never mixes Japanese and English."
+        : "How many answers one card asks for.", modeSel, true)),
     group("Practice",
       row("Practice ahead", "Also show cards that aren't due yet", practiceBox),
       row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)),
-    group("Furigana",
+    LANG === "ja" ? group("Furigana",
       row("Hide a reading after", "Days of reliable reading (kanji → kana card) before its furigana is hidden. Shared with your teacher.",
-        h("span", { class: "unit" }, days, "days"), true)),
+        h("span", { class: "unit" }, days, "days"), true)) : null,
     group("Teacher",
       h("a", { class: "set-row", href: "#/feedback" }, h("span", { class: "lbl" }, "Feedback & answers to grade",
         h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))),
     group("Account",
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Signed in", h("small", null, me?.email || "")),
-        h("button", { type: "button", onclick: logout }, "Log out"))));
+        h("button", { type: "button", onclick: logout }, "Log out")))].filter(Boolean));
 }
 
 // ---------- Teacher feedback ----------
@@ -949,6 +1057,8 @@ async function viewFeedback(tok) {
   if (tok !== seq) return;
   const faceLine = (f, item) => f.type === "basic" || f.front != null
     ? h("div", { class: "face", lang: langFor("front", plain(f.front)) }, item ? rich(item, "front", f.front) : plain(f.front))
+    : LANG !== "ja"
+    ? h("div", { class: "face" }, h("span", { lang: LANG }, f[L().faces[0]] || ""), h("span", { class: "muted", lang: L().meaning }, " · " + (f.meaning || "")))
     : h("div", { class: "face", lang: "ja" }, f.kanji ? `${f.kanji} ` : "", f.kana || "", h("span", { class: "muted" }, " · " + (f.meaning || "")));
   const fbItems = (fb.items || []).map((x) => h("div", { class: "feed-item" },
     h("div", { class: "rv-meta" }, h("span", null, relTime(x.reviewed_at)), h("span", { class: "badge" }, x.rating),
@@ -984,13 +1094,18 @@ function chip(card) {
     (card.stability_days != null ? `\nstability ${fmtNum(card.stability_days)}d` : "") +
     (card.recall_now != null ? ` · recall ${fmtPct(card.recall_now)}` : "");
   return h("span", { class: `chip st-${card.state}${card.suspended ? " susp" : ""}${due ? " due" : ""}`, title },
-    h("span", { lang: "ja" }, DIR_SHORT[card.direction] || card.direction), ` ${card.state} · ${when}`);
+    dirShort(card.direction), ` ${card.state} · ${when}`);
 }
 
 function noteRow(n) {
   const line = n.type === "basic"
     ? h("div", { class: "line col" }, h("div", { lang: langFor("front", n.front) }, plain(n.front)),
         h("div", { class: "mean", lang: langFor("back", n.back) }, "→ " + plain(n.back)))
+    : LANG !== "ja"
+    ? h("div", { class: "line" }, h("span", { class: "k", lang: LANG }, wordHead(n)),
+        n.plural && n.plural !== "–" ? h("span", { class: "muted", lang: LANG }, n.plural) : null,
+        n.verb_forms ? h("span", { class: "muted", lang: LANG }, n.verb_forms) : null,
+        h("span", { class: "mean", lang: L().meaning }, n.meaning || ""))
     : h("div", { class: "line" }, n.kanji ? h("span", { class: "k", lang: "ja" }, n.kanji) : null,
         h("span", { lang: "ja", class: n.kanji ? null : "k" }, n.kana || ""), h("span", { class: "mean" }, n.meaning || ""));
   return h("a", { class: "row", href: "#/cards/" + encodeURIComponent(n.note_id) }, line,
@@ -1005,7 +1120,8 @@ async function viewCards(tok) {
   let offset = 0, timer;
   const tagSel = h("select", { "aria-label": "Tag", onchange: (e) => { C.tag = e.target.value; reload(); } },
     h("option", { value: "" }, "All tags"));
-  const search = h("input", { type: "search", placeholder: "Search kanji, kana, meaning…", value: C.query, lang: "ja",
+  const search = h("input", { type: "search", placeholder: LANG === "ja" ? "Search kanji, kana, meaning…" : `Search ${L().label} words, meanings…`,
+    value: C.query, lang: LANG === "ja" ? "ja" : null,
     autocomplete: "off", oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { C.query = e.target.value.trim(); reload(); }, 300); } });
   const typeSel = h("select", { "aria-label": "Type", onchange: (e) => { C.type = e.target.value; reload(); } },
     h("option", { value: "" }, "All types"), h("option", { value: "word" }, "Words"), h("option", { value: "basic" }, "Basic"));
@@ -1050,16 +1166,30 @@ function drawDetail(note) {
   const inp = (name, label, opts = {}) => {
     const el = opts.area
       ? h("textarea", { name, lang: opts.lang, value: note[name] ?? "" })
-      : h("input", { name, type: "text", lang: opts.lang, autocomplete: "off", spellcheck: opts.lang === "ja" ? "false" : null, value: note[name] ?? "" });
+      : h("input", { name, type: "text", lang: opts.lang, autocomplete: "off", spellcheck: opts.lang === "ja" ? "false" : null, value: opts.value ?? note[name] ?? "" });
     fields[name] = el;
     return h("label", { class: opts.wide ? "wide" : null }, label, el);
   };
   const deckSel = h("select", { name: "deck" }, ...decks.map((d) => h("option", { value: d.name }, d.name)));
   if (note.deck && !decks.some((d) => d.name === note.deck)) deckSel.append(h("option", { value: note.deck }, note.deck));
   deckSel.value = note.deck || "";
-  const faceInputs = isWord
-    ? [inp("kanji", "Kanji", { lang: "ja" }), inp("kana", "Kana", { lang: "ja" }), inp("meaning", "Meaning", { wide: true })]
-    : [inp("front", "Front", { area: true, wide: true, lang: langFor("front", note.front) }), inp("back", "Back", { area: true, wide: true, lang: langFor("back", note.back) })];
+  const meaningLang = LANG === "ja" ? null : L().meaning;
+  // German article: a select, so only der/die/das (or none) can be sent.
+  const articleSel = () => {
+    const el = h("select", { name: "article" }, ["", "der", "die", "das"].map((a) => h("option", { value: a }, a || "(none)")));
+    el.value = note.article || "";
+    fields.article = el;
+    return h("label", null, "Article", el);
+  };
+  const faceInputs = !isWord
+    ? [inp("front", "Front", { area: true, wide: true, lang: langFor("front", note.front) }), inp("back", "Back", { area: true, wide: true, lang: langFor("back", note.back) })]
+    : LANG === "de" ? [inp("lemma", "Word (without article)", { lang: "de" }), articleSel(), inp("plural", "Plural (die …, or –)", { lang: "de" }),
+        inp("pos", "Part of speech"), inp("verb_forms", "Verb forms (er liest, hat gelesen)", { lang: "de" }), inp("separable", "Separable prefix", { lang: "de" }),
+        inp("meaning", "Meaning", { wide: true, lang: meaningLang })]
+    : LANG === "en" ? [inp("word", "Word", { lang: "en" }), inp("pos", "Part of speech"), inp("ipa", "IPA"), inp("verb_forms", "Verb forms (went, gone)", { lang: "en" }),
+        inp("particle", "Particle (phrasal verbs)", { lang: "en" }), inp("variants", "Other spellings (comma-separated)", { lang: "en", value: (note.variants || []).join(", ") }),
+        inp("meaning", "Meaning (French)", { wide: true, lang: meaningLang })]
+    : [inp("kanji", "Kanji", { lang: "ja" }), inp("kana", "Kana", { lang: "ja" }), inp("meaning", "Meaning", { wide: true })];
   const tagsIn = h("input", { type: "text", autocomplete: "off", value: (note.tags || []).join(", ") });
   const saveBtn = h("button", { class: "primary", type: "submit" }, "Save");
   const form = h("form", { class: "form panel", onsubmit: async (e) => {
@@ -1071,12 +1201,12 @@ function drawDetail(note) {
     catch { saveBtn.disabled = false; }
   } }, faceInputs, inp("notes", "Notes", { area: true, wide: true }),
     inp("trap", "Trap (shown after the answer)", { wide: true }),
-    h("p", { class: "wide muted small", style: "margin:0" }, "Furigana: write {今日|きょう} in front, back, notes or trap."),
+    LANG === "ja" ? h("p", { class: "wide muted small", style: "margin:0" }, "Furigana: write {今日|きょう} in front, back, notes or trap.") : null,
     h("label", null, "Tags (comma-separated)", tagsIn), h("label", null, "Deck", deckSel),
     h("div", { class: "wide actions" }, saveBtn));
 
-  const has = (f) => typeof note[f] === "string" && note[f].trim() !== "";
-  const dirs = h("div", { class: "dirs panel" }, (isWord ? WORD_DIRS : BASIC_DIRS).map((d) => {
+  const has = (f) => { const v = note[L().col[f] || f]; return typeof v === "string" && v.trim() !== ""; };
+  const dirs = h("div", { class: "dirs panel" }, (isWord ? wordDirs() : BASIC_DIRS).map((d) => {
     const [from, to] = d.split(">");
     const missing = [from, to].filter((f) => !has(f));
     const cb = h("input", { type: "checkbox", checked: (note.enabled_directions || []).includes(d), onchange: async (e) => {
@@ -1086,8 +1216,8 @@ function drawDetail(note) {
         drawDetail({ ...note, ...upd, history: note.history });
       } catch { e.target.checked = !e.target.checked; e.target.disabled = false; }
     } });
-    return h("label", { title: DIR_NAME[d] }, cb, h("span", { lang: "ja" }, DIR_SHORT[d]), h("span", { class: "small" }, DIR_NAME[d],
-      missing.length ? h("span", { class: "muted needs" }, `needs ${missing.join(", ")}`) : null));
+    return h("label", { title: DIR_NAME[d] }, cb, dirShort(d), h("span", { class: "small" }, DIR_NAME[d],
+      missing.length ? h("span", { class: "muted needs" }, `needs ${missing.map(faceLabel).join(", ")}`) : null));
   }));
 
   const sched = table(["Direction", "State", "Due", "Reps", "Lapses", "Stability", "Recall"],
@@ -1150,17 +1280,18 @@ async function viewStats(tok) {
     : Object.entries(src).map(([k, v]) => [k, typeof v === "object" && v ? (v.reviews ?? v.count ?? JSON.stringify(v)) : v]);
 
   const hard = (s.hardest_notes || []).map((n) => {
-    const label = n.kanji || n.kana || n.front || n.note_id;
+    const label = (n.front ? null : wordHead(n)) || n.front || n.note_id;
     const per = n.by_direction;
     const perList = typeof per === "string"
       ? per.split(",").filter(Boolean).map((x) => { const i = x.lastIndexOf(":"); return [x.slice(0, i), Number(x.slice(i + 1))]; })
       : Array.isArray(per)
       ? per.map((x) => [x.direction, x.lapses])
       : per && typeof per === "object" ? Object.entries(per).map(([d, v]) => [d, typeof v === "object" && v ? v.lapses : v]) : [];
-    return [h("a", { class: "hit", href: "#/cards/" + encodeURIComponent(n.note_id), lang: langFor("kanji", label) }, label),
-      h("span", { lang: "ja" }, n.kanji ? n.kana || "" : ""), h("span", { class: "muted" }, n.meaning || ""),
+    return [h("a", { class: "hit", href: "#/cards/" + encodeURIComponent(n.note_id), lang: LANG === "ja" ? langFor("kanji", label) : LANG }, label),
+      LANG === "ja" ? h("span", { lang: "ja" }, n.kanji ? n.kana || "" : "") : h("span", { class: "muted" }, n.pos || ""),
+      h("span", { class: "muted", lang: LANG === "ja" ? null : L().meaning }, n.meaning || ""),
       n.lapses ?? 0, h("span", { class: "chips", style: "margin:0" }, perList.filter(([, v]) => v).map(([d, v]) =>
-        h("span", { class: "tag", title: DIR_NAME[d] || d }, h("span", { lang: "ja" }, DIR_SHORT[d] || d), " " + v)))];
+        h("span", { class: "tag", title: DIR_NAME[d] || d }, dirShort(d), " " + v)))];
   });
 
   main.replaceChildren(
@@ -1169,11 +1300,11 @@ async function viewStats(tok) {
     h("h2", null, "Reviews by source"),
     srcRows.length ? table(["Source", "Reviews"], srcRows, [1]) : h("p", { class: "muted small" }, "No reviews yet."),
     h("h2", null, "Hardest notes"),
-    hard.length ? table(["Note", "Reading", "Meaning", "Lapses", "By direction"], hard, [3], [4]) : h("p", { class: "muted small" }, "Nothing hard yet."));
+    hard.length ? table(["Note", LANG === "ja" ? "Reading" : "Type", "Meaning", "Lapses", "By direction"], hard, [3], [4]) : h("p", { class: "muted small" }, "Nothing hard yet."));
 }
 
 // ---------- boot ----------
-loadTopBar().finally(() => { if (!location.hash) history.replaceState(null, "", "#/review"); route(); });
+initLang().then(loadTopBar).finally(() => { if (!location.hash) history.replaceState(null, "", "#/review"); route(); });
 </script>
 </body>
 </html>

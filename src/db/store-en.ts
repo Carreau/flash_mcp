@@ -1,7 +1,9 @@
 import {
+  type AnswerPartEn,
   type EnNote,
   acceptedAnswersEn,
   answerPartsEn,
+  checkAnswerEn,
   foldEn,
   foldFr,
   formKeyEn,
@@ -329,6 +331,11 @@ const ENGLISH: WordLang<EnDirection> = {
   lookupExtra: (n) => ({ ipa: n.ipa ?? null, verb_forms: n.verb_forms ?? null, variants: storedVariants(n) }),
   accept: (n, face, extra) => acceptedAnswersEn(asEnNote(n, extra), face === "en" ? "en" : "meaning"),
   parts: (n, extra) => answerPartsEn(asEnNote(n, extra)),
+  check: (face, answer, accept, parts) =>
+    checkAnswerEn(face === "en" ? "en" : "meaning", answer, accept, {
+      spelling: "strict",
+      parts: parts as AnswerPartEn[],
+    }),
 };
 
 /** The English store (en_* tables). rate, gradeLater, setSchedule, listDecks and stats come from StoreCore. */

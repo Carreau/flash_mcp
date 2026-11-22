@@ -339,6 +339,19 @@ export class StoreCore<
 
   // ---------- decks ----------
 
+  /** Tags in use, with how many notes carry each. */
+  async listTags() {
+    const t = this.t;
+    const { results } = await this.db
+      .prepare(
+        `SELECT g.tag, COUNT(*) AS notes FROM ${t.noteTags} g JOIN ${t.notes} n ON n.id = g.note_id
+         WHERE n.user_id = ? GROUP BY g.tag ORDER BY g.tag`,
+      )
+      .bind(this.userId)
+      .all<{ tag: string; notes: number }>();
+    return results;
+  }
+
   async listDecks() {
     const now = this.clock();
     const t = this.t;
