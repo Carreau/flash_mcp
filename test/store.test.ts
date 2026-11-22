@@ -359,3 +359,36 @@ describe("session_end nudges", () => {
     expect(hist.nudges).toMatchObject([{ action: "sooner", reason: "said でんき" }]);
   });
 });
+
+describe("lesson progress", () => {
+  it("session_end reports recalled, lapses and new cards; lesson_history lists lessons", async () => {
+    await store.addWords("Japanese", [
+      { kanji: "駅", kana: "えき", meaning: "station" },
+      { kanji: "空", kana: "そら", meaning: "sky" },
+    ]);
+    const [eki] = await store.searchNotes({ query: "駅" });
+    const [sora] = await store.searchNotes({ query: "空" });
+    const ekiCard = eki!.cards.find((c) => c.direction === "kanji>kana")!.card_id;
+    const soraCard = sora!.cards.find((c) => c.direction === "kanji>kana")!.card_id;
+    const s1 = await store.sessionStart({ include_due: false });
+    const first = (await store.sessionEnd(s1.session_id, {
+      reviews: [
+        { card_id: ekiCard, rating: "good" },
+        { card_id: soraCard, rating: "again" },
+      ],
+      lesson_note: "First lesson.",
+    })) as any;
+    expect(first.progress).toMatchObject({ reviews: 2, recalled: 0.5, new_cards_started: 2, lapsed: [] });
+    expect(first.progress).not.toHaveProperty("previous_lessons_recalled");
+    now += 3 * 86_400_000;
+    // Graduate 駅 to review, then lapse it.
+    await store.rate([{ card_id: ekiCard, rating: "good" }]);
+    now += 5 * 86_400_000;
+    const s2 = await store.sessionStart({ include_due: false });
+    const second = (await store.sessionEnd(s2.session_id, { reviews: [{ card_id: ekiCard, rating: "again" }] })) as any;
+    expect(second.progress).toMatchObject({ reviews: 1, recalled: 0, previous_lessons_recalled: 0.5 });
+    expect(second.progress.lapsed).toMatchObject([{ kanji: "駅", direction: "kanji>kana" }]);
+    const hist = await store.lessonHistory({ limit: 5 });
+    expect(hist.lessons.map((l) => l.lesson_note)).toEqual([null, "First lesson."]);
+  });
+});

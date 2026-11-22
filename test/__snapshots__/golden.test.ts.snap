@@ -2709,6 +2709,13 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
       "status": "unmatched",
     },
   ],
+  "progress": {
+    "lapsed": [],
+    "new_cards_started": 7,
+    "now_stable": [],
+    "recalled": 0.57,
+    "reviews": 7,
+  },
   "reviews": [
     {
       "card_id": "<id:2>",
@@ -2829,6 +2836,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
       "good": 3,
       "hard": 1,
     },
+    "recalled": 0.57,
     "reviews_applied": 7,
   },
 }
@@ -3101,6 +3109,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
           "good": 3,
           "hard": 1,
         },
+        "recalled": 0.57,
         "reviews_applied": 7,
       },
     },
@@ -3112,7 +3121,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
 }
 `;
 
-exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T11:00:00.000Z (ended_by: session_end: closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved); what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
+exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T11:00:00.000Z (ended_by: session_end: closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved); what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0,"recalled":0.57}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
 
 exports[`golden: sessions > session_start 1`] = `
 {

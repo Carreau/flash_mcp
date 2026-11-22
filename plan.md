@@ -11,7 +11,9 @@ So every MCP change is judged by one question: does it let a fresh agent with no
 - **Between lessons**: a cheap `progress` / `lesson_history` call (last N sessions: date, kind, cards reviewed, retention, the lesson note) so the agent can see trends without transcripts.
 - Keep results compact and ranked (the agent's context is the scarce resource): top items with counts, ids to drill down, never full dumps by default.
 
-Proposed next work, in this order (not started):
+Status 2026-11-22: items 1–4 below are done and deployed (lesson_note/next_steps + recent_lessons, patterns, progress + lesson_history, nudges in session_end). Ideas left: struggling-list entries/exits between lessons, a learner profile note (one per language, edited by the teacher), recently introduced words not yet stable in session_start.
+
+Proposed next work, in this order:
 
 1. `lesson_note` (+ `next_steps`) on session_end, stored on study_sessions (additive column or a small table); session_start returns the last 3 lessons' notes.
 2. Error patterns in session_start: aggregate `parts` failures (de: article/plural, en: past/participle) and recurring "again" directions (e.g. meaning>kanji) per deck since the last session and over 30 days.

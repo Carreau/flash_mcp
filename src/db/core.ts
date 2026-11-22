@@ -29,6 +29,8 @@ export const FIELD_MAX = 2000;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const DEFAULT_SIBLING_GAP = 6 * HOUR;
+/** A card whose stability reaches this many days counts as stable in progress reports. */
+const STABLE_DAYS = 21;
 /** Sessions without session_end older than this are auto-closed by session_start. */
 const OPEN_SESSION_MAX = 12 * HOUR;
 
@@ -1260,6 +1262,63 @@ export class StoreCore<
   }
 
   /**
+   * session_end's progress report from the reviews just planned (before commit): share
+   * recalled vs the previous lessons, new cards started, lapses, cards that became stable
+   * (stability crossed STABLE_DAYS), with the notes' faces. Early (volunteered) answers are ignored.
+   */
+  protected async lessonProgress(
+    sessionId: string,
+    entries: readonly { card: CoreCardRow<D>; rating: number; early?: boolean }[],
+    final: ReadonlyMap<string, { state: SchedState }>,
+  ) {
+    const sched = entries.filter((e) => !e.early);
+    if (!sched.length) return null;
+    const t = this.t;
+    const ids = [...new Set(sched.map((e) => e.card.id))];
+    const { results: rows } = await this.db
+      .prepare(
+        `SELECT c.id AS card_id, n.id AS note_id, n.type, ${this.summarySql} FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
+         WHERE c.user_id = ? AND c.id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(this.userId, JSON.stringify(ids))
+      .all<Record<string, unknown> & { card_id: string; note_id: string; type: string }>();
+    const face = new Map(
+      rows.map((r) => {
+        const [faces] = this.splitSummary(r);
+        return [r.card_id, { note_id: r.note_id, ...faces }];
+      }),
+    );
+    const item = (e: { card: CoreCardRow<D> }) => ({ ...face.get(e.card.id), direction: e.card.direction });
+    // First review of each card in this batch tells where it started.
+    const firstOf = new Map<string, (typeof sched)[number]>();
+    for (const e of sched) if (!firstOf.has(e.card.id)) firstOf.set(e.card.id, e);
+    const lapsed = sched.filter((e) => e.rating === 1 && e.card.state === 2);
+    const started = [...firstOf.values()].filter((e) => e.card.state === 0);
+    const nowStable = [...firstOf.values()].filter(
+      (e) => e.card.stability < STABLE_DAYS && (final.get(e.card.id)?.state.stability ?? 0) >= STABLE_DAYS,
+    );
+    const again = sched.filter((e) => e.rating === 1).length;
+    const lang = this.sessLang("s.");
+    const prev = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS reviews, SUM(r.rating = 1) AS again FROM ${t.reviewLog} r
+         WHERE r.user_id = ? AND r.affects_schedule = 1 AND r.session_id IN (
+           SELECT s.id FROM ${t.studySessions} s WHERE s.user_id = ? AND s.ended_at IS NOT NULL AND s.id != ?${lang.sql}
+           ORDER BY s.ended_at DESC LIMIT 5)`,
+      )
+      .bind(this.userId, this.userId, sessionId, ...lang.vals)
+      .first<{ reviews: number; again: number | null }>();
+    return {
+      reviews: sched.length,
+      recalled: round2(1 - again / sched.length),
+      ...(prev?.reviews ? { previous_lessons_recalled: round2(1 - (prev.again ?? 0) / prev.reviews) } : {}),
+      new_cards_started: started.length,
+      lapsed: lapsed.map(item),
+      now_stable: nowStable.map(item),
+    };
+  }
+
+  /**
    * Recurring mistakes over the last `days` (and since `since`), for the lesson brief:
    * per direction (reviews, again, hard, fail share), per answer part where the language
    * logs parts (de: article/plural, en: past/participle) with the notes most often wrong,
@@ -1344,6 +1403,12 @@ export class StoreCore<
       ...(parts.length ? { parts } : {}),
       ...(nudges.length ? { nudges: Object.fromEntries(nudges.map((x) => [x.action, x.n])) } : {}),
     };
+  }
+
+  /** lesson_history: the last `limit` closed lessons (1..50, default 10), see recentLessons. */
+  async lessonHistory(opts: { limit?: number } = {}) {
+    const limit = Math.max(1, Math.min(50, Math.floor(opts.limit ?? 10)));
+    return { lessons: await this.recentLessons(limit) };
   }
 
   /**

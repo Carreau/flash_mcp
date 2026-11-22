@@ -11,7 +11,9 @@ import {
   lessonFields,
   hashToolDefs,
   listToolDefs,
+  registerLessonHistoryTool,
   registerNudgeTool,
+  PROGRESS_NOTE,
   scheduleSchema,
   tzSchema,
   wrap,
@@ -165,6 +167,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
     "session_end",
     {
       description:
+        `${PROGRESS_NOTE} ` +
         "Close a study session and write everything in ONE atomic batch: add_words/add_basic, then reviews, then the end time. " +
         "A review names its card by card_id or by content: word {lemma, article?, direction, rating, parts?} (folded match: ae/oe/ue/ss and case ignored; article/deck/meaning narrow; no exact match → Kölner Phonetik, flagged fuzzy) or basic {front, direction?}. " +
         "Unknown words are created when meaning is given, unknown basic notes when back is given. Ambiguous/unmatched entries are skipped and listed in problems. " +
@@ -543,6 +546,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
   );
 
   registerNudgeTool(server, store);
+  registerLessonHistoryTool(server, store);
 }
 
 export const TOOLS_HASH_DE = await hashToolDefs(

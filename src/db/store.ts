@@ -2086,6 +2086,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       graded_pending: entries.filter((e) => e.graded).length,
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
+    const progress = await this.lessonProgress(sessionId, entries, final);
+    if (progress) (summary as Record<string, unknown>).recalled = progress.recalled;
     // Nudges go in the same batch; a card rated above keeps its review instead.
     const nudged = await this.planNudges(w, input.nudges ?? [], now, tz, new Set(entries.map((e) => e.card.id)));
     if (nudged.length) (summary as Record<string, unknown>).nudges = nudged.filter((n) => !("skipped" in n)).length;
@@ -2093,6 +2095,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     await this.commit(w);
 
     return {
+      ...(progress ? { progress } : {}),
       ...(nudged.length ? { nudges: nudged } : {}),
       session_id: sessionId,
       started_at: iso(session.started_at),

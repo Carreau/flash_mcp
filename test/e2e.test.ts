@@ -190,6 +190,7 @@ describe("oauth + mcp end to end", () => {
       "delete_note",
       "get_due",
       "get_pending_grading",
+      "lesson_history",
       "list_decks",
       "lookup",
       "note_history",

@@ -249,6 +249,30 @@ export const RECENT_LESSONS_NOTE =
   "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
   "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson.";
 
+/** lesson_history: the same tool in every language's server. */
+export function registerLessonHistoryTool(
+  server: McpServer,
+  store: { lessonHistory: (opts: { limit?: number }) => Promise<unknown> },
+) {
+  server.registerTool(
+    "lesson_history",
+    {
+      description:
+        "The last lessons (closed study sessions) of this language, newest first: when, kind, reviews, again, hard, recalled share, and the lesson_note / next_steps written at session_end. " +
+        "Use it to see the learner's trend over several weeks; session_start already includes the last 3.",
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(50).optional().describe("Default 10"),
+        tz: tzSchema(),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    wrap(async (a) => store.lessonHistory(a)),
+  );
+}
+
+export const PROGRESS_NOTE =
+  "Returns progress when reviews were saved: recalled share vs previous_lessons_recalled (last 5 lessons), new_cards_started, lapsed and now_stable (stability reached 21 days) with their notes. Tell the learner, and write lesson_note / next_steps from it.";
+
 /** nudge_cards: the same tool in every language's server (the store core implements it). */
 export function registerNudgeTool(
   server: McpServer,
@@ -365,6 +389,7 @@ function registerTools(server: McpServer, store: Store): void {
     "session_end",
     {
       description:
+        `${PROGRESS_NOTE} ` +
         "Close a study session (also accepted for one that session_start auto-closed after 12 h; ending twice is rejected) and write everything in ONE atomic batch: add_words / add_basic first, then all reviews, then the session's end time (used as `since` by the next session_start). " +
         "Each review names its card by card_id, or by content: a word {kanji?, kana, direction, rating} (kanji+kana must match exactly; kana alone matches the kana-only note or the single note with that kana; deck narrows), " +
         "or a basic note {front, direction?}. An unknown word is created first when meaning is given (deck's default directions plus the reviewed direction), an unknown basic note when back is given. " +
@@ -815,6 +840,7 @@ function registerTools(server: McpServer, store: Store): void {
   );
 
   registerNudgeTool(server, store);
+  registerLessonHistoryTool(server, store);
 
   server.registerTool(
     "settings",
