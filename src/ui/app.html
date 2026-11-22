@@ -163,6 +163,11 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .later.on::before { content: "✓ "; }
 .later.big { width: 100%; margin: 8px 0 0; min-height: 48px; font-size: 1rem; font-weight: 600; border-color: var(--accent); }
 .later.big.on { background: var(--new-bg); }
+/* "I was right" (left) and "Grade later" (right) under the rating buttons. */
+.row-btns { display: flex; align-items: center; gap: 8px; }
+.row-btns .later { margin: 2px 0 -8px auto; }
+.row-btns .later.right { margin-left: 0; margin-right: auto; }
+.row-btns .later.big { flex: 1; margin: 8px 0 0; }
 .trap, .teacher { border-radius: 10px; padding: 10px 14px; margin-top: 12px; overflow-wrap: anywhere; }
 .trap { background: var(--warn-bg); color: var(--warn); }
 .teacher { background: var(--new-bg); }
@@ -650,7 +655,7 @@ async function viewHome(tok) {
 
 // ---------- Review ----------
 const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
-  phase: "ask", results: null, ratings: {}, answers: {}, busy: false, gen: 0, furiAll: false,
+  phase: "ask", results: null, ratings: {}, answers: {}, overrides: {}, busy: false, gen: 0, furiAll: false,
   // Practice: review cards that aren't due yet. Ratings are only saved if `record` is on.
   practice: store.get("practice") === "1",
   record: store.get("practiceRecord") === "1",
@@ -841,7 +846,7 @@ function syncHeader() {
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.answers = {}; R.busy = false; R.furiAll = false; }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.answers = {}; R.overrides = {}; R.busy = false; R.furiAll = false; }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
@@ -925,17 +930,18 @@ async function doCheck() {
     for (const a of p.ask) {
       const r = R.results[a.card_id];
       const typed = (R.answers[a.card_id] || "").trim();
-      // A sentence that doesn't match exactly is left for the teacher by default.
+      // A sentence that doesn't match exactly, or a kana answer typed in kanji (reading
+      // unknown), is left for the teacher by default; never "again" for the latter.
       R.ratings[a.card_id] = r && r.correct ? "good"
-        : freeAnswer(item, a) && typed && saving() ? "later"
-        : r && r.close ? "hard" : "again";
+        : (freeAnswer(item, a) || r?.unverifiable) && typed && saving() ? "later"
+        : r && (r.close || r.unverifiable) ? "hard" : "again";
     }
     R.phase = "checked";
   } catch {} finally { if (gen === R.gen) R.busy = false; }
   if (gen === R.gen) drawReview();
 }
 
-function doFlip() { R.results = null; R.ratings = {}; R.phase = "checked"; drawReview(); }
+function doFlip() { R.results = null; R.ratings = {}; R.overrides = {}; R.phase = "checked"; drawReview(); }
 
 const RATINGS = ["again", "hard", "good", "easy"];
 const PART_NAME = { article: "article", word: "word", plural: "plural", past: "past", participle: "past participle" };
@@ -945,8 +951,11 @@ function resultView(item, p) {
     const ans = (R.answers[a.card_id] || "").trim();
     // An answer left to the teacher isn't judged here: no strike-through.
     const toTeacher = R.ratings[a.card_id] === "later";
-    const cls = !R.results || toTeacher ? "" : r?.correct ? "r-ok" : r?.close ? "r-close" : "r-bad";
-    const mark = toTeacher ? "?" : !R.results ? "·" : r?.correct ? (r?.warning ? "✓⚠" : "✓") : r?.close ? "~" : "✗";
+    // "I was right": the learner overrode the verdict; shown as accepted.
+    const overridden = !!R.overrides[a.card_id];
+    const ok = r?.correct || overridden;
+    const cls = !R.results || toTeacher ? "" : ok ? "r-ok" : r?.close || r?.unverifiable ? "r-close" : "r-bad";
+    const mark = toTeacher ? "?" : !R.results ? "·" : ok ? (r?.warning || overridden ? "✓⚠" : "✓") : r?.close ? "~" : r?.unverifiable ? "?" : "✗";
     const expected = (r?.expected?.length ? r.expected : a.accept) || [];
     const lang = langFor(a.face, expected.join(" "));
     const rated = R.ratings[a.card_id];
@@ -954,12 +963,18 @@ function resultView(item, p) {
       RATINGS.map((rt, i) => h("button", { type: "button", "data-r": rt, class: rated === rt ? "on" : null,
         "aria-pressed": rated === rt ? "true" : "false",
         title: p.ask.length === 1 ? `${rt} (${i + 1})` : rt,
-        onclick: () => { R.ratings[a.card_id] = rt; drawReview(); } }, rt[0].toUpperCase() + rt.slice(1))));
+        onclick: () => { R.ratings[a.card_id] = rt; if (rt !== "good") delete R.overrides[a.card_id]; drawReview(); } }, rt[0].toUpperCase() + rt.slice(1))));
     // "Grade later": keep the typed answer for the teacher; the card waits until graded.
-    const later = saving() && (freeAnswer(item, a) || p.ask.length === 1) ? h("button", { type: "button", class: "later" + (freeAnswer(item, a) ? " big" : "") + (rated === "later" ? " on" : ""),
+    const later = saving() && (freeAnswer(item, a) || p.ask.length === 1 || r?.unverifiable) ? h("button", { type: "button", class: "later" + (freeAnswer(item, a) ? " big" : "") + (rated === "later" ? " on" : ""),
       "aria-pressed": rated === "later" ? "true" : "false", disabled: !ans,
       title: ans ? "Send your answer to your teacher; this card waits until it is graded" + (p.ask.length === 1 ? " (5)" : "") : "Type an answer first",
-      onclick: () => { R.ratings[a.card_id] = "later"; drawReview(); } }, "Grade later (teacher)") : null;
+      onclick: () => { R.ratings[a.card_id] = "later"; delete R.overrides[a.card_id]; drawReview(); } }, "Grade later (teacher)") : null;
+    // "I was right": the check judged a typed answer wrong or close; rate it good as the learner's own call
+    // (sent with verified: false, typed answer kept).
+    const right = R.results && r && !r.correct && ans && rated !== "later" ? h("button", { type: "button", class: "later right" + (overridden ? " on" : ""),
+      "aria-pressed": overridden ? "true" : "false",
+      title: "The check got it wrong: rate this Good (recorded as your own call)",
+      onclick: () => { R.overrides[a.card_id] = true; R.ratings[a.card_id] = "good"; drawReview(); } }, "I was right") : null;
     // Model answer: with furigana when the field has markup; other accepted answers below.
     const model = item.ruby && item.ruby[a.face] ? rich(item, a.face, item.faces[a.face], R.furiAll) : null;
     const others = model ? expected.filter((x) => x !== plain(item.faces[a.face]) && !/^[ぁ-ゖー\s、。！？]+$/.test(x)) : [];
@@ -976,7 +991,7 @@ function resultView(item, p) {
       r?.parts ? h("div", { class: "parts" }, Object.entries(r.parts).map(([k, ok]) =>
         h("span", { class: ok ? "ok" : "bad" }, (ok ? "✓ " : "✗ ") + (PART_NAME[k] || k)))) : null,
       r?.warning ? h("div", { class: "warn-note" }, "⚠ " + r.warning) : null,
-      seg, later);
+      seg, right || later ? h("div", { class: "row-btns" }, right, later) : null);
   });
   const ready = p.ask.every((a) => R.ratings[a.card_id]);
   const aa = item.after_answer || {};
@@ -1027,7 +1042,8 @@ async function submitCurrent() {
       if (ans && R.phase === "checked" && R.results) {
         review.answer = ans;
         // Accepted via IME kanji: the reading itself wasn't checked.
-        if (R.results[a.card_id]?.verified === false) review.verified = false;
+        // Or the learner overrode the verdict with "I was right".
+        if (R.results[a.card_id]?.verified === false || R.overrides[a.card_id]) review.verified = false;
         if (R.results[a.card_id]?.parts) review.parts = R.results[a.card_id].parts;
       }
       return review;

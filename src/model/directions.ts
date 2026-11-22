@@ -207,7 +207,7 @@ export interface Prompt {
 }
 
 /** Answers to accept with a caveat (see Prompt.accept_with_warning). */
-function acceptedWithWarning(
+export function acceptedWithWarning(
   note: NoteFaces & { extra?: Record<string, unknown> | null },
   askFace: string,
   showFace: string,

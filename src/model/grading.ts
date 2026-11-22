@@ -62,6 +62,11 @@ export interface Verdict {
   warning?: string;
   /** false when the answer was accepted but the reading itself wasn't seen (IME kanji). */
   verified?: boolean;
+  /**
+   * A kana answer typed with kanji that matches no known spelling: without a dictionary the
+   * reading can't be checked, so it's neither right nor wrong (the teacher grades it).
+   */
+  unverifiable?: boolean;
 }
 
 const HAS_KANJI = /[\u3400-\u9fff\uf900-\ufaff]/;
@@ -73,7 +78,43 @@ const WARN = {
   jaKeyboard: "Japanese keyboard still on? Read back as romaji.",
   sameAsPrompt:
     "Autocompleted back to the kanji shown, so the reading can't be checked: type kana (or romaji) to make sure.",
+  mixed: "Mixed kanji and kana: accepted, but the reading of the kanji part can't be checked.",
+  unverifiable: "Typed with kanji: the reading can't be checked; your teacher will grade it.",
+  typo: (a: string) => `typo accepted: ${a}`,
 };
+
+const KANJI_CHAR = /[\u3400-\u9fff\uf900-\ufaff々]/;
+// A kanji's reading never starts with these.
+const NOT_INITIAL = new Set([..."ゃゅょぁぃぅぇぉっんー"]);
+
+/**
+ * Is `answer` the kanji form `kanji` (reading `reading`) with some kanji written in kana?
+ * お茶わん for お茶碗 (おちゃわん). All three are normalised. Kana in the kanji form must appear
+ * as written; each kanji stands for a non-empty slice of the reading, and the answer gives
+ * either the kanji or exactly that slice. The kanji kept are unchecked (so verified: false).
+ */
+function matchesMixed(answer: string, kanji: string, reading: string): boolean {
+  const segs = [...kanji];
+  const memo = new Set<string>();
+  const go = (i: number, a: number, r: number): boolean => {
+    if (i === segs.length) return a === answer.length && r === reading.length;
+    const key = `${i},${a},${r}`;
+    if (memo.has(key)) return false;
+    memo.add(key);
+    const c = segs[i]!;
+    if (!KANJI_CHAR.test(c)) {
+      return answer.startsWith(c, a) && reading.startsWith(c, r) && go(i + 1, a + c.length, r + c.length);
+    }
+    if (NOT_INITIAL.has(reading[r] ?? "")) return false;
+    for (let k = 1; r + k <= reading.length; k++) {
+      // Kept as kanji (reading slice unknown), or replaced by its slice of the reading.
+      if (answer.startsWith(c, a) && go(i + 1, a + c.length, r + k)) return true;
+      if (answer.startsWith(reading.slice(r, r + k), a) && go(i + 1, a + k, r + k)) return true;
+    }
+    return false;
+  };
+  return go(0, 0, 0);
+}
 
 /** Long-vowel mark → the vowel it lengthens, so かーど == かあど. */
 function expandChoon(s: string): string {
@@ -117,6 +158,8 @@ function matchesSpans(g: string, marked: string): boolean {
  *   so it's accepted with a warning.
  * @param marked front/back only: the expected texts with their furigana markup, so a sentence
  *   typed with any mix of kanji and kana for the marked words is accepted.
+ * @param acceptWithWarning kana faces: kanji spellings that are right but leave the reading
+ *   unchecked (for kanji>kana, the note's kanji and alt_kanji, see Prompt.accept_with_warning).
  */
 export function checkAnswer(
   face: string,
@@ -124,6 +167,7 @@ export function checkAnswer(
   accept: string[],
   shown?: string,
   marked: readonly string[] = [],
+  acceptWithWarning: readonly string[] = [],
 ): Verdict {
   if (face === "kana" && shown && HAS_KANJI.test(answer) && normalizeJa(answer) === normalizeJa(shown)) {
     return { correct: true, close: false, warning: WARN.sameAsPrompt, verified: false };
@@ -145,6 +189,14 @@ export function checkAnswer(
     // The learner may give several meanings; any one matching is enough.
     const given = [normalizeMeaning(answer), ...answer.split(/[,;/]/).map(normalizeMeaning)].filter(Boolean);
     if (given.some((g) => alts.includes(g))) return { correct: true, close: false };
+    // Small typos on longer words: 5+ letters within one edit, 7+ within two.
+    for (const a of alts) {
+      const len = [...a].length;
+      if (len < 5) continue;
+      if (given.some((g) => levenshtein(g, a) <= (len >= 7 ? 2 : 1))) {
+        return { correct: true, close: false, warning: WARN.typo(a) };
+      }
+    }
     const close = given.some((g) =>
       alts.some((a) => {
         const d = levenshtein(g, a);
@@ -179,6 +231,21 @@ export function checkAnswer(
     if (readings.some((k) => kanaAlts.some((a) => [...a].length >= 2 && levenshtein(k, a) === 1))) {
       return { correct: false, close: true, warning: WARN.romaji };
     }
+  }
+  if (face === "kana" && HAS_KANJI.test(answer)) {
+    // Some kanji written in kana (お茶わん for お茶碗): each kanji form against each reading.
+    const readings = alts.filter((a) => !HAS_KANJI.test(a));
+    const kanjiForms = [
+      ...new Set([...alts, ...acceptWithWarning.map(normalizeJa), ...(shown ? [normalizeJa(shown)] : [])]),
+    ].filter((a) => HAS_KANJI.test(a));
+    if (acceptWithWarning.some((a) => normalizeJa(a) === g)) {
+      return { correct: true, close: false, warning: WARN.sameAsPrompt, verified: false };
+    }
+    if (kanjiForms.some((k) => readings.some((r) => matchesMixed(g, k, r)))) {
+      return { correct: true, close: false, warning: WARN.mixed, verified: false };
+    }
+    // No dictionary here: the kanji may well spell the right reading (夜 for よる).
+    return { correct: false, close: false, unverifiable: true, verified: false, warning: WARN.unverifiable };
   }
   const close = alts.some((a) => {
     const d = levenshtein(g, a);

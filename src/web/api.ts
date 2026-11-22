@@ -2,7 +2,7 @@ import { type LanguageTables, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA } from "../db/sche
 import { Store, UserError } from "../db/store";
 import { StoreDe } from "../db/store-de";
 import { StoreEn } from "../db/store-en";
-import { acceptedAnswers, splitDirection, type Direction } from "../model/directions";
+import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../model/directions";
 import { checkAnswer } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
@@ -66,10 +66,13 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
     const c = byId.get(card_id);
     if (!c) throw new UserError(`No card ${card_id}`);
     const [show, face] = splitDirection(c.direction);
-    const expected = acceptedAnswers({ ...c, extra: c.extra ? JSON.parse(c.extra) : null }, face, show);
+    const extra = c.extra ? (JSON.parse(c.extra) as Record<string, unknown>) : {};
+    const note = { ...c, extra };
+    const expected = acceptedAnswers(note, face, show);
+    // kanji>kana: the note's kanji and alt_kanji are right but leave the reading unchecked.
+    const withWarning = acceptedWithWarning(note, face, show);
     const shownText = (c as unknown as Record<string, string | null>)[show] ?? undefined;
     // Sentences: the raw texts with furigana markup, so kanji and kana can be mixed per word.
-    const extra = c.extra ? (JSON.parse(c.extra) as Record<string, unknown>) : {};
     const alts = face === "back" ? extra.alt_backs : face === "front" ? extra.alt_fronts : null;
     const marked =
       face === "front" || face === "back"
@@ -77,7 +80,12 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
             (x): x is string => typeof x === "string",
           )
         : [];
-    return { card_id, face, ...checkAnswer(face, String(answer ?? ""), expected, shownText, marked), expected };
+    return {
+      card_id,
+      face,
+      ...checkAnswer(face, String(answer ?? ""), expected, shownText, marked, withWarning),
+      expected,
+    };
   });
 }
 
