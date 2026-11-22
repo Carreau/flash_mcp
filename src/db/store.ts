@@ -24,6 +24,7 @@ import {
   plainText,
   rubySpans,
   spanBases,
+  unmarkedKanji,
   type RubySpan,
 } from "../model/furigana";
 import { NoteIndex, lookupKeys, normJa } from "../model/match";
@@ -716,9 +717,16 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       existing,
     );
     await this.commit(w);
-    return out.map(({ planned: _, ...r }, i) =>
-      furi.problems[i]!.length ? { ...r, furigana_problems: furi.problems[i] } : r,
-    );
+    return out.map(({ planned: _, ...r }, i) => {
+      const p = parsed[i]!;
+      // Kanji without markup can only be answered in kanji (no kana / mixed check).
+      const unmarked = [...new Set([...unmarkedKanji(p.front), ...unmarkedKanji(p.back)])];
+      return {
+        ...r,
+        ...(furi.problems[i]!.length ? { furigana_problems: furi.problems[i] } : {}),
+        ...(unmarked.length ? { unmarked_kanji: unmarked } : {}),
+      };
+    });
   }
 
   private parseBasic(b: BasicInput, tz?: string) {

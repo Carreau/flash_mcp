@@ -2,6 +2,7 @@
 // hiragana, full/half width, IME kanji, the wrong keyboard), strict about the
 // actual reading. Keyboard slips count as correct but carry a `warning`.
 
+import { parseMarkup } from "./furigana";
 import { isRomaji, kanaToRomaji, romajiToHiragana } from "./romaji";
 
 const PUNCT = /[\s、。・，．,.!?！？「」『』()（）［］[\]"'“”‘’…〜~]/g;
@@ -88,11 +89,42 @@ function expandChoon(s: string): string {
 }
 
 /**
+ * Does a (normalised) answer spell out a marked-up text, choosing kanji or reading per span?
+ * {今日|きょう}は{寿司|すし}を{食|た}べます accepts 今日は寿司を食べます, きょうはすしをたべます and
+ * every mix (きょうは寿司を食べます). Text outside the spans must match as written.
+ */
+function matchesSpans(g: string, marked: string): boolean {
+  const variants = [marked, ...marked.split(/\s+\/\s+|／/)];
+  return variants.some((v) => {
+    const segs = parseMarkup(stripParens(v));
+    if (!segs.some((x) => "base" in x)) return false;
+    let at = new Set([0]);
+    for (const seg of segs) {
+      const opts = "base" in seg ? [seg.base, seg.reading ?? ""] : [seg.text];
+      const forms = [...new Set(opts.map(normalizeJa))].filter((o, i) => o || i === 0);
+      const next = new Set<number>();
+      for (const pos of at) for (const f of forms) if (g.startsWith(f, pos)) next.add(pos + f.length);
+      if (!next.size) return false;
+      at = next;
+    }
+    return at.has(g.length);
+  });
+}
+
+/**
  * @param shown the prompt text. For kanji>kana, an answer equal to the shown
  *   kanji almost always means the reading was typed and the IME completed it,
  *   so it's accepted with a warning.
+ * @param marked front/back only: the expected texts with their furigana markup, so a sentence
+ *   typed with any mix of kanji and kana for the marked words is accepted.
  */
-export function checkAnswer(face: string, answer: string, accept: string[], shown?: string): Verdict {
+export function checkAnswer(
+  face: string,
+  answer: string,
+  accept: string[],
+  shown?: string,
+  marked: readonly string[] = [],
+): Verdict {
   if (face === "kana" && shown && HAS_KANJI.test(answer) && normalizeJa(answer) === normalizeJa(shown)) {
     return { correct: true, close: false, warning: WARN.sameAsPrompt, verified: false };
   }
@@ -132,6 +164,9 @@ export function checkAnswer(face: string, answer: string, accept: string[], show
     return viaIme
       ? { correct: true, close: false, warning: WARN.ime, verified: false }
       : { correct: true, close: false };
+  }
+  if ((face === "back" || face === "front") && g && marked.some((m) => matchesSpans(g, m))) {
+    return { correct: true, close: false };
   }
   if ((face === "kana" || face === "back" || face === "front") && isRomaji(answer)) {
     const kanaAlts = alts.filter((a) => !HAS_KANJI.test(a)).map(expandChoon);

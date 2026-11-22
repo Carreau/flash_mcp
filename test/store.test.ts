@@ -58,6 +58,15 @@ describe("notes", () => {
     await expect(store.setDirections(b!.note_id, ["kanji>kana"])).rejects.toBeInstanceOf(UserError);
   });
 
+  it("add_basic lists kanji without furigana markup", async () => {
+    const [marked, bare] = await store.addBasic("Grammar", [
+      { front: "I eat sushi today", back: "{今日|きょう}は{寿司|すし}を{食|た}べます" },
+      { front: "I eat sushi", back: "寿司を{食|た}べます" },
+    ]);
+    expect(marked).not.toHaveProperty("unmarked_kanji");
+    expect(bare).toMatchObject({ unmarked_kanji: ["寿司"] });
+  });
+
   it("search matches kanji, kana and meaning", async () => {
     await store.addWords("Japanese", [
       { kanji: "犬", kana: "いぬ", meaning: "dog" },

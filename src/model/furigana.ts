@@ -33,6 +33,13 @@ export function hasMarkup(s: string | null | undefined): boolean {
   return !!s && parseMarkup(s).some((x) => "base" in x);
 }
 
+/** Kanji runs outside any {…} span: typed answers can only match them in kanji. */
+export function unmarkedKanji(s: string): string[] {
+  const out: string[] = [];
+  for (const x of parseMarkup(s)) if (!("base" in x)) out.push(...(x.text.match(/[㐀-鿿豈-﫿々〆]+/g) ?? []));
+  return [...new Set(out)];
+}
+
 /** Text with the markup removed: {今日|きょう}は → 今日は. */
 export function plainText(s: string): string {
   return parseMarkup(s)

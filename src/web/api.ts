@@ -68,7 +68,16 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
     const [show, face] = splitDirection(c.direction);
     const expected = acceptedAnswers({ ...c, extra: c.extra ? JSON.parse(c.extra) : null }, face, show);
     const shownText = (c as unknown as Record<string, string | null>)[show] ?? undefined;
-    return { card_id, face, ...checkAnswer(face, String(answer ?? ""), expected, shownText), expected };
+    // Sentences: the raw texts with furigana markup, so kanji and kana can be mixed per word.
+    const extra = c.extra ? (JSON.parse(c.extra) as Record<string, unknown>) : {};
+    const alts = face === "back" ? extra.alt_backs : face === "front" ? extra.alt_fronts : null;
+    const marked =
+      face === "front" || face === "back"
+        ? [c[face], ...(Array.isArray(alts) ? (alts as unknown[]) : [])].filter(
+            (x): x is string => typeof x === "string",
+          )
+        : [];
+    return { card_id, face, ...checkAnswer(face, String(answer ?? ""), expected, shownText, marked), expected };
   });
 }
 

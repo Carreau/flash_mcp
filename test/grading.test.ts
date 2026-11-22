@@ -24,6 +24,25 @@ describe("grading", () => {
     ).toBe(true);
   });
 
+  it("sentences with furigana: kanji or kana per marked word, any mix", () => {
+    const back = "{今日|きょう}は{寿司|すし}を{食|た}べます。";
+    const accept = ["今日は寿司を食べます。", "きょうはすしをたべます。"];
+    const check = (a: string) => checkAnswer("back", a, accept, undefined, [back]);
+    expect(check("今日は寿司を食べます").correct).toBe(true);
+    expect(check("きょうはすしをたべます").correct).toBe(true);
+    expect(check("きょうは寿司を食べます。").correct).toBe(true);
+    expect(check("今日はスシをたべます").correct).toBe(true);
+    expect(check("今日は寿司を食べました").correct).toBe(false);
+    // Text outside the spans must be as written; a wrong reading is wrong.
+    expect(check("こんにちは寿司を食べます").correct).toBe(false);
+    // ' / ' alternatives keep working with markup.
+    const alt = "{猫|ねこ}が{好|す}きです / {猫|ねこ}は{好|す}きです";
+    expect(checkAnswer("back", "ねこは好きです", ["猫が好きです"], undefined, [alt]).correct).toBe(true);
+    // Unmarked kanji only match as kanji.
+    expect(checkAnswer("back", "きょうは寿司", ["今日は寿司"], undefined, ["{今日|きょう}は寿司"]).correct).toBe(true);
+    expect(checkAnswer("back", "きょうはすし", ["今日は寿司"], undefined, ["{今日|きょう}は寿司"]).correct).toBe(false);
+  });
+
   it("kana: one slip is close, not correct", () => {
     expect(checkAnswer("kana", "きて", ["きって"])).toEqual({ correct: false, close: true });
     expect(checkAnswer("kana", "ねこ", ["いぬ"])).toEqual({ correct: false, close: false });
