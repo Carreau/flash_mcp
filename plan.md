@@ -1,6 +1,6 @@
 # flash-mcp: Japanese-aware flashcard service as a remote MCP server
 
-## Main goal (2026-11-22, from Matthias): the teaching agent's memory
+## Main goal (2026-11-22, from the owner): the teaching agent's memory
 
 flash-mcp exists first for an **AI teacher using it over MCP**. At the start of a lesson the agent must learn from the MCP alone what to reinforce now; at the end it records what happened and sees how the learner improved. The agent should never need to read previous lesson transcripts to decide where to go next. The browser UI and self-review are secondary: they produce review data, they don't drive the design.
 
@@ -176,7 +176,7 @@ Goal: German decks first (from a German-teaching agent's handoff: move ~87 Kulik
 
 ### Revision (2026-11-21): German gets its own tables. Preferred route
 
-Matthias: "we can make a new German specific DB … or a german specific table". Both remove most constraints below (no CHECK widening, no shared unique index, no `kana`→`word` aliasing). The three ways to store it:
+Owner: "we can make a new German specific DB … or a german specific table". Both remove most constraints below (no CHECK widening, no shared unique index, no `kana`→`word` aliasing). The three ways to store it:
 
 |                                           | A. German tables in the same D1 (**recommended**)                                   | B. Separate D1 `flash-mcp-de`                         | C. Detail table on shared `notes`                                                       |
 | ----------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -197,8 +197,8 @@ Matthias: "we can make a new German specific DB … or a german specific table".
 - In legacy (non-role-based) mode, every handler shares the one `resourceMetadata.resource`, and each route must be that path or a descendant of it (`assertRouteCoveredByResource`). Keeping the resource at `…/mcp` and putting languages under it (**`/mcp/<lang>`**, not `/<lang>/mcp`) therefore needs no change to `MCP_RESOURCE`.
 - Consequence: tokens have audience `…/mcp` and are valid on every language path. That's acceptable: same user, same data owner, and each handler still scopes by `userId`.
 - **To verify with a real connector before building on it:** claude.ai connecting to `…/mcp/de` gets the protected-resource metadata saying `resource: …/mcp`. If claude.ai insists that the resource equal the URL it connects to, switch to role-based mode (`authorizationServer.resources: ["…/mcp", "…/mcp/de"]`, one resource per language). That would change the index.ts setup and needs a check that existing Japanese tokens survive (`legacyGrantResource`). This is the first task of phase 1: a stub `/mcp/de` handler (`list_decks` only), deploy, connect from claude.ai.
-- **Paths (2026-11-21, Matthias): every language gets its own subpath: `/mcp/ja`, `/mcp/de`, later `/mcp/en`, `/mcp/ar`.** The OAuth resource stays `…/mcp` (the parent), so `MCP_RESOURCE` and the token audience don't change; every subpath is a descendant and is covered. Migration of the live Japanese connector:
-  - flash-mcp is **not production-ready, so breaking changes are fine** (Matthias, 2026-11-21): no alias. Ship `apiHandlers: {"/mcp/ja": ja, "/mcp/de": de}`; bare `/mcp` returns 404 (optionally a JSON hint listing the language paths), and the Japanese connector is re-added on claude.ai with `…/mcp/ja`.
+- **Paths (2026-11-21, owner): every language gets its own subpath: `/mcp/ja`, `/mcp/de`, later `/mcp/en`, `/mcp/ar`.** The OAuth resource stays `…/mcp` (the parent), so `MCP_RESOURCE` and the token audience don't change; every subpath is a descendant and is covered. Migration of the live Japanese connector:
+  - flash-mcp is **not production-ready, so breaking changes are fine** (owner, 2026-11-21): no alias. Ship `apiHandlers: {"/mcp/ja": ja, "/mcp/de": de}`; bare `/mcp` returns 404 (optionally a JSON hint listing the language paths), and the Japanese connector is re-added on claude.ai with `…/mcp/ja`.
   - Also update: README connector URLs (lines 55, 73, 88, 93), the `index.ts` startup error text, `test/e2e.test.ts` (calls `/mcp`; add `/mcp/ja` and `/mcp/de` cases plus "unauthenticated `/mcp/de` gets a 401 pointing at the same resource metadata"). `.dev.vars.example` and `wrangler.example.jsonc` keep `…/mcp` as the resource.
   - The claude.ai resource check (above) now applies to `/mcp/ja` too: test it with the stub before moving the Japanese connector.
 - Code layout: `src/mcp.ts` stays the Japanese server; `src/mcp-de.ts` builds the German server (its own tool schemas, INSTRUCTIONS and `tools_hash`/`server_version`); `src/index.ts` maps `/mcp/ja` (+ the `/mcp` alias) to `buildServer` and `/mcp/de` to `buildServerDe`.
@@ -320,7 +320,7 @@ Deploy / import:
 
 0 → A (`de_*` tables in the same D1). 3 → extract a shared core from store.ts (golden tests first). 4 → production cards active, not suspended. 5 → lesson sentences as basic notes, phrases as words with pos phrase. 6 → wrong article = hard, logged in `parts`. 7 → ~~MCP-only in phase 1~~ answered 2026-11-22: web UI for German and English done (see below). 8 → kanji reading filter is separate work.
 
-### Questions for Matthias
+### Questions for the owner
 
 0. **Storage**: German tables in the same D1 (A, recommended), a separate D1 (B), or a detail table on the shared notes (C, fastest, touches Japanese paths)?
 1. ~~One connector or two?~~ Decided: one connector per language, same worker, `/mcp/de` (see above).
@@ -385,7 +385,7 @@ Goal: fresh prompts from the teacher, answered once and graded later, so the lea
 2. `npx wrangler d1 migrations apply flash-mcp --remote`. Pending: `0007_german.sql`, `0008_english.sql`. Both are additive: new `de_*`/`en_*` tables plus one column, `study_sessions.language` (default `'ja'`). `test/migrations.test.ts` guards against destructive SQL.
 3. `npm run deploy`.
 4. claude.ai connectors (one per language, same login):
-   - Japanese: re-add as `https://flash-mcp.carreau.workers.dev/mcp/ja`. **Bare `/mcp` now returns 404**, so the old connector stops working.
+   - Japanese: re-add as `https://<worker>.workers.dev/mcp/ja`. **Bare `/mcp` now returns 404**, so the old connector stops working.
    - German: `…/mcp/de` in the German teacher's Project.
    - English (fr→en user): `…/mcp/en` in that user's Project.
    - **Check on the first connect** that claude.ai accepts the OAuth resource `…/mcp` (the parent path) for a `…/mcp/<lang>` connector. If it doesn't: switch `src/index.ts` to role-based `authorizationServer.resources` (one resource per language).
