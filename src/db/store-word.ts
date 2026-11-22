@@ -124,8 +124,18 @@ export interface WordLang<D extends string> {
   phonetic(s: string): string;
   /** Max edit distance for a phonetic hit to count, given the folded query. */
   fuzzyLimit(fold: string): number;
-  /** Key columns (fold, phon, form_key) for a word + qualifier. */
-  keys(word: string, qualifier: string | null): Rec;
+  /** Key columns (fold, phon, form_key) for a word + qualifier (+ the other parsed fields, e.g. pos). */
+  keys(word: string, qualifier: string | null, fields: Rec): Rec;
+  /**
+   * Extra identity rules for a word given without a qualifier (de: no article).
+   * Absent: the single note with the same folded word matches.
+   */
+  identity?: {
+    /** Column that also tells homographs apart when both sides have it (de: "pos": sein verb / sein possessive). */
+    secondary: string;
+    /** Same word shape (de: same capitalization, so "morgen" is never "der Morgen"). */
+    sameCase(a: string, b: string): boolean;
+  };
   /** Parse a word input (raw teacher text allowed). null when word or meaning is missing. Throws UserError. */
   parseWord(input: Rec): ParsedWordFields | null;
   /** Normalise one editable field for update_note (throws UserError on a bad value). */
@@ -278,6 +288,8 @@ interface WordMatch {
   fuzzy?: boolean;
   deck_mismatch?: boolean;
   qualifier_mismatch?: boolean;
+  /** strict: notes with these letters exist but differ in capitalization (they are other words). */
+  case_mismatch?: boolean;
   candidates: WordRowWithDeck[];
 }
 
@@ -289,7 +301,16 @@ interface WordMatch {
 function matchWord<D extends string>(
   lang: WordLang<D>,
   notes: Iterable<WordRowWithDeck>,
-  q: { word: string; qualifier?: string | null; deck?: string | null; meaning?: string | null },
+  q: {
+    word: string;
+    qualifier?: string | null;
+    deck?: string | null;
+    meaning?: string | null;
+    /** lang.identity rules (capitalization, secondary column) as for imports; lookup stays lenient. */
+    strict?: boolean;
+    /** Value of lang.identity.secondary (normalised), e.g. pos. */
+    secondary?: string | null;
+  },
 ): WordMatch {
   const { word, qualifier } = lang.splitQuery(q.word, q.qualifier);
   const fold = lang.matchKey(word);
@@ -299,6 +320,18 @@ function matchWord<D extends string>(
   const narrow = (list: WordRowWithDeck[], fuzzy: boolean): WordMatch => {
     let hits = list;
     let qualifierMismatch = false;
+    const id = lang.identity;
+    if (q.strict && id) {
+      let caseOff: WordRowWithDeck[] = [];
+      if (!qualifier) {
+        const shape = hits.filter((n) => id.sameCase(text(n[lang.cols.word]), word));
+        caseOff = hits.filter((n) => !shape.includes(n));
+        hits = shape;
+      }
+      if (q.secondary) hits = hits.filter((n) => !n[id.secondary] || n[id.secondary] === q.secondary);
+      if (!hits.length)
+        return { status: "not_found", candidates: caseOff, ...(caseOff.length ? { case_mismatch: true } : {}) };
+    }
     if (qualifier) {
       const same = hits.filter((n) => n[qcol] === qualifier);
       if (same.length) hits = same;
@@ -405,6 +438,15 @@ export class WordStore<
       ? { note_id: n.id, ...this.lang.briefFaces(n), deck }
       : { note_id: n.id, front: n.front, back: n.back, deck };
   }
+  /** A matched note as reported to the teacher: its faces, grammar fields, meaning and deck. */
+  private matched(n: WordRowWithDeck) {
+    return { note_id: n.id, ...this.lang.presentFaces(n), deck: n.deck_name };
+  }
+  /** "der Morgen (morning)" */
+  private describe(n: WordRow) {
+    const head = [n[this.qc], n[this.wc]].filter((x) => typeof x === "string" && x).join(" ");
+    return n.meaning ? `${head} (${n.meaning})` : head;
+  }
   private faceFields(n: WordRow): Rec {
     return n.type === "word" ? this.lang.briefFaces(n) : { front: n.front };
   }
@@ -419,6 +461,15 @@ export class WordStore<
   }
 
   // ---------- decks ----------
+
+  /** Decks with the default directions that actually apply (the language's when the deck has none). */
+  override async listDecks() {
+    return (await super.listDecks()).map((d) => ({
+      ...d,
+      default_directions: d.default_directions ?? [...this.lang.defaultWordDirections],
+      ...(d.default_directions == null ? { default_directions_source: "language default" } : {}),
+    }));
+  }
 
   async createDeck(name: string, description?: string | null, defaultDirections?: string[] | null) {
     name = name.trim();
@@ -508,7 +559,7 @@ export class WordStore<
       fields: { ...p.fields, [this.wc]: p.word, meaning: p.meaning },
       extra: p.extra,
       warnings: p.warnings,
-      keys: this.lang.keys(p.word, qualifier),
+      keys: this.lang.keys(p.word, qualifier, p.fields),
       schedule,
     };
   }
@@ -660,29 +711,45 @@ export class WordStore<
     const planned = new Set<string>();
     const fold = this.lang.cols.fold;
     for (const it of items) {
-      const base = {
+      const base: Rec & { warnings?: string[] } = {
         [this.wc]: it.word,
         [this.qc]: it.qualifier,
         ...(it.warnings.length ? { warnings: it.warnings } : {}),
       };
       const byForm = pool.filter((n) => n.type === "word" && n.form_key === it.keys.form_key);
       let target: WordRowWithDeck | undefined = byForm[0];
+      let reason = target ? `same ${this.qc} and ${this.wc}` : "";
       if (!target && !it.qualifier) {
-        const same = pool.filter((n) => n.type === "word" && n[fold] === it.keys[fold]);
+        const id = this.lang.identity;
+        let same = pool.filter((n) => n.type === "word" && n[fold] === it.keys[fold]);
+        const sec = id ? ((it.fields[id.secondary] as string | null | undefined) ?? null) : null;
+        if (id) {
+          const shape = same.filter((n) => id.sameCase(text(n[this.wc]), it.word));
+          const other = same.filter((n) => !shape.includes(n));
+          if (other.length)
+            (base.warnings ??= []).push(
+              `not the same word as ${other.map((n) => this.describe(n)).join(", ")} (capitalization differs)`,
+            );
+          same = shape;
+          if (sec) same = same.filter((n) => !n[id.secondary] || n[id.secondary] === sec);
+        }
         if (same.length > 1) {
           out.push({
             note_id: null,
             ...base,
             status: "ambiguous",
+            reason: `no ${this.qc} given and several notes match; give ${this.qc}${id ? ` or ${id.secondary}` : ""}`,
             cards: [],
-            candidates: dedupe(same.map((n) => this.brief(n))),
+            candidates: dedupe(same.map((n) => this.matched(n))),
           });
           continue;
         }
         target = same[0];
+        if (target) reason = `no ${this.qc} given, matched by ${this.wc}${sec ? ` and ${id!.secondary}` : ""}`;
       }
+      const matched = target ? { matched: this.matched(target), reason } : {};
       if (target && planned.has(target.id)) {
-        out.push({ note_id: target.id, ...base, status: "exists", cards: [] });
+        out.push({ note_id: target.id, ...base, status: "exists", cards: [], ...matched });
         continue;
       }
       if (target) {
@@ -694,7 +761,7 @@ export class WordStore<
           if (it.extra) u.extra_merge = JSON.stringify(it.extra);
           w.patchNote(u as unknown as NU);
           w.addTags(target.id, it.input.tags);
-          out.push({ note_id: target.id, ...base, status: "updated", cards: [] });
+          out.push({ note_id: target.id, ...base, status: "updated", cards: [], ...matched });
         } else if (onConflict === "merge") {
           const requested = this.wordDirections(
             it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections,
@@ -722,9 +789,15 @@ export class WordStore<
             });
           for (const c of existing) if (plan.activate.includes(c.direction)) c.suspended = 0;
           cards.set(target.id, existing);
-          out.push({ note_id: target.id, ...base, status: "merged", cards: [...plan.create, ...plan.activate] });
+          out.push({
+            note_id: target.id,
+            ...base,
+            status: "merged",
+            cards: [...plan.create, ...plan.activate],
+            ...matched,
+          });
         } else {
-          out.push({ note_id: target.id, ...base, status: "exists", cards: [] });
+          out.push({ note_id: target.id, ...base, status: "exists", cards: [], ...matched });
         }
         continue;
       }
@@ -1088,10 +1161,11 @@ export class WordStore<
         if (required.includes(k) && !v) throw new UserError(`${k} cannot be empty`);
         upd[k] = v;
       }
-      if (n.type === "word" && (this.wc in upd || this.qc in upd)) {
+      const sec = this.lang.identity?.secondary;
+      if (n.type === "word" && (this.wc in upd || this.qc in upd || (sec != null && sec in upd))) {
         const word = (upd[this.wc] ?? n[this.wc]) as string;
         const qualifier = (this.qc in upd ? (upd[this.qc] ?? null) : (n[this.qc] ?? null)) as string | null;
-        Object.assign(upd, this.lang.keys(word, qualifier));
+        Object.assign(upd, this.lang.keys(word, qualifier, { ...n, ...upd }));
       }
       if (u.notes !== undefined) upd.notes = this.lang.cleanText(u.notes);
       if (u.trap !== undefined) upd.trap = this.lang.cleanText(u.trap);
@@ -1738,19 +1812,34 @@ export class WordStore<
       let qualifierMismatch = false;
       let candidates: WordRowWithDeck[] = [];
       if (p.kind === "word") {
+        const secCol = L.identity?.secondary;
+        const secondary = secCol ? L.normalizeField(secCol, rw(r)[secCol]) : null;
         const m = matchWord(L, wordNotes(), {
           word: wordOf(r)!,
           qualifier: rw(r)[qc] as string | null | undefined,
           deck: r.deck,
           meaning: r.meaning,
+          strict: true,
+          secondary,
         });
+        if (m.status === "not_found" && m.case_mismatch && !secondary) {
+          // "morgen" when only "der Morgen" exists: another word, or a typo? Don't guess.
+          problems.push({
+            index: p.i,
+            status: "case_mismatch",
+            reason: `no note "${wordOf(r)}" with this capitalization; the candidates are other words. Use the note's spelling or card_id, or give ${secCol ?? qc} (and meaning) to create a new word`,
+            input: echo(r),
+            candidates: m.candidates.map((n) => this.matched(n)),
+          });
+          continue;
+        }
         if (m.status === "ambiguous") {
           problems.push({
             index: p.i,
             status: "ambiguous",
-            reason: `several notes match; retry with ${qc}, deck, meaning or card_id`,
+            reason: `several notes match; retry with ${qc}${secCol ? `, ${secCol}` : ""}, deck, meaning or card_id`,
             input: echo(r),
-            candidates: m.candidates.map((n) => this.brief(n)),
+            candidates: m.candidates.map((n) => this.matched(n)),
           });
           continue;
         }

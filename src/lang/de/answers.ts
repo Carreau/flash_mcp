@@ -31,6 +31,10 @@ const NONE_RE = new RegExp(`^[${DASHES}]+$|^kein(e)?\\s*(plural|mehrzahl)$`);
 
 const isNoPlural = (p: string | null | undefined) => !!p && NONE_RE.test(foldDe(p));
 
+/** Stored plural of a plural-only noun (die Ferien, die Eltern): the word is already plural. */
+export const PLURAL_ONLY = "(pl.)";
+export const isPluralOnly = (p: string | null | undefined) => p?.trim() === PLURAL_ONLY;
+
 /** What counts as right for the face asked: "de" (the German word) or "meaning". */
 export function acceptedAnswersDe(note: DeNote, askFace: string): string[] {
   const out: string[] = [];
@@ -60,7 +64,7 @@ export function answerPartsDe(note: DeNote): AnswerPartDe[] {
     { name: "word", accept: [note.lemma] },
   ];
   const pl = note.plural?.trim();
-  if (pl) {
+  if (pl && !isPluralOnly(pl)) {
     if (isNoPlural(pl)) parts.push({ name: "plural", accept: [...NO_PLURAL_ANSWERS] });
     else parts.push({ name: "plural", accept: [pl, pl.replace(/^die\s+/i, "")] });
   }

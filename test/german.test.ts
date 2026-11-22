@@ -28,7 +28,7 @@ const count = async (sql: string, ...args: unknown[]) =>
 describe("German decks and words", () => {
   it("creates a deck with German default directions, recognition-only allowed", async () => {
     const d = await de.createDeck("German", "lesson words");
-    expect(d).toMatchObject({ name: "German", default_directions: null, notes: 0 });
+    expect(d).toMatchObject({ name: "German", default_directions: ["de>meaning", "meaning>de"], notes: 0 });
     const r = await de.createDeck("Lesen", null, ["de>meaning"]);
     expect(r!.default_directions).toEqual(["de>meaning"]);
     await expect(de.createDeck("Bad", null, ["kanji>kana"])).rejects.toThrow(/Not German word directions/);
@@ -251,5 +251,82 @@ describe("lesson brief", () => {
     expect(s.patterns.by_direction[0]).toMatchObject({ direction: "meaning>de", reviews: 2, hard: 2, fail_share: 1 });
     expect(s.patterns.parts?.[0]).toMatchObject({ part: "article", graded: 2, wrong: 2 });
     expect(s.patterns.parts?.[0]?.notes[0]).toMatchObject({ lemma: "Zeitung", article: "die", wrong: 2 });
+  });
+});
+
+describe("German identity (teacher feedback 2026-11-22)", () => {
+  it("a lowercase lemma never matches a noun; pos keeps homographs apart", async () => {
+    await de.addWords("Lessons", [{ lemma: "Morgen", article: "der", meaning: "morning" }]);
+    const res = (await de.bulkImport({
+      deck: "Lessons",
+      rows: [{ lemma: "morgen", pos: "adv", meaning: "tomorrow" }],
+    })) as any;
+    expect(res).toMatchObject({ created: 1, existing: 0 });
+    expect(res.parse_warnings[0].warnings.join(" ")).toMatch(/der Morgen \(morning\).*capitalization/);
+
+    await de.addWords("Lessons", [{ lemma: "sein", pos: "verb", meaning: "to be" }]);
+    const [poss] = await de.addWords("Lessons", [{ lemma: "sein", pos: "possessive", meaning: "his" }]);
+    expect(poss).toMatchObject({ status: "created" });
+    // Same pos again: exists, and says what it matched and why.
+    const [again] = (await de.addWords("Lessons", [{ lemma: "sein", pos: "possessive", meaning: "his" }])) as any[];
+    expect(again).toMatchObject({ status: "exists", matched: { lemma: "sein", pos: "possessive", meaning: "his" } });
+    expect(again.reason).toBeTruthy();
+    // No pos with two candidates: ambiguous, both listed.
+    const [amb] = (await de.addWords("Lessons", [{ lemma: "sein", meaning: "x" }])) as any[];
+    expect(amb.status).toBe("ambiguous");
+    expect(amb.candidates.map((c: any) => c.pos).sort()).toEqual(["possessive", "verb"]);
+    // The noun shortcut still works: "Schlüssel" without article updates der Schlüssel.
+    await de.addWords("Lessons", [{ lemma: "Schlüssel", article: "der", meaning: "key" }]);
+    const [k] = (await de.addWords("Lessons", [{ lemma: "Schlüssel", meaning: "key" }])) as any[];
+    expect(k).toMatchObject({
+      status: "exists",
+      matched: { article: "der" },
+      reason: "no article given, matched by lemma",
+    });
+  });
+
+  it("session_end reviews: homographs need pos; case mismatch is a problem, not a new word", async () => {
+    await de.addWords("Lessons", [
+      { lemma: "zu", pos: "prep", meaning: "to" },
+      { lemma: "zu", pos: "adv", meaning: "too" },
+      { lemma: "Morgen", article: "der", meaning: "morning" },
+    ]);
+    const s = await de.sessionStart({ include_due: false });
+    const out = (await de.sessionEnd(s.session_id, {
+      reviews: [
+        { lemma: "zu", direction: "de>meaning", rating: "good" },
+        { lemma: "zu", pos: "adverb", direction: "de>meaning", rating: "good" },
+        { lemma: "morgen", direction: "de>meaning", rating: "good", meaning: "tomorrow" },
+      ],
+    })) as any;
+    const byIndex = Object.fromEntries(out.problems.map((p: any) => [p.index, p]));
+    expect(byIndex[0]).toMatchObject({ status: "ambiguous" });
+    expect(byIndex[0].candidates).toHaveLength(2);
+    expect(byIndex[1]).toBeUndefined();
+    expect(byIndex[2]).toMatchObject({ status: "case_mismatch" });
+  });
+
+  it("plural-only nouns: die Ferien (pl.), no plural part", async () => {
+    const res = (await de.bulkImport({
+      deck: "Lessons",
+      csv: "lemma,plural_only,meaning\nFerien,true,holidays",
+    })) as any;
+    expect(res.created).toBe(1);
+    const [f] = await de.searchNotes({ query: "Ferien" });
+    const note = await de.getNote(f!.note_id);
+    expect(note).toMatchObject({ article: "die", plural: "(pl.)", pos: "noun" });
+    const due = await de.getDue({ deck: "Lessons", all_prompts: true, include_new: true });
+    const item = due.items.find((i: any) => i.note_id === f!.note_id) as any;
+    expect(item.faces.de).toBe("die Ferien (pl.)");
+    const prod = item.prompts.flatMap((p: any) => p.ask).find((a: any) => a.face === "de");
+    expect(prod.parts.map((p: any) => p.name)).toEqual(["article", "word"]);
+  });
+
+  it("decks report the default directions that apply", async () => {
+    const d = (await de.createDeck("Fresh")) as any;
+    expect(d).toMatchObject({
+      default_directions: ["de>meaning", "meaning>de"],
+      default_directions_source: "language default",
+    });
   });
 });

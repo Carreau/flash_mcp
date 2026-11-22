@@ -400,7 +400,7 @@ export class StoreCore<
       )
       .bind(now, this.userId)
       .all<{ id: string; name: string; description: string | null; default_directions: string | null }>();
-    return results.map((d) => ({ ...d, default_directions: parseJson(d.default_directions, null) }));
+    return results.map((d) => ({ ...d, default_directions: parseJson<D[] | null>(d.default_directions, null) }));
   }
 
   protected async getDeck(name: string): Promise<DeckInfo<D> | null> {

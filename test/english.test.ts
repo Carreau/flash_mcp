@@ -50,7 +50,7 @@ describe("English phonetic key", () => {
 describe("English decks and words", () => {
   it("creates a deck with English default directions", async () => {
     const d = await en.createDeck("English", "lesson words");
-    expect(d).toMatchObject({ name: "English", default_directions: null, notes: 0 });
+    expect(d).toMatchObject({ name: "English", default_directions: ["en>meaning", "meaning>en"], notes: 0 });
     const r = await en.createDeck("Reading", null, ["en>meaning"]);
     expect(r!.default_directions).toEqual(["en>meaning"]);
     await expect(en.createDeck("Bad", null, ["de>meaning"])).rejects.toThrow(/Not English word directions/);

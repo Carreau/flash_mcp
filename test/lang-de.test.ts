@@ -38,7 +38,10 @@ describe("fold", () => {
     expect(matchKeyDe("Schlüssel")).toBe("schluessel");
     expect(formKeyDe("der", "See")).not.toBe(formKeyDe("die", "See"));
     expect(formKeyDe(null, "essen")).not.toBe(formKeyDe("das", "Essen"));
-    expect(formKeyDe(undefined, "Schlüssel")).toBe("|schluessel");
+    expect(formKeyDe(undefined, "Schlüssel")).toBe("||schluessel");
+    expect(formKeyDe(null, "sein", "verb")).toBe("|verb|sein");
+    expect(formKeyDe(null, "sein", "verb")).not.toBe(formKeyDe(null, "sein", "possessive"));
+    expect(formKeyDe("der", "Morgen", "noun")).toBe("der|morgen");
   });
 });
 

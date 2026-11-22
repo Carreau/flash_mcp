@@ -7,9 +7,13 @@ import {
   checkAnswerDe,
   foldDe,
   formKeyDe,
+  isPluralOnly,
   koelnerPhonetik,
   matchKeyDe,
+  normPosDe,
+  PLURAL_ONLY,
   parseGermanEntry,
+  sameCaseDe,
 } from "../lang/de";
 import { FALLBACK_TZ } from "../model/time";
 import { UserError, clean } from "./core";
@@ -63,6 +67,8 @@ export interface WordInputDe extends WordInputBase<DeDirection> {
   pos?: string | null;
   verb_forms?: string | null;
   separable?: string | null;
+  /** Plural-only noun (die Ferien, die Eltern): article die, no separate plural form. */
+  plural_only?: boolean | string | null;
 }
 interface NoteUpdateDe extends NoteUpdateBase {
   lemma?: string;
@@ -80,6 +86,7 @@ interface SessionReviewDe extends ReviewInputBase<DeDirection> {
   parts?: { article?: boolean; word?: boolean; plural?: boolean } | null;
 }
 interface BulkRowDe extends BulkRowBase {
+  plural_only?: boolean | string | null;
   lemma?: string | null;
   article?: string | null;
   plural?: string | null;
@@ -93,6 +100,9 @@ type LookupDe = { lemma: string; article?: string | null; meaning?: string | nul
 
 const cleanDe = (v: string | null | undefined) => clean(v)?.normalize("NFC") ?? null;
 const NO_PLURAL = /^([-‐-―−–]+|kein(e)?\s+(plural|mehrzahl))$/i;
+const PLURAL_ONLY_RE = /^(\(?\s*pl(ural)?\.?\s*\)?|nur\s+plural|plural\s+only|plurale?\s*tantum)$/i;
+/** CSV / tool flag: true, 1, yes, ja, x. */
+const flag = (v: unknown) => v === true || (typeof v === "string" && /^(true|1|yes|ja|x)$/i.test(v.trim()));
 
 /** Meaning parts for loose comparison: "to get, receive (sth)" → {get, receive}. */
 function meaningSet(m: string | null | undefined) {
@@ -116,14 +126,15 @@ function meaningOverlaps(a: string | null | undefined, b: string | null | undefi
   return false;
 }
 
-/** The German face as shown: "der Schlüssel", else the lemma. */
+/** The German face as shown: "der Schlüssel", "die Ferien (pl.)", else the lemma. */
 function deFace(n: Rec) {
-  return n.article ? `${text(n.article)} ${text(n.lemma)}` : text(n.lemma);
+  const face = n.article ? `${text(n.article)} ${text(n.lemma)}` : text(n.lemma);
+  return isPluralOnly(n.plural as string | null) ? `${face} ${PLURAL_ONLY}` : face;
 }
 /** Full form given after the answer: "der Schlüssel, die Schlüssel" / "backen (er backt, hat gebacken)". */
 function fullForm(n: WordRow) {
   let s = deFace(n);
-  if (n.plural) s += `, ${text(n.plural)}`;
+  if (n.plural && !isPluralOnly(n.plural as string)) s += `, ${text(n.plural)}`;
   if (n.verb_forms) s += ` (${text(n.verb_forms)})`;
   return s;
 }
@@ -151,6 +162,7 @@ function normPlural(p: string | null | undefined): string | null {
   const v = cleanDe(p);
   if (v == null) return null;
   if (NO_PLURAL.test(v)) return "–";
+  if (PLURAL_ONLY_RE.test(v)) return PLURAL_ONLY;
   return /^die\s/i.test(v) ? v.replace(/^die/i, "die") : `die ${v}`;
 }
 
@@ -167,7 +179,7 @@ const GERMAN: WordLang<DeDirection> = {
   targetFace: "de",
   cols: { word: "lemma", fold: "lemma_fold", phon: "lemma_phon", qualifier: "article" },
   wordFields: WORD_FIELDS,
-  bulkWordFields: ["entry", "lemma", "article", "plural", "pos", "verb_forms", "separable"],
+  bulkWordFields: ["entry", "lemma", "article", "plural", "plural_only", "pos", "verb_forms", "separable"],
   reviewCreateFields: ["lemma", "article", "plural", "pos"],
   updateFields: ["plural", "pos", "verb_forms", "separable"],
   fillIfEmpty: ["plural"],
@@ -178,11 +190,12 @@ const GERMAN: WordLang<DeDirection> = {
   matchKey: matchKeyDe,
   phonetic: koelnerPhonetik,
   fuzzyLimit: (fold) => (fold.length >= 8 ? 2 : 1),
-  keys: (lemma, article) => ({
+  keys: (lemma, article, fields) => ({
     lemma_fold: matchKeyDe(lemma),
     lemma_phon: koelnerPhonetik(lemma),
-    form_key: formKeyDe(article, lemma),
+    form_key: formKeyDe(article, lemma, normPosDe(fields.pos as string | null | undefined)),
   }),
+  identity: { secondary: "pos", sameCase: sameCaseDe },
   parseWord(input) {
     const w = input as unknown as WordInputDe;
     const raw = cleanDe(w.entry) ?? cleanDe(w.lemma);
@@ -213,7 +226,11 @@ const GERMAN: WordLang<DeDirection> = {
     lemma = lemma.replace("|", "").trim();
     if (!lemma) return null;
     if (lemma.length > 200) throw new UserError(`lemma too long: ${lemma.slice(0, 40)}…`);
-    pos ??= article ? "noun" : null;
+    if (flag(w.plural_only)) {
+      article ??= "die";
+      plural = PLURAL_ONLY;
+    }
+    pos = normPosDe(pos ?? (article ? "noun" : null));
     return {
       word: lemma,
       meaning,
@@ -225,6 +242,7 @@ const GERMAN: WordLang<DeDirection> = {
   normalizeField(k, v) {
     if (k === "article") return normArticle(v);
     if (k === "plural") return normPlural(v as string | null);
+    if (k === "pos") return normPosDe(v as string | null);
     const s = cleanDe(v as string | null);
     return k === "lemma" && s ? s.replace("|", "") : s;
   },

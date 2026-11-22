@@ -396,6 +396,15 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   // ---------- decks ----------
 
+  /** Decks with the default directions that actually apply (the built-in ones when the deck has none). */
+  override async listDecks() {
+    return (await super.listDecks()).map((d) => ({
+      ...d,
+      default_directions: d.default_directions ?? [...DEFAULT_WORD_DIRECTIONS],
+      ...(d.default_directions == null ? { default_directions_source: "built-in default" } : {}),
+    }));
+  }
+
   async createDeck(name: string, description?: string | null, defaultDirections?: Direction[] | null) {
     name = name.trim();
     if (!name) throw new UserError("Deck name is empty");

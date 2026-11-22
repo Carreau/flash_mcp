@@ -43,7 +43,7 @@ const onConflict = z
   .enum(["skip", "update", "merge"])
   .optional()
   .describe(
-    "Existing word (same article+lemma; no article given → the single note with that lemma): skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty notes/trap/plural). Schedules are kept.",
+    "Existing word: same article + lemma; with no article given, the note with the same lemma AND capitalization (morgen is not der Morgen) and, when both have one, the same pos (sein verb vs sein possessive); several → ambiguous with candidates. Conflicts report matched (the note) and reason. Then: skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty notes/trap/plural). Schedules are kept.",
   );
 const askMode = z
   .enum(DE_ASK_MODES)
@@ -66,8 +66,18 @@ const wordFields = {
     "Without article: 'Schlüssel'. Raw teacher text is parsed: 'der Kuchen, die Kuchen', 'der Tisch, -e', 'auf|stehen'",
   ),
   article,
-  plural: short().nullish().describe("'die Schlüssel' (or 'Schlüssel'); '–' = no plural"),
-  pos: short().nullish().describe("noun | verb | adj | adv | phrase | ..."),
+  plural: short().nullish().describe("'die Schlüssel' (or 'Schlüssel'); '–' = no plural; '(pl.)' = plural-only noun"),
+  plural_only: z
+    .boolean()
+    .nullish()
+    .describe(
+      "Plural-only noun (die Ferien, die Eltern, die Leute): article die, shown 'die Ferien (pl.)', no plural part",
+    ),
+  pos: short()
+    .nullish()
+    .describe(
+      "noun | verb | adjective | adverb | preposition | possessive | phrase | ... (adv → adverb). Tells apart words without an article (zu preposition / zu adverb)",
+    ),
   verb_forms: short().nullish().describe("e.g. 'er backt, hat gebacken'"),
   separable: short().nullish().describe("e.g. 'auf|stehen'"),
   meaning: text().describe("English; separate alternatives with , or ;"),
@@ -92,6 +102,7 @@ const noteEdit = {
   lemma: short().optional(),
   article,
   plural: short().nullish(),
+  plural_only: z.union([z.boolean(), z.string()]).nullish().describe("true / 1 / yes in CSV"),
   pos: short().nullish(),
   verb_forms: short().nullish(),
   separable: short().nullish(),
@@ -112,7 +123,7 @@ const INSTRUCTIONS = `Personal flashcards with spaced repetition (FSRS) for Germ
 Decks are referenced by exact, case-sensitive name and created on first use: call list_decks first and reuse names.
 
 Model: a note is what you learn; each note has one card per direction, each with its own schedule.
-- word notes: lemma (no article), article (der/die/das for nouns), plural ("die Schlüssel"; "–" = none), pos, verb_forms, separable ("auf|stehen"), meaning (English). Directions: de>meaning (recognition) and meaning>de (production), both by default; a deck's default_directions may be recognition only (update_deck). Identity = article + lemma: der See and die See are two notes. lemma also takes raw teacher text ("der Kuchen, die Kuchen", "der Tisch, -e"); read warnings in the result.
+- word notes: lemma (no article), article (der/die/das for nouns), plural ("die Schlüssel"; "–" = none), pos, verb_forms, separable ("auf|stehen"), meaning (English). Directions: de>meaning (recognition) and meaning>de (production), both by default; a deck's default_directions may be recognition only (update_deck). Identity = article + lemma for nouns (der See and die See are two notes); without an article, lemma with its capitalization plus pos (morgen adverb ≠ der Morgen; sein verb ≠ sein possessive). Plural-only nouns: plural_only: true (die Ferien (pl.)). lemma also takes raw teacher text ("der Kuchen, die Kuchen", "der Tisch, -e"); read warnings in the result.
 - Fixed phrases (zu Hause, morgen früh): word notes with pos "phrase". Lesson sentences: basic notes, German front → English back, accept for other good translations.
 
 Session workflow (one call at the start, one at the end):
@@ -182,7 +193,11 @@ function registerTools(server: McpServer, store: StoreDe): void {
               lemma: short().optional(),
               article,
               plural: short().nullish().describe("Only used when the word is created"),
-              pos: short().nullish().describe("Only used when the word is created"),
+              pos: short()
+                .nullish()
+                .describe(
+                  "Tells apart homographs without an article (zu preposition / zu adverb); also used when the word is created",
+                ),
               meaning: text().optional().describe("Creates an unknown word; disambiguates"),
               front: text().optional().describe("Basic note front (instead of lemma)"),
               back: text().optional().describe("Creates an unknown basic note"),
