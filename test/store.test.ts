@@ -301,3 +301,34 @@ describe("nudges", () => {
     await expect(store.nudgeCards([{ card_id: "nope", action: "sooner" }])).rejects.toBeInstanceOf(UserError);
   });
 });
+
+describe("lesson notes", () => {
+  it("session_end keeps the teacher's note; the next session_start returns it", async () => {
+    await store.addWords("Japanese", [{ kanji: "駅", kana: "えき", meaning: "station" }]);
+    const s1 = await store.sessionStart({ include_due: false });
+    expect(s1.recent_lessons).toEqual([]);
+    const card = (await store.searchNotes({ query: "駅" }))[0]!.cards.find((c) => c.direction === "kanji>kana")!;
+    await store.sessionEnd(s1.session_id, {
+      reviews: [{ card_id: card.card_id, rating: "again" }],
+      lesson_note: "Read 駅 as えい twice.",
+      next_steps: "Drill 駅 in sentences.",
+    });
+    now += 3_600_000;
+    const s2 = await store.sessionStart({ include_due: false });
+    expect(s2.recent_lessons).toMatchObject([
+      {
+        lesson_note: "Read 駅 as えい twice.",
+        next_steps: "Drill 駅 in sentences.",
+        reviews: 1,
+        again: 1,
+        recalled: 0,
+      },
+    ]);
+    // Appending reviews without a note keeps the earlier note.
+    await store.sessionEnd(s2.session_id, { lesson_note: "Short lesson." });
+    await store.sessionEnd(s2.session_id, { reviews: [{ card_id: card.card_id, rating: "good" }], append: true });
+    const s3 = await store.sessionStart({ include_due: false });
+    expect(s3.recent_lessons[0]).toMatchObject({ lesson_note: "Short lesson.", reviews: 1 });
+    expect(s3.recent_lessons).toHaveLength(2);
+  });
+});

@@ -1673,7 +1673,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
 
-    const { sessionId, since, sinceSource, openSessions, recentlyClosed } = await this.openSession(
+    const { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons } = await this.openSession(
       { since: opts.since, tz, kind: opts.kind, decks: wanted },
       now,
     );
@@ -1692,6 +1692,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       ...(unknown.length ? { unknown_decks: unknown } : {}),
       open_sessions: openSessions,
       recently_closed_sessions: recentlyClosed,
+      recent_lessons: recentLessons,
       pending_grading: perDeck.reduce((a, d) => a + d.pending_grading, 0),
       decks: perDeck,
       ...(due ? { due } : {}),
@@ -1710,6 +1711,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   async sessionEnd(
     sessionId: string,
     input: {
+      /** The teacher's notes for the next lessons (see LessonInput). */
+      lesson_note?: string | null;
+      next_steps?: string | null;
       reviews?: SessionReviewInput[];
       add_words?: (WordInput & { deck?: string })[];
       add_basic?: (BasicInput & { deck?: string })[];
@@ -2080,7 +2084,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       graded_pending: entries.filter((e) => e.graded).length,
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
-    this.closeSession(w, session, summary, requestHash, now);
+    this.closeSession(w, session, summary, requestHash, now, input);
     await this.commit(w);
 
     return {

@@ -215,6 +215,24 @@ export function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unkn
   };
 }
 
+/** session_end fields for the teacher's own memory (every language). */
+export const lessonFields = {
+  lesson_note: z
+    .string()
+    .max(4000)
+    .optional()
+    .describe(
+      "Your note on this lesson for the next teacher (who won't see this conversation): what was covered, what went wrong and why, anything about the learner worth remembering. A few lines.",
+    ),
+  next_steps: z
+    .string()
+    .max(4000)
+    .optional()
+    .describe("What the next lesson should do (words or patterns to reinforce, what to introduce)."),
+};
+export const RECENT_LESSONS_NOTE =
+  "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts.";
+
 /** nudge_cards: the same tool in every language's server (the store core implements it). */
 export function registerNudgeTool(
   server: McpServer,
@@ -305,6 +323,7 @@ function registerTools(server: McpServer, store: Store): void {
     "session_start",
     {
       description:
+        `${RECENT_LESSONS_NOTE} ` +
         "Open a study session (call once at the start of every lesson/quiz). Returns session_id (pass it to session_end), and per deck: due counts per direction " +
         "(due reviews, new available, learning), cards rated again/hard since `since` (default: the latest end of any closed session, auto-closed ones included, else 7 days ago) with their latest rating, " +
         "the struggling notes (lapses, again/hard since `since`, or fragile after 2+ reviews; up to 15, often fewer), reviews since grouped by source (chat/lesson/self/ui), and the first due prompts (like get_due). " +
@@ -399,6 +418,7 @@ function registerTools(server: McpServer, store: Store): void {
           .describe("Default deck for created notes (else the session's single deck, else your only deck)"),
         on_conflict: onConflict,
         source: source.optional().describe("Default source for all reviews"),
+        ...lessonFields,
         append: z
           .boolean()
           .optional()

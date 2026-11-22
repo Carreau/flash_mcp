@@ -111,6 +111,20 @@ export interface RatingEntry<D extends string = string> {
 }
 
 /** A study_sessions row. */
+/** The teacher's notes on a lesson (session_end), returned by the next session_starts. */
+export interface LessonInput {
+  /** What was covered and what went wrong, in a few lines. */
+  lesson_note?: string | null;
+  /** What the next lesson should do. */
+  next_steps?: string | null;
+}
+const LESSON_MAX = 4000;
+function lessonText(v: string | null | undefined, field: string) {
+  const s = clean(v);
+  if (s && s.length > LESSON_MAX) throw new UserError(`${field} is too long (max ${LESSON_MAX} characters)`);
+  return s;
+}
+
 export interface SessionRow {
   id: string;
   kind: string | null;
@@ -1218,7 +1232,52 @@ export class StoreCore<
         ...(l != null ? [l] : []),
       )
       .run();
-    return { sessionId, since, sinceSource, openSessions, recentlyClosed };
+    return { sessionId, since, sinceSource, openSessions, recentlyClosed, recentLessons: await this.recentLessons(3) };
+  }
+
+  /**
+   * The last closed lessons of this language, newest first: when, kind, the teacher's
+   * lesson_note / next_steps, and what was reviewed (count, again/hard/good/easy, share recalled).
+   */
+  protected async recentLessons(limit: number) {
+    const t = this.t;
+    const lang = this.sessLang("s.");
+    const { results } = await this.db
+      .prepare(
+        `SELECT s.id, s.kind, s.started_at, s.ended_at, s.closed_by, s.lesson_note, s.next_steps,
+           (SELECT COUNT(*) FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id AND r.affects_schedule = 1) AS reviews,
+           (SELECT SUM(r.rating = 1) FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id AND r.affects_schedule = 1) AS again,
+           (SELECT SUM(r.rating = 2) FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id AND r.affects_schedule = 1) AS hard
+         FROM ${t.studySessions} s
+         WHERE s.user_id = ? AND s.ended_at IS NOT NULL${lang.sql}
+         ORDER BY s.ended_at DESC LIMIT ?`,
+      )
+      .bind(this.userId, ...lang.vals, limit)
+      .all<{
+        id: string;
+        kind: string | null;
+        started_at: number;
+        ended_at: number;
+        closed_by: string | null;
+        lesson_note: string | null;
+        next_steps: string | null;
+        reviews: number;
+        again: number | null;
+        hard: number | null;
+      }>();
+    return results.map((r) => ({
+      session_id: r.id,
+      kind: r.kind,
+      started_at: iso(r.started_at),
+      ended_at: iso(r.ended_at),
+      ...endedBy(r.closed_by),
+      reviews: r.reviews,
+      ...(r.reviews
+        ? { again: r.again ?? 0, hard: r.hard ?? 0, recalled: round2(1 - (r.again ?? 0) / r.reviews) }
+        : {}),
+      lesson_note: r.lesson_note,
+      next_steps: r.next_steps,
+    }));
   }
 
   /**
@@ -1429,13 +1488,23 @@ export class StoreCore<
    * The update only applies if the session is still as read (open, auto-closed, or for
    * append the same end), so concurrent calls can't both write.
    */
-  protected closeSession(w: Writes<NI, NU>, session: SessionRow, summary: unknown, requestHash: string, now: number) {
+  protected closeSession(
+    w: Writes<NI, NU>,
+    session: SessionRow,
+    summary: unknown,
+    requestHash: string,
+    now: number,
+    lesson: LessonInput = {},
+  ) {
     const t = this.t;
+    const note = lessonText(lesson.lesson_note, "lesson_note");
+    const next = lessonText(lesson.next_steps, "next_steps");
     const l = this.schema.sessionLanguage;
     w.first.push(
       this.db
         .prepare(
-          `UPDATE ${t.studySessions} SET ended_at = ?1, summary = ?2, closed_by = 'session_end', end_request_hash = ?3
+          `UPDATE ${t.studySessions} SET ended_at = ?1, summary = ?2, closed_by = 'session_end', end_request_hash = ?3,
+             lesson_note = COALESCE(?8, lesson_note), next_steps = COALESCE(?9, next_steps)
            WHERE id = ?4 AND user_id = ?5 AND COALESCE(ended_at, -1) = ?6 AND COALESCE(closed_by, '') = ?7`,
         )
         .bind(
@@ -1446,6 +1515,8 @@ export class StoreCore<
           this.userId,
           session.ended_at ?? -1,
           session.closed_by ?? "",
+          note,
+          next,
         ),
       this.db
         .prepare(

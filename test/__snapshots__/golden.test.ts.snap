@@ -3006,6 +3006,22 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
   "now": "2026-11-20T13:00:00.000Z",
   "open_sessions": [],
   "pending_grading": 0,
+  "recent_lessons": [
+    {
+      "again": 3,
+      "ended_at": "2026-11-20T11:00:00.000Z",
+      "ended_by": "session_end",
+      "ended_reason": "closed by a session_end call (possibly a retried/duplicated call: the same reviews are already saved)",
+      "hard": 1,
+      "kind": "voice",
+      "lesson_note": null,
+      "next_steps": null,
+      "recalled": 0.57,
+      "reviews": 7,
+      "session_id": "<id:2>",
+      "started_at": "2026-11-20T10:00:00.000Z",
+    },
+  ],
   "recently_closed_sessions": [
     {
       "ended_at": "2026-11-20T11:00:00.000Z",
@@ -3281,6 +3297,7 @@ exports[`golden: sessions > session_start 1`] = `
   "now": "2026-11-20T10:00:00.000Z",
   "open_sessions": [],
   "pending_grading": 0,
+  "recent_lessons": [],
   "recently_closed_sessions": [],
   "session_id": "<id:1>",
   "since": "2026-11-13T10:00:00.000Z",

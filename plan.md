@@ -12,6 +12,7 @@ So every MCP change is judged by one question: does it let a fresh agent with no
 - Keep results compact and ranked (the agent's context is the scarce resource): top items with counts, ids to drill down, never full dumps by default.
 
 Proposed next work, in this order (not started):
+
 1. `lesson_note` (+ `next_steps`) on session_end, stored on study_sessions (additive column or a small table); session_start returns the last 3 lessons' notes.
 2. Error patterns in session_start: aggregate `parts` failures (de: article/plural, en: past/participle) and recurring "again" directions (e.g. meaning>kanji) per deck since the last session and over 30 days.
 3. Progress summary returned by session_end and by a `lesson_history` tool: per session retention, new/stable/lapsed counts, notes that left or entered the struggling list.

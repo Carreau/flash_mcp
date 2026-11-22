@@ -202,7 +202,14 @@ describe("German review", () => {
     // A German session can't be ended through the Japanese store.
     await expect(ja.sessionEnd(sd.session_id, {})).rejects.toThrow(/No study session/);
     now += HOUR;
-    await de.sessionEnd(sd.session_id, {});
+    await de.sessionEnd(sd.session_id, { lesson_note: "Articles of -ung nouns." });
+    // Lesson notes are per language too.
+    expect((await de.sessionStart({ include_due: false })).recent_lessons[0]).toMatchObject({
+      lesson_note: "Articles of -ung nouns.",
+    });
+    expect((await ja.sessionStart({ include_due: false })).recent_lessons.map((l) => l.lesson_note)).not.toContain(
+      "Articles of -ung nouns.",
+    );
     // `since` is per language: Japanese still defaults to 7 days.
     expect((await ja.sessionStart({ include_due: false })).since_source).toBe("default_7_days");
     expect((await de.sessionStart({ include_due: false })).since_source).toBe("last_session_end");

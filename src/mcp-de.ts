@@ -7,6 +7,8 @@ import {
   DEFAULT_TZ,
   SERVER_DATE,
   NUDGE_NOTE,
+  RECENT_LESSONS_NOTE,
+  lessonFields,
   hashToolDefs,
   listToolDefs,
   registerNudgeTool,
@@ -138,6 +140,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
     "session_start",
     {
       description:
+        `${RECENT_LESSONS_NOTE} ` +
         "Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, " +
         "plus open_sessions (<12 h, never closed), recently_closed_sessions, server_version/tools_hash and the first due prompts (like get_due).",
       inputSchema: z.object({
@@ -208,6 +211,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
           .describe("Default deck for created notes (else the session's single deck, else your only deck)"),
         on_conflict: onConflict,
         source: source.optional(),
+        ...lessonFields,
         append: z.boolean().optional(),
         tz: tzSchema(),
       }),

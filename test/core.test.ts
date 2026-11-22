@@ -109,7 +109,7 @@ beforeAll(async () => {
       `CREATE TABLE IF NOT EXISTS xx_pending_answers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, card_id TEXT NOT NULL REFERENCES xx_cards(id) ON DELETE CASCADE, answer TEXT,
          answered_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'ui', created_at INTEGER NOT NULL, graded_at INTEGER, review_id TEXT)`,
       `CREATE TABLE IF NOT EXISTS xx_study_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT, decks TEXT, since INTEGER NOT NULL, started_at INTEGER NOT NULL,
-         ended_at INTEGER, summary TEXT, closed_by TEXT, end_request_hash TEXT, language TEXT NOT NULL)`,
+         ended_at INTEGER, summary TEXT, closed_by TEXT, end_request_hash TEXT, language TEXT NOT NULL, lesson_note TEXT, next_steps TEXT)`,
     ].map((s) => env.DB.prepare(s)),
   );
 });

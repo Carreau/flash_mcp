@@ -21,7 +21,7 @@
  * - decks: id, user_id, name, description, default_directions, created_at; UNIQUE (user_id, name).
  * - noteTags: note_id, tag; PRIMARY KEY (note_id, tag).
  * - studySessions: id, user_id, kind, decks, since, started_at, ended_at, summary,
- *   closed_by, end_request_hash (+ `language` when {@link LanguageSchema.sessionLanguage} is set).
+ *   closed_by, end_request_hash, lesson_note, next_steps (+ `language` when {@link LanguageSchema.sessionLanguage} is set).
  */
 export interface LanguageTables {
   decks: string;
