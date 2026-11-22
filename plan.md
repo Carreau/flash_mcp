@@ -346,6 +346,16 @@ Done: home `#/` with one card per language, sorted by work to do ("Review N" / "
 
 Not done yet (ideas from the review): highlight the differing letters between "you" and the answer; "next due in 3h" / "done today" on the home cards (needs a next_due field); one global "reviewed today" line; check that iOS raises the keyboard after Next (the focus happens after an await).
 
+### Proposal: one-time exercises (not started, 2026-11-22)
+
+Goal: fresh prompts from the teacher, answered once and graded later, so the learner produces language instead of reciting memorised sentences.
+
+- An exercise is a prompt ("Say in Japanese: I went to the station yesterday"), optional hints, optional model answers (with furigana) and `targets`: the note ids it practises. No FSRS schedule; it is gone once answered (or expired, default 7 days).
+- Storage: one shared `exercises` table with a `language` column (like study_sessions): prompt, hints, model_answers JSON, targets JSON, created_at, expires_at, answer, answered_at, graded_at, rating, feedback, session_id.
+- MCP: `add_exercises` (batch); answers show up in get_pending_grading; `grade_exercises` (rating + feedback). session_start lists struggled notes, so the teacher can write exercises for exactly those.
+- UI: a session ends with up to N open exercises (or a separate "Exercises (3)" button on the language card); free-text answer, always sent to the teacher. If it matches a model answer (span-by-span for Japanese), it is marked correct straight away and the teacher only sees it in a summary.
+- Open: should a graded exercise also count for its target cards? Proposal: log it as evidence (review_log with affects_schedule = 0) first, and decide later whether a good answer may push the target card's schedule.
+
 ### Deploy checklist (branch `multi-language`, prepared 2026-11-21)
 
 `npm run check` is green locally (typecheck, ESLint, Prettier, knip, 242 tests). CI (`.github/workflows/ci.yml`) has not run yet; it runs on the first push.
