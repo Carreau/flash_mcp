@@ -12,6 +12,8 @@ import {
   hashToolDefs,
   listToolDefs,
   registerLessonHistoryTool,
+  registerStaleWordsTool,
+  SEEN_NOTE,
   registerNudgeTool,
   registerRegradeTool,
   PROGRESS_NOTE,
@@ -239,6 +241,23 @@ function registerTools(server: McpServer, store: StoreDe): void {
         source: source.optional(),
         ...lessonFields,
         append: z.boolean().optional(),
+        seen: z
+          .array(
+            z.union([
+              short(),
+              z.object({
+                lemma: short(),
+                article,
+                pos: short().nullish().describe("Narrows homographs without an article"),
+                meaning: text().optional().describe("Creates an unknown word; disambiguates"),
+                deck: short().optional(),
+                at: z.string().optional().describe("ISO with offset, or local 'YYYY-MM-DD HH:mm'"),
+              }),
+            ]),
+          )
+          .max(300)
+          .optional()
+          .describe(`${SEEN_NOTE} A plain string is a lemma (an article in it counts, e.g. "die See").`),
         tz: tzSchema(),
       }),
       annotations: rw,
@@ -577,6 +596,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
 
   registerNudgeTool(server, store);
   registerLessonHistoryTool(server, store);
+  registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);
 }
 

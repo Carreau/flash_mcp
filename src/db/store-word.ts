@@ -15,6 +15,7 @@ import {
   FIELD_MAX,
   type ReviewSource,
   type ScheduleArg,
+  type SeenResolution,
   StoreCore,
   UserError,
   clean,
@@ -1598,6 +1599,66 @@ export class WordStore<
 
   // ---------- sessions ----------
 
+  /**
+   * One session_end `seen` entry, matched like a content review (folded word, qualifier /
+   * deck / meaning narrow, phonetic fallback flagged fuzzy), else created with the deck's
+   * default directions when meaning is given.
+   */
+  private resolveSeen(
+    q: Rec,
+    i: number,
+    ctx: {
+      wordNotes: () => WordRowWithDeck[];
+      defaultDeckName: string | null;
+      deckFor: (name: string) => DeckInfo<D>;
+      w: CoreWrites<NI, NU>;
+      register: (p: { insert: NI; cardIds: Map<D, string>; deck: DeckInfo<D> }) => WordRowWithDeck;
+    },
+  ): SeenResolution {
+    const L = this.lang;
+    const word = L.cleanText(text(q[this.wc]));
+    if (!word) throw new UserError(`seen[${i}]: give ${this.wc} (or a plain string)`);
+    const secCol = L.identity?.secondary;
+    const secondary = secCol ? L.normalizeField(secCol, q[secCol]) : null;
+    const m = matchWord(L, ctx.wordNotes(), {
+      word,
+      qualifier: q[this.qc] as string | null | undefined,
+      deck: q.deck as string | null | undefined,
+      meaning: q.meaning as string | null | undefined,
+      strict: true,
+      secondary,
+    });
+    const found = (n: WordRowWithDeck, extra: Rec = {}) => ({
+      note_id: n.id,
+      faces: { ...this.faceFields(n), ...extra },
+    });
+    if (m.status === "found") return found(m.note!, m.fuzzy ? { fuzzy: true } : {});
+    const candidates = m.candidates.map((n) => this.matched(n));
+    if (m.status === "ambiguous")
+      return { status: "ambiguous", reason: `several notes match; give ${this.qc}, deck or meaning`, candidates };
+    const meaning = clean(q.meaning as string | null | undefined);
+    const deckName = clean(q.deck as string | null | undefined) ?? ctx.defaultDeckName;
+    if (!meaning || !deckName || (m.case_mismatch && !secondary))
+      return {
+        status: "unmatched",
+        reason:
+          m.case_mismatch && !secondary
+            ? `no note "${word}" with this capitalization; the candidates are other words`
+            : !meaning
+              ? "no such note; give meaning to create it"
+              : "no such note and no deck to create it in",
+        candidates,
+      };
+    const winput: Rec = {};
+    for (const k of L.reviewCreateFields) winput[k] = q[k];
+    const pw = this.parseWord({ ...winput, [this.wc]: word, meaning } as unknown as WI);
+    if (!pw) throw new UserError(`seen[${i}]: cannot create "${word}"`);
+    const deck = ctx.deckFor(deckName);
+    const enabled = deck.default_directions ?? L.defaultWordDirections;
+    const p = this.planNewNote(ctx.w, deck, { type: "word", ...pw.fields, ...pw.keys }, enabled, { extra: pw.extra });
+    return { ...found(ctx.register({ ...p, deck })), created: true };
+  }
+
   async sessionStart(opts: {
     decks?: string[];
     since?: string | number;
@@ -1615,7 +1676,7 @@ export class WordStore<
     const wanted = opts.decks?.length ? opts.decks.map((d) => d.trim()) : null;
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
-    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns } = await this.openSession(
+    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns, extras } = await this.openSession(
       { since: opts.since, tz, kind: opts.kind, decks: wanted },
       now,
     );
@@ -1638,6 +1699,7 @@ export class WordStore<
       due,
       compact: opts.compact,
       includeHeldCards: opts.include_held_cards,
+      extras,
     });
   }
 
@@ -1662,6 +1724,8 @@ export class WordStore<
       source?: ReviewSource;
       tz?: string;
       append?: boolean;
+      /** Words seen in the lesson without a rating (see planSeen): {<word>, <qualifier>?, meaning?, deck?, at?} or a plain string. */
+      seen?: ((Rec & { at?: string | number }) | string)[];
     },
   ) {
     const now = this.clock();
@@ -1741,6 +1805,7 @@ export class WordStore<
       this.wordCandidates([
         ...parsedReviews.filter((p) => p.kind === "word").map((p) => wordOf(p.r)!),
         ...words.map((x) => x.word),
+        ...(input.seen ?? []).map((x) => (typeof x === "string" ? x : text(x[wc]))).filter(Boolean),
       ]),
       needBasics ? this.basicNotes() : Promise.resolve([] as WordRowWithDeck[]),
       cardIds.length ? this.cardsByIds(cardIds) : Promise.resolve([] as CardRow<D>[]),
@@ -1807,6 +1872,7 @@ export class WordStore<
     // ---- resolve reviews ----
     type Problem = {
       index: number;
+      field?: string;
       status: string;
       reason: string;
       input: Record<string, unknown>;
@@ -1994,6 +2060,16 @@ export class WordStore<
       resolved.push({ p, card, note, noteCreated, cardCreated, deckMismatch, fuzzy, qualifierMismatch });
     }
     for (const [id, set] of enabledPatch) w.patchNote({ id, enabled_directions: JSON.stringify([...set]) } as NU);
+    const seenOut = this.planSeen(w, sessionId, input.seen, now, tz, (x, i) =>
+      this.resolveSeen(typeof x === "string" ? { [wc]: x } : x, i, {
+        wordNotes,
+        defaultDeckName,
+        deckFor,
+        w,
+        register: (p) => registerPlanned(p, "seen"),
+      }),
+    );
+    problems.push(...seenOut.problems);
 
     if (appending) {
       const seen = await this.savedReviewKeys(sessionId);
@@ -2039,6 +2115,7 @@ export class WordStore<
       deck_mismatch: resolved.filter((x) => x.deckMismatch).length,
       fuzzy_matches: resolved.filter((x) => x.fuzzy).length,
       graded_pending: entries.filter((e) => e.graded).length,
+      ...(seenOut.seen.length ? { seen: seenOut.seen.length } : {}),
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
     const progress = await this.lessonProgress(sessionId, entries, final);
@@ -2093,6 +2170,7 @@ export class WordStore<
           };
         },
       ),
+      ...(seenOut.seen.length ? { seen: seenOut.seen } : {}),
       problems,
       notes_created: createdNotes,
       add_words: wordsOut.map(({ planned: _, ...o }) => o),

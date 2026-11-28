@@ -12,6 +12,8 @@ import {
   hashToolDefs,
   listToolDefs,
   registerLessonHistoryTool,
+  registerStaleWordsTool,
+  SEEN_NOTE,
   registerNudgeTool,
   registerRegradeTool,
   PROGRESS_NOTE,
@@ -232,6 +234,22 @@ function registerTools(server: McpServer, store: StoreEn): void {
         source: source.optional(),
         ...lessonFields,
         append: z.boolean().optional(),
+        seen: z
+          .array(
+            z.union([
+              short(),
+              z.object({
+                word: short(),
+                pos,
+                meaning: text().optional().describe("Creates an unknown word (French); disambiguates"),
+                deck: short().optional(),
+                at: z.string().optional().describe("ISO with offset, or local 'YYYY-MM-DD HH:mm'"),
+              }),
+            ]),
+          )
+          .max(300)
+          .optional()
+          .describe(`${SEEN_NOTE} A plain string is the word.`),
         tz: tzSchema(),
       }),
       annotations: rw,
@@ -563,6 +581,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
 
   registerNudgeTool(server, store);
   registerLessonHistoryTool(server, store);
+  registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);
 }
 
