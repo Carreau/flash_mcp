@@ -116,7 +116,9 @@ describe("session_end", () => {
     now += DAY;
     const s2 = await store.sessionStart({ include_due: false });
     expect(s2).toMatchObject({ since: new Date(row!.ended_at).toISOString(), since_source: "last_session_end" });
-    const jp = s2.decks.find((d) => d.deck === "JP")!;
+    // The voice lesson's untimed reviews were spread over the lesson, i.e. before its end.
+    const s3 = await store.sessionStart({ include_due: false, since: "2026-11-01T09:00:00Z" });
+    const jp = s3.decks.find((d) => d.deck === "JP")!;
     expect(jp.struggled_since.map((x) => [x.kana, x.direction]).sort()).toEqual(
       [
         ["かみ", "kanji>meaning"],
@@ -275,7 +277,7 @@ describe("lookup", () => {
     await store.bulkImport({ deck: "Big", rows: words.slice(0, 150) });
     const { db, c } = counting(env.DB);
     const s = new Store(db, store.userId, clock);
-    const res = await s.lookup({ words: words.map(({ kanji, kana }) => ({ kanji, kana })) });
+    const res = await s.lookup({ verbose: true, words: words.map(({ kanji, kana }) => ({ kanji, kana })) });
     expect(c.prepared).toBeLessThanOrEqual(2);
     expect(res.found).toBe(150);
     expect(res.words[0]).toMatchObject({ found: true, kanji: "字0", meaning: "m0", cards: expect.any(Array) });
@@ -292,6 +294,7 @@ describe("lookup", () => {
     const n = (await store.searchNotes({ query: "paper" }))[0]!;
     await store.rate([{ card_id: n.cards[0]!.card_id, rating: "hard" }]);
     const res = await store.lookup({
+      verbose: true,
       words: [{ kanji: "紙", kana: "かみ" }, { kana: "かみ" }, { kana: "カメラ" }, { kana: " ｶﾒﾗ " }],
     });
     expect(res.words[0]!.cards!.find((c) => c.direction === n.cards[0]!.direction)!.last_rating).toBe("hard");
@@ -325,7 +328,7 @@ describe("bulk_import", () => {
         store.userId,
       ),
     ).toBe(1500);
-    const one = (await store.lookup({ words: [{ kanji: "字1", kana: "よみ1" }] })).words[0]!;
+    const one = (await store.lookup({ verbose: true, words: [{ kanji: "字1", kana: "よみ1" }] })).words[0]!;
     expect(one).toMatchObject({ deck: "Odd", meaning: "meaning, 1" });
 
     // Re-import: duplicates skipped, or updated with on_conflict update.

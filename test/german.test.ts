@@ -340,6 +340,7 @@ describe("German lookup and updates (follow-up 2026-11-22)", () => {
       { lemma: "sein", pos: "possessive", meaning: "his" },
     ]);
     const r = (await de.lookup({
+      verbose: true,
       words: [
         { lemma: "morgen" },
         { lemma: "Morgen" },

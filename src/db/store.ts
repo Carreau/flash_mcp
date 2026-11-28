@@ -27,7 +27,7 @@ import {
   unmarkedKanji,
   type RubySpan,
 } from "../model/furigana";
-import { NoteIndex, lookupKeys, normJa } from "../model/match";
+import { NoteIndex, lookupKeys, matchContains, normJa } from "../model/match";
 import {
   RATINGS,
   RATING_NAMES,
@@ -55,7 +55,12 @@ import {
   parseJson,
   round2,
   uniqueMessage as coreUniqueMessage,
+  type EntryProblem,
+  activeCardDirections,
   type NudgeInput,
+  type NudgeNoteMatch,
+  dryRunSessionEnd,
+  nudgeOutcome,
 } from "./core";
 import { JA_SCHEMA } from "./schema";
 import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from "./writes";
@@ -64,7 +69,7 @@ import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from
 // plus the Japanese note model (kanji/kana/meaning faces, directions, furigana, content
 // matching, prompts). See docs/store-core.md.
 
-export { FIELD_MAX, UserError, type ReviewSource } from "./core";
+export { FIELD_MAX, UserError } from "./core";
 export type OnConflict = "skip" | "update" | "merge";
 type Writes = CoreWrites<NoteInsert, NoteFieldUpdate>;
 
@@ -158,7 +163,7 @@ export interface NoteUpdate {
 }
 
 /** A session_end review: by card_id, or by content (word kanji?/kana, basic front). */
-export interface SessionReviewInput {
+interface SessionReviewInput {
   card_id?: string;
   deck?: string;
   kanji?: string | null;
@@ -166,6 +171,9 @@ export interface SessionReviewInput {
   meaning?: string;
   front?: string;
   back?: string;
+  /** A basic note whose front / back contains this text (plain text, case and spaces ignored). */
+  front_contains?: string;
+  back_contains?: string;
   direction?: Direction;
   rating: RatingName;
   reviewed_at?: string | number;
@@ -177,6 +185,24 @@ export interface SessionReviewInput {
   verified?: boolean;
   early?: boolean;
   feedback?: string | null;
+}
+
+/** session_end's body (Store.sessionEnd / sessionEndDryRun). */
+export interface SessionEndInput {
+  /** Nudges applied in the same batch (see nudge_cards). */
+  nudges?: NudgeInput[];
+  /** The teacher's notes for the next lessons (see LessonInput). */
+  lesson_note?: string | null;
+  next_steps?: string | null;
+  reviews?: SessionReviewInput[];
+  add_words?: (WordInput & { deck?: string })[];
+  add_basic?: (BasicInput & { deck?: string })[];
+  deck?: string;
+  on_conflict?: OnConflict;
+  source?: ReviewSource;
+  tz?: string;
+  /** Apply this batch to a session already closed by session_end (exact duplicate reviews are skipped). */
+  append?: boolean;
 }
 
 export interface BulkRow {
@@ -1191,7 +1217,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
    * Batch existence check for word notes (2 queries whatever the list size).
    * Same matching rules as session_end reviews.
    */
-  async lookup(opts: { deck?: string; deck_only?: boolean; words: { kanji?: string | null; kana: string }[] }) {
+  async lookup(opts: {
+    deck?: string;
+    deck_only?: boolean;
+    words: { kanji?: string | null; kana: string }[];
+    /** Each card's schedule (default: only the active directions). */
+    verbose?: boolean;
+  }) {
     if (opts.words.length > 500) throw new UserError("At most 500 words per lookup");
     const keys = lookupKeys(opts.words.map((w) => w.kana));
     const { results } = await this.db
@@ -1208,7 +1240,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       opts.deck_only && opts.deck ? results.filter((n) => n.deck_name === opts.deck) : results,
     );
     type Item = {
-      query: { kanji: string | null; kana: string };
+      query?: { kanji: string | null; kana: string };
+      directions?: string[];
       found: boolean;
       status: string;
       note_id?: string;
@@ -1224,6 +1257,20 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const items = opts.words.map((q): Item => {
       const query = { kanji: q.kanji ?? null, kana: q.kana };
       const m = index.matchWord({ ...q, deck: opts.deck });
+      if (m.status === "found" && !opts.verbose) {
+        const n = m.note;
+        return {
+          found: true,
+          status: "found",
+          note_id: n.id,
+          kanji: n.kanji,
+          kana: n.kana,
+          deck: n.deck_name,
+          directions: activeCardDirections(cards.get(n.id)),
+          ...(n.trap ? { trap: n.trap } : {}),
+          ...(m.deck_mismatch ? { deck_mismatch: true } : {}),
+        };
+      }
       if (m.status === "found") {
         const n = m.note;
         return {
@@ -1712,33 +1759,102 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   }
 
   /**
+   * Notes a content reference may name: words with these kana, basic notes with these fronts
+   * (or with furigana markup, compared without it), every basic note when `allBasics`
+   * (front_contains / back_contains).
+   */
+  private async contentNotes(kanaKeys: string[], frontKeys: string[], allBasics: boolean | number) {
+    const { results } = await this.db
+      .prepare(
+        `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+         WHERE n.user_id = ?1 AND ((n.type = 'word' AND n.kana IN (SELECT value FROM json_each(?2)))
+                                OR (n.type = 'basic' AND (?4 = 1 OR n.front IN (SELECT value FROM json_each(?3)) OR instr(n.front, '{') > 0)))`,
+      )
+      .bind(this.userId, JSON.stringify(kanaKeys), JSON.stringify(frontKeys), allBasics ? 1 : 0)
+      .all<NoteWithDeck>();
+    return results;
+  }
+
+  /** Nudges by content: {kanji?, kana} for a word, {front} / {front_contains, back_contains} for a basic note. */
+  protected override async matchNudgeNotes(items: readonly NudgeInput[]): Promise<NudgeNoteMatch[]> {
+    const str = (v: unknown) => (typeof v === "string" ? clean(v) : null);
+    const parsed = items.map((it) => {
+      const kind = str(it.front)
+        ? "basic"
+        : str(it.kana)
+          ? "word"
+          : str(it.front_contains) || str(it.back_contains)
+            ? "contains"
+            : null;
+      if (!kind)
+        throw new UserError(
+          "A nudge without card_id needs kana (+kanji) for a word, or front / front_contains / back_contains for a basic note",
+        );
+      if (it.direction) {
+        this.checkDirection(it.direction);
+        if (!isDirectionForType(it.direction, kind === "word" ? "word" : "basic"))
+          throw new UserError(
+            `Nudge direction ${it.direction} is not a ${kind === "word" ? "word" : "basic"} direction`,
+          );
+      }
+      return { kind, kanji: str(it.kanji), kana: str(it.kana), front: str(it.front), deck: str(it.deck) };
+    });
+    const notes = await this.contentNotes(
+      lookupKeys(parsed.map((p) => p.kana)),
+      lookupKeys(parsed.map((p) => p.front)),
+      parsed.some((p) => p.kind === "contains"),
+    );
+    const index = new NoteIndex(notes);
+    return parsed.map((p, k): NudgeNoteMatch => {
+      const it = items[k]!;
+      const m =
+        p.kind === "word"
+          ? index.matchWord({ kanji: p.kanji, kana: p.kana!, deck: p.deck })
+          : p.kind === "basic"
+            ? index.matchBasic({ front: p.front!, deck: p.deck })
+            : matchContains(notes, {
+                front_contains: str(it.front_contains),
+                back_contains: str(it.back_contains),
+                deck: p.deck,
+              });
+      if (m.status === "found") return { note_id: m.note.id, ...(m.deck_mismatch ? { deck_mismatch: true } : {}) };
+      return m.status === "ambiguous"
+        ? {
+            status: "ambiguous",
+            reason: "several notes match; retry with kanji, deck or card_id",
+            candidates: dedupe(m.candidates.map(brief)),
+          }
+        : { status: "unmatched", reason: "no such note", candidates: dedupe(m.candidates.map(brief)) };
+    });
+  }
+
+  /**
+   * Close a study session in ONE atomic batch (see endSession). The result has one block per
+   * review; session_end's default compact form is compactSessionEnd of it.
+   */
+  async sessionEnd(sessionId: string, input: SessionEndInput) {
+    const r = await this.endSession(sessionId, input, false);
+    if ("dry_run" in r) throw new Error("unreachable: dry run result");
+    return r;
+  }
+
+  /** session_end dry_run: plan the same batch, write nothing, report what would happen. */
+  async sessionEndDryRun(sessionId: string, input: SessionEndInput) {
+    const r = await this.endSession(sessionId, input, true);
+    if (!("dry_run" in r)) throw new Error("unreachable: real result");
+    return r;
+  }
+
+  /**
    * Close a study session in ONE atomic batch: add_words / add_basic, then all
-   * reviews (by card_id or by content), then mark the session ended.
+   * reviews (by card_id or by content), then mark the session ended. `dryRun`: plan only.
    *
    * Validation errors (bad rating/time/direction, missing fields, unknown or
    * already-ended session) abort everything. Entries that cannot be matched
    * (ambiguous, unknown without meaning, direction not applicable) are reported
    * in `problems` and skipped; the rest is written.
    */
-  async sessionEnd(
-    sessionId: string,
-    input: {
-      /** Nudges applied in the same batch (see nudge_cards). */
-      nudges?: NudgeInput[];
-      /** The teacher's notes for the next lessons (see LessonInput). */
-      lesson_note?: string | null;
-      next_steps?: string | null;
-      reviews?: SessionReviewInput[];
-      add_words?: (WordInput & { deck?: string })[];
-      add_basic?: (BasicInput & { deck?: string })[];
-      deck?: string;
-      on_conflict?: OnConflict;
-      source?: ReviewSource;
-      tz?: string;
-      /** Apply this batch to a session already closed by session_end (exact duplicate reviews are skipped). */
-      append?: boolean;
-    },
-  ) {
+  private async endSession(sessionId: string, input: SessionEndInput, dryRun: boolean) {
     const now = this.clock();
     const tz = this.tz(input.tz);
     const reviews = input.reviews ?? [];
@@ -1749,7 +1865,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       throw new UserError("At most 200 add_words and 200 add_basic per session_end");
 
     const { session, requestHash, appending, duplicate } = await this.beginSessionEnd(sessionId, input, input.append);
-    if (duplicate) return { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
+    if (duplicate)
+      return dryRun
+        ? { ...duplicate, dry_run: true as const, problems: [] }
+        : { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
 
     // ---- validation (throws, nothing written) ----
@@ -1762,9 +1881,19 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       } catch (e) {
         throw new UserError(`reviews[${i}]: ${(e as Error).message}`);
       }
-      const kind = r.card_id ? "card" : clean(r.front) ? "basic" : clean(r.kana) ? "word" : null;
+      const kind = r.card_id
+        ? "card"
+        : clean(r.front)
+          ? "basic"
+          : clean(r.kana)
+            ? "word"
+            : clean(r.front_contains) || clean(r.back_contains)
+              ? "contains"
+              : null;
       if (!kind)
-        throw new UserError(`reviews[${i}]: give card_id, kana (+kanji) for a word, or front for a basic note`);
+        throw new UserError(
+          `reviews[${i}]: give card_id, kana (+kanji) for a word, or front (or front_contains / back_contains) for a basic note`,
+        );
       let direction = r.direction;
       if (direction) this.checkDirection(direction);
       if (kind === "word") {
@@ -1772,13 +1901,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         if (!isDirectionForType(direction, "word"))
           throw new UserError(`reviews[${i}]: ${direction} is not a word direction`);
       }
-      if (kind === "basic") {
+      if (kind === "basic" || kind === "contains") {
         direction ??= "front>back";
         if (!isDirectionForType(direction, "basic"))
           throw new UserError(`reviews[${i}]: ${direction} is not a basic direction`);
       }
       return { i, r, rating, at, timeGiven: r.reviewed_at != null && r.reviewed_at !== "", kind, direction };
     });
+    this.spreadVoiceTimes(session, parsedReviews, now);
     addWords.forEach((w, i) => {
       if (!this.parseWord(w)) throw new UserError(`add_words[${i}]: needs kana and meaning`);
     });
@@ -1822,16 +1952,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const kanaKeys = lookupKeys([...parsedReviews.map((p) => p.r.kana), ...addWords.map((x) => x.kana)]);
     const frontKeys = lookupKeys([...parsedReviews.map((p) => p.r.front), ...addBasic.map((x) => x.front)]);
     const cardIds = parsedReviews.filter((p) => p.kind === "card").map((p) => p.r.card_id!);
+    // front_contains / back_contains compare in the app: load every basic note then.
+    const allBasics = parsedReviews.some((p) => p.kind === "contains") ? 1 : 0;
     const [candidates, idCards] = await Promise.all([
-      this.db
-        .prepare(
-          `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
-           WHERE n.user_id = ?1 AND ((n.type = 'word' AND n.kana IN (SELECT value FROM json_each(?2)))
-                                  OR (n.type = 'basic' AND (n.front IN (SELECT value FROM json_each(?3)) OR instr(n.front, '{') > 0)))`,
-        )
-        .bind(this.userId, JSON.stringify(kanaKeys), JSON.stringify(frontKeys))
-        .all<NoteWithDeck>()
-        .then((r) => r.results),
+      this.contentNotes(kanaKeys, frontKeys, allBasics),
       cardIds.length
         ? this.db
             .prepare(`SELECT * FROM cards WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
@@ -1909,14 +2033,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     basicsOut.forEach((o) => o.planned && registerPlanned(o.planned, "add_basic"));
 
     // ---- resolve reviews ----
-    type Problem = {
-      index: number;
-      status: string;
-      reason: string;
-      input: Record<string, unknown>;
-      candidates?: unknown[];
-    };
-    const problems: Problem[] = [];
+    const problems: EntryProblem[] = [];
     const resolved: {
       p: (typeof parsedReviews)[number];
       card: CardRow;
@@ -1934,6 +2051,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           kanji: r.kanji,
           kana: r.kana,
           front: r.front,
+          front_contains: r.front_contains,
+          back_contains: r.back_contains,
           direction: r.direction,
           rating: r.rating,
         }).filter(([, v]) => v != null),
@@ -1955,7 +2074,17 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       const m =
         p.kind === "word"
           ? index.matchWord({ kanji: r.kanji, kana: r.kana!, deck: r.deck, meaning: r.meaning })
-          : index.matchBasic({ front: r.front!, deck: r.deck });
+          : p.kind === "contains"
+            ? matchContains(
+                [...notes.values()].filter((n) => n.type === "basic"),
+                r,
+              )
+            : index.matchBasic({ front: r.front!, deck: r.deck });
+      if (p.kind === "contains" && m.status === "not_found") {
+        // A fragment can't create a note.
+        problems.push({ index: p.i, status: "unmatched", reason: "no basic note contains this text", input: echo(r) });
+        continue;
+      }
       if (m.status === "ambiguous") {
         problems.push({
           index: p.i,
@@ -2108,18 +2237,49 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     if (progress) (summary as Record<string, unknown>).recalled = progress.recalled;
     // Nudges go in the same batch; a card rated above keeps its review instead.
     const nudged = await this.planNudges(w, input.nudges ?? [], now, tz, new Set(entries.map((e) => e.card.id)));
-    if (nudged.length) (summary as Record<string, unknown>).nudges = nudged.filter((n) => !("skipped" in n)).length;
+    const nudgeSum = nudgeOutcome(nudged);
+    if (input.nudges?.length) {
+      (summary as Record<string, unknown>).nudges = nudgeSum.applied;
+      if (nudgeSum.problems) (summary as Record<string, unknown>).nudge_problems = nudgeSum.problems;
+    }
+    if (dryRun) {
+      const via = new Map(createdNotes.map((n) => [n.note_id, n.via]));
+      return dryRunSessionEnd({
+        sessionId,
+        summary,
+        reviews: resolved.map(({ p, card, note, noteCreated, cardCreated, deckMismatch }) => ({
+          index: p.i,
+          note_id: note.id,
+          card_id: card.id,
+          direction: card.direction,
+          faces: faceFields(note),
+          newNote: noteCreated ? "review" : ((via.get(note.id) as "add_words" | "add_basic" | undefined) ?? false),
+          cardCreated,
+          ...(deckMismatch ? { flags: { deck_mismatch: { requested: p.r.deck, actual: note.deck_name } } } : {}),
+        })),
+        problems,
+        furiganaProblems,
+        notesCreated: createdNotes,
+        addWords: wordsOut,
+        addBasic: basicsOut,
+        nudges: nudged,
+      });
+    }
     this.closeSession(w, session, summary, requestHash, now, input);
     await this.commit(w);
 
-    return {
-      ...(progress ? { progress } : {}),
-      ...(nudged.length ? { nudges: nudged } : {}),
+    const base = {
       session_id: sessionId,
       started_at: iso(session.started_at),
       ended_at: iso(now),
       ...(appending ? { appended_to_ended_session: true } : {}),
       ...(session.closed_by === "auto" ? { was_auto_closed: true } : {}),
+    };
+    return {
+      ...(progress ? { progress } : {}),
+      ...(nudged.nudges.length ? { nudges: nudged.nudges } : {}),
+      ...(nudged.problems.length ? { nudge_problems: nudged.problems } : {}),
+      ...base,
       summary,
       reviews: resolved.map(({ p, card, note, noteCreated, cardCreated, deckMismatch }, k) => {
         const { state, replayed } = final.get(card.id)!;
@@ -2135,7 +2295,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           replayed_history: replayed,
           state: STATE_NAMES[state.state],
           next_due: iso(state.due),
-          interval_days: intervalDays(state, e.at),
+          interval_days: p.r.early ? null : intervalDays(state, e.at),
           ...(e.graded
             ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } }
             : {}),

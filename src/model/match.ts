@@ -120,3 +120,37 @@ export function lookupKeys(values: Iterable<string | null | undefined>): string[
   out.delete("");
   return [...out];
 }
+
+/** Text compared by front_contains / back_contains: plain (no furigana markup), NFKC, lower case, no whitespace. */
+const containsKey = (s: string | null | undefined) =>
+  normJa(plainText(s ?? ""))
+    .toLowerCase()
+    .replace(/\s+/g, "");
+
+/**
+ * Basic notes by a fragment of their front and/or back (both must match when both are given).
+ * Found only when exactly one note matches; the deck narrows several hits and never hides a
+ * single hit elsewhere (deck_mismatch).
+ */
+export function matchContains<N extends { type: string; front: string | null; back: string | null; deck_name: string }>(
+  notes: Iterable<N>,
+  q: { front_contains?: string | null; back_contains?: string | null; deck?: string | null },
+): { status: "found"; note: N; deck_mismatch?: boolean } | { status: "ambiguous" | "not_found"; candidates: N[] } {
+  const front = containsKey(q.front_contains);
+  const back = containsKey(q.back_contains);
+  if (!front && !back) return { status: "not_found", candidates: [] };
+  const hits = [...notes].filter(
+    (n) =>
+      n.type === "basic" &&
+      (!front || containsKey(n.front).includes(front)) &&
+      (!back || containsKey(n.back).includes(back)),
+  );
+  const inDeck = q.deck ? hits.filter((n) => n.deck_name === q.deck) : [];
+  if (inDeck.length === 1) return { status: "found", note: inDeck[0]! };
+  if (hits.length === 1) {
+    const note = hits[0]!;
+    return { status: "found", note, ...(q.deck && note.deck_name !== q.deck ? { deck_mismatch: true } : {}) };
+  }
+  if (!hits.length) return { status: "not_found", candidates: [] };
+  return { status: "ambiguous", candidates: inDeck.length > 1 ? inDeck : hits };
+}

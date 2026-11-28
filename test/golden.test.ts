@@ -129,7 +129,8 @@ describe("golden: sessions", () => {
     });
     expect(norm(res)).toMatchSnapshot();
     now += 2 * HOUR;
-    const next = await store.sessionStart({ include_due: false });
+    // since = the lesson start: its untimed voice reviews were spread over the lesson, before its end.
+    const next = await store.sessionStart({ include_due: false, since: "2026-11-20T09:00:00Z" });
     // hardest_notes / struggled_since order ties arbitrarily (same lapses, stability, time): sort them by content.
     for (const d of next.decks) {
       d.hardest_notes = byContent(d.hardest_notes);
@@ -149,6 +150,7 @@ describe("golden: lookup", () => {
     await seed();
     await store.addWords("Other", [{ kanji: "水", kana: "みず", meaning: "water" }]);
     const res = await store.lookup({
+      verbose: true,
       deck: "JP",
       words: [
         { kanji: "犬", kana: "いぬ" },
@@ -162,7 +164,9 @@ describe("golden: lookup", () => {
       ],
     });
     expect(norm(res)).toMatchSnapshot();
-    expect(norm(await store.lookup({ deck: "JP", deck_only: true, words: [{ kana: "みず" }] }))).toMatchSnapshot();
+    expect(
+      norm(await store.lookup({ verbose: true, deck: "JP", deck_only: true, words: [{ kana: "みず" }] })),
+    ).toMatchSnapshot();
   });
 });
 

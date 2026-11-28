@@ -74,12 +74,38 @@ export interface ReviewInput {
  * to new), suspend / unsuspend. `reason` is kept in the nudge log.
  */
 export interface NudgeInput {
-  card_id: string;
+  /** The card; or name it by content (language fields, e.g. kana/kanji, lemma/article, word/pos, front...). */
+  card_id?: string;
   action: "later" | "sooner" | "due" | "reset" | "suspend" | "unsuspend";
   weight?: number;
   due?: string | number;
   reason?: string | null;
+  /** Content form: the card's direction; omitted → all of the note's active cards (all cards for unsuspend). */
+  direction?: string;
+  /** Content form: narrows matching. */
+  deck?: string;
+  [field: string]: unknown;
 }
+
+/** How a content-addressed nudge was matched (note_id; fuzzy / deck_mismatch when loose). */
+type NudgeFlags = { note_id?: string; fuzzy?: boolean; deck_mismatch?: boolean };
+
+/** A skipped review / nudge entry, as listed in session_end and nudge_cards `problems`. */
+export interface EntryProblem {
+  index: number;
+  status: string;
+  reason: string;
+  input: Record<string, unknown>;
+  candidates?: unknown[];
+}
+
+/**
+ * A content-addressed nudge resolved to its note by the language store (see
+ * StoreCore.matchNudgeNotes), or why it couldn't be.
+ */
+export type NudgeNoteMatch =
+  | { note_id: string; fuzzy?: boolean; deck_mismatch?: boolean }
+  | { status: string; reason: string; candidates?: unknown[] };
 
 /** Imported schedule as given over the API (times as ISO / local strings). */
 export interface ScheduleArg {
@@ -180,6 +206,11 @@ export const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toIS
 export function intervalDays(state: SchedState, at: number) {
   const from = state.last_review ?? at;
   return Math.round(((state.due - from) / DAY) * 10) / 10;
+}
+
+/** Directions of the cards that are not suspended (compact lookup), from cardSummaries rows. */
+export function activeCardDirections(cards: readonly Record<string, unknown>[] | undefined) {
+  return (cards ?? []).filter((c) => !c.suspended).map((c) => c.direction as string);
 }
 
 /** Stable JSON (sorted keys) for request hashing. */
@@ -549,7 +580,7 @@ export class StoreCore<
         replayed_history: replayed,
         state: STATE_NAMES[state.state],
         next_due: iso(state.due),
-        interval_days: intervalDays(state, e.at),
+        interval_days: r.early ? null : intervalDays(state, e.at),
         ...(e.graded
           ? { graded_pending_answer: { answer: e.graded.answer, answered_at: iso(e.graded.answered_at) } }
           : {}),
@@ -915,8 +946,88 @@ export class StoreCore<
   }
 
   /**
+   * Content-addressed nudges (no card_id): find each one's note. Language stores override
+   * this; invalid fields (unknown direction, nothing to match on) throw a UserError.
+   */
+  protected matchNudgeNotes(items: readonly NudgeInput[]): Promise<NudgeNoteMatch[]> {
+    return Promise.resolve(items.map(() => ({ status: "unmatched", reason: "give card_id" })));
+  }
+
+  /** Echo of a nudge's identifying fields for its problem entry. */
+  private nudgeEcho(it: NudgeInput) {
+    const { weight: _w, due: _d, reason: _r, ...rest } = it;
+    return Object.fromEntries(Object.entries(rest).filter(([, v]) => v != null && v !== ""));
+  }
+
+  /**
+   * Resolve nudges to cards: card_id as given, content forms through matchNudgeNotes (one card
+   * for a direction, else all of the note's active cards). Unknown, ambiguous or repeated
+   * entries become problems.
+   */
+  private async nudgeTargets(items: readonly NudgeInput[]) {
+    const problems: EntryProblem[] = [];
+    const problem = (index: number, status: string, reason: string, candidates?: unknown[]) => {
+      problems.push({
+        index,
+        status,
+        reason,
+        input: this.nudgeEcho(items[index]!),
+        ...(candidates?.length ? { candidates } : {}),
+      });
+    };
+    const content = items.map((it, i) => ({ it, i })).filter((x) => !x.it.card_id);
+    const matches = content.length ? await this.matchNudgeNotes(content.map((x) => x.it)) : [];
+    const noteOf = new Map<number, { note_id: string; fuzzy?: boolean; deck_mismatch?: boolean }>();
+    content.forEach(({ i }, k) => {
+      const m = matches[k]!;
+      if ("note_id" in m) noteOf.set(i, m);
+      else problem(i, m.status, m.reason, m.candidates);
+    });
+    const ids = items.map((i) => i.card_id).filter((x): x is string => !!x);
+    const [byId, byNote] = await Promise.all([
+      this.cardsByIds([...new Set(ids)]).then((cs) => new Map(cs.map((c) => [c.id, c]))),
+      this.cardsOfNotes([...new Set([...noteOf.values()].map((m) => m.note_id))]),
+    ]);
+    const targets: { index: number; item: NudgeInput; card: CoreCardRow<D>; flags: NudgeFlags }[] = [];
+    const taken = new Set<string>();
+    items.forEach((it, index) => {
+      let cards: CoreCardRow<D>[];
+      const flags: NudgeFlags = {};
+      if (it.card_id) {
+        const c = byId.get(it.card_id);
+        if (!c) return problem(index, "unmatched", `no card ${it.card_id}`);
+        cards = [c];
+      } else {
+        const m = noteOf.get(index);
+        if (!m) return;
+        const all = [...(byNote.get(m.note_id) ?? [])].sort((a, b) => a.direction.localeCompare(b.direction));
+        if (it.direction) {
+          cards = all.filter((c) => c.direction === it.direction);
+          if (!cards.length) return problem(index, "not_applicable", `this note has no ${it.direction} card`);
+        } else {
+          cards = it.action === "unsuspend" ? all : all.filter((c) => !c.suspended);
+          if (!cards.length) return problem(index, "not_applicable", "this note has no active card");
+        }
+        flags.note_id = m.note_id;
+        if (m.fuzzy) flags.fuzzy = true;
+        if (m.deck_mismatch) flags.deck_mismatch = true;
+      }
+      for (const card of cards) {
+        if (taken.has(card.id)) {
+          problem(index, "duplicate", `card ${card.id} (${card.direction}) is already nudged in this call`);
+          continue;
+        }
+        taken.add(card.id);
+        targets.push({ index, item: it, card, flags });
+      }
+    });
+    return { targets, problems };
+  }
+
+  /**
    * nudge_cards without the commit (session_end adds nudges to its own batch).
    * `skip`: cards rated in the same batch (their review wins; the nudge is reported as skipped).
+   * Returns the planned nudges (one per card) and the entries that matched no card.
    */
   protected async planNudges(
     w: Writes<NI, NU>,
@@ -926,13 +1037,15 @@ export class StoreCore<
     skip: ReadonlySet<string> = new Set(),
   ) {
     if (items.length > 200) throw new UserError("At most 200 nudges per call");
-    if (!items.length) return [];
-    const ids = items.map((i) => i.card_id);
-    if (new Set(ids).size !== ids.length) throw new UserError("A card is listed twice");
-    const cards = await this.cardsByIds(ids);
-    const byId = new Map(cards.map((c) => [c.id, c]));
-    const missing = ids.filter((id) => !byId.has(id));
-    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
+    const actions = ["later", "sooner", "due", "reset", "suspend", "unsuspend"];
+    items.forEach((it, i) => {
+      if (!actions.includes(it.action))
+        throw new UserError(`nudges[${i}]: unknown action "${String(it.action)}" (${actions.join("|")})`);
+    });
+    const { targets, problems } = items.length
+      ? await this.nudgeTargets(items)
+      : { targets: [], problems: [] as EntryProblem[] };
+    const ids = targets.map((t) => t.card.id);
     const { results: recent } = await this.db
       .prepare(
         `SELECT DISTINCT card_id FROM card_nudges WHERE user_id = ? AND language = ? AND action IN ('later', 'sooner')
@@ -947,10 +1060,9 @@ export class StoreCore<
       stability_days: Math.round(s.stability * 10) / 10,
       suspended: !!suspended,
     });
-    return items.map((it) => {
-      const card = byId.get(it.card_id)!;
+    const nudges = targets.map(({ index, item: it, card, flags }) => {
       const before = pickState(card);
-      const base = { card_id: card.id, direction: card.direction, action: it.action };
+      const base = { index, card_id: card.id, direction: card.direction, action: it.action, ...flags };
       const skipped = (why: string) => ({ ...base, skipped: why });
       if (skip.has(card.id)) return skipped("rated in this session_end: the review counts, not the nudge");
       let after: SchedState | null = null;
@@ -985,7 +1097,7 @@ export class StoreCore<
           const at =
             it.due == null || it.due === "" ? NaN : typeof it.due === "number" ? it.due : parseTime(it.due, tz);
           if (Number.isNaN(at))
-            throw new UserError(`Bad due for ${card.id}: ${String(it.due)} (ISO 8601 or "YYYY-MM-DD HH:mm")`);
+            throw new UserError(`nudges[${index}]: bad due ${String(it.due)} (ISO 8601 or "YYYY-MM-DD HH:mm")`);
           after = { ...before, due: at };
           break;
         }
@@ -1027,6 +1139,7 @@ export class StoreCore<
       );
       return { ...base, ...res, ...(weight != null ? { weight } : {}) };
     });
+    return { nudges, problems };
   }
 
   /**
@@ -1750,7 +1863,7 @@ export class StoreCore<
    *   (only with `append`); an auto-closed session may still be ended once.
    * `request` is everything that identifies the call (hashed for idempotency).
    */
-  protected async beginSessionEnd(sessionId: string, request: Record<string, unknown>, append: boolean | undefined) {
+  protected async beginSessionEnd(sessionId: string, request: object, append: boolean | undefined) {
     const requestHash = await sha256Hex(stableJson({ sessionId, ...request }));
     const lang = this.sessLang();
     const session = await this.db
@@ -1797,6 +1910,22 @@ export class StoreCore<
       .bind(this.userId, sessionId)
       .all<{ card_id: string; rating: number; reviewed_at: number }>();
     return new Set(done.map((d) => `${d.card_id}|${d.rating}|${d.reviewed_at}`));
+  }
+
+  /**
+   * Voice sessions: reviews without reviewed_at are spread evenly, in the given order, between
+   * the session's start and its end (now, or the time it was already closed at), instead of all
+   * being stamped now. Text sessions and explicit times are unchanged.
+   */
+  protected spreadVoiceTimes(session: SessionRow, items: { at: number; timeGiven: boolean }[], now: number) {
+    if (session.kind !== "voice") return;
+    const open = items.filter((x) => !x.timeGiven);
+    if (!open.length) return;
+    const end = Math.min(now, session.ended_at ?? now);
+    const start = Math.min(session.started_at, end);
+    open.forEach((x, k) => {
+      x.at = Math.round(start + ((end - start) * (k + 1)) / (open.length + 1));
+    });
   }
 
   /**
@@ -1935,4 +2064,160 @@ export class StoreCore<
       hardest_notes: hardest.results,
     };
   }
+}
+
+// ---------- session_end result shapes ----------
+
+/** A planned add_words / add_basic entry (status created|exists|updated|merged|ambiguous). */
+interface PlannedEntry {
+  status: string;
+  note_id: string | null;
+  cards?: unknown[];
+  planned?: unknown;
+  [k: string]: unknown;
+}
+
+const DRY_STATUS: Record<string, string> = {
+  created: "would_create",
+  exists: "duplicate",
+  updated: "would_update",
+  merged: "would_merge",
+};
+
+/** Faces of a created note for the compact result: no meaning, deck or cards. */
+function noteHead(n: Record<string, unknown>) {
+  const { meaning: _m, deck: _d, via: _v, cards: _c, ...rest } = n;
+  return rest;
+}
+
+/** add_words / add_basic entries that didn't simply create a note (those are in notes_created). */
+function notableEntries(list: readonly PlannedEntry[]) {
+  return list.flatMap(({ planned: _, cards, ...o }, index) =>
+    o.status === "created" ? [] : [{ index, ...o, ...(cards?.length ? { cards } : {}) }],
+  );
+}
+
+/**
+ * session_end's default result (verbose: false), made from the full one: summary, progress,
+ * problems and what was created, without the per-review blocks. `fuzzy` lists the reviews
+ * matched by sound only or with another article/pos, `deck_mismatch` those found in another
+ * deck; `nudge_problems` the nudges that matched no card or were skipped.
+ */
+export function compactSessionEnd(full: {
+  reviews: Record<string, unknown>[];
+  notes_created: Record<string, unknown>[];
+  add_words: readonly PlannedEntry[];
+  add_basic: readonly PlannedEntry[];
+  nudges?: Record<string, unknown>[];
+  nudge_problems?: EntryProblem[];
+  [k: string]: unknown;
+}) {
+  const { reviews, notes_created, add_words, add_basic, nudges, nudge_problems, ...rest } = full;
+  const loose = (r: Record<string, unknown>) =>
+    Object.keys(r).filter((k) => k === "fuzzy" || k.startsWith("matched_") || /^(?!deck_).+_mismatch$/.test(k));
+  const fuzzy = reviews
+    .filter((r) => loose(r).length)
+    .map((r) => ({
+      index: r.index,
+      note_id: r.note_id,
+      direction: r.direction,
+      ...Object.fromEntries(loose(r).map((k) => [k, r[k]])),
+    }));
+  const deckMismatch = reviews
+    .filter((r) => r.deck_mismatch)
+    .map((r) => ({ index: r.index, note_id: r.note_id, ...(r.deck_mismatch as object) }));
+  const nudgeProblems = [
+    ...(nudge_problems ?? []),
+    ...(nudges ?? [])
+      .filter((x) => "skipped" in x)
+      .map((x) => ({ index: x.index, status: "skipped", card_id: x.card_id, reason: x.skipped })),
+  ];
+  const words = notableEntries(add_words);
+  const basics = notableEntries(add_basic);
+  return {
+    ...rest,
+    ...(fuzzy.length ? { fuzzy } : {}),
+    ...(deckMismatch.length ? { deck_mismatch: deckMismatch } : {}),
+    notes_created: notes_created.map(noteHead),
+    ...(words.length ? { add_words: words } : {}),
+    ...(basics.length ? { add_basic: basics } : {}),
+    ...(nudgeProblems.length ? { nudge_problems: nudgeProblems } : {}),
+  };
+}
+
+/** One resolved review, as a language store describes it for a dry run. */
+export interface DryReview {
+  index: number;
+  note_id: string;
+  card_id: string;
+  direction: string;
+  faces: Record<string, unknown>;
+  /** The note doesn't exist yet: created by this review or by add_words/add_basic. */
+  newNote: false | "review" | "add_words" | "add_basic";
+  cardCreated: boolean;
+  flags?: Record<string, unknown>;
+}
+
+/**
+ * session_end dry_run: what the call would do, nothing written. Per review: matched (with the
+ * existing note and card), would_create (the note it would create) or the problem status (details
+ * in problems); per add_words/add_basic entry: would_create | duplicate | would_update |
+ * would_merge | ambiguous; nudges as planned. Ids of notes and cards that don't exist yet are left out.
+ */
+export function dryRunSessionEnd(o: {
+  sessionId: string;
+  summary: unknown;
+  reviews: DryReview[];
+  problems: EntryProblem[];
+  furiganaProblems?: unknown[];
+  notesCreated: (Record<string, unknown> & { note_id: string })[];
+  addWords: readonly PlannedEntry[];
+  addBasic: readonly PlannedEntry[];
+  nudges: { nudges: Record<string, unknown>[]; problems: EntryProblem[] };
+}) {
+  const created = new Map(o.notesCreated.map((n) => [n.note_id, n]));
+  const reviews: Record<string, unknown>[] = o.reviews.map((r) => {
+    if (r.newNote === "review") {
+      const { note_id: _, via: _v, ...note } = (created.get(r.note_id) ?? {}) as Record<string, unknown>;
+      return { index: r.index, status: "would_create", direction: r.direction, note, ...r.flags };
+    }
+    return {
+      index: r.index,
+      status: "matched",
+      ...(r.newNote ? { new_note: r.newNote } : { note_id: r.note_id }),
+      ...(r.cardCreated || r.newNote ? { new_card: true } : { card_id: r.card_id }),
+      direction: r.direction,
+      ...r.faces,
+      ...r.flags,
+    };
+  });
+  for (const p of o.problems) reviews.push({ index: p.index, status: p.status });
+  reviews.sort((a, b) => (a.index as number) - (b.index as number));
+  const entries = (list: readonly PlannedEntry[]) =>
+    list.map(({ planned: _, note_id, cards, ...e }, index) => ({
+      index,
+      ...e,
+      status: DRY_STATUS[e.status] ?? e.status,
+      ...(e.status === "created" ? {} : { note_id }),
+      ...(cards?.length ? { cards } : {}),
+    }));
+  return {
+    dry_run: true,
+    note: "Nothing was written. Send the same call without dry_run to apply it.",
+    session_id: o.sessionId,
+    summary: o.summary,
+    reviews,
+    problems: o.problems,
+    ...(o.furiganaProblems?.length ? { furigana_problems: o.furiganaProblems } : {}),
+    add_words: entries(o.addWords),
+    add_basic: entries(o.addBasic),
+    ...(o.nudges.nudges.length ? { nudges: o.nudges.nudges.map(({ before: _, ...n }) => n) } : {}),
+    ...(o.nudges.problems.length ? { nudge_problems: o.nudges.problems } : {}),
+  };
+}
+
+/** The nudges' share of session_end's summary: applied, and entries skipped or unmatched. */
+export function nudgeOutcome(n: { nudges: Record<string, unknown>[]; problems: EntryProblem[] }) {
+  const skipped = n.nudges.filter((x) => "skipped" in x).length;
+  return { applied: n.nudges.length - skipped, problems: n.problems.length + skipped };
 }
