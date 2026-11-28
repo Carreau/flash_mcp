@@ -122,6 +122,8 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
   imported: (SchedState & { id: string })[] = [];
   /** [pending_answer id, review_log id]: answers graded by a review in this batch. */
   graded: [string, string][] = [];
+  /** [note_id, session_id, seen_at]: "seen in a lesson" marks (note_seen); one per note and session, latest time wins. */
+  seen: [string, string, number][] = [];
   /** Arbitrary statements run last (e.g. closing a study session). */
   post: D1PreparedStatement[] = [];
 
@@ -164,6 +166,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
       this.states,
       this.imported,
       this.graded,
+      this.seen,
       this.post,
     ].some((a) => a.length);
   }
@@ -345,6 +348,18 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
              WHERE ${t.pendingAnswers}.id = json_extract(j.value, '$[0]') AND ${t.pendingAnswers}.user_id = ?2 AND ${t.pendingAnswers}.graded_at IS NULL`,
           )
           .bind(JSON.stringify(c), u, this.now),
+      );
+    }
+    for (const c of chunks(this.seen)) {
+      s.push(
+        db
+          .prepare(
+            `INSERT INTO note_seen (user_id, language, note_id, session_id, seen_at, created_at)
+             SELECT ?2, ?3, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), ?4
+             FROM json_each(?1) WHERE true
+             ON CONFLICT (language, note_id, session_id) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)`,
+          )
+          .bind(JSON.stringify(c), u, this.schema.language, this.now),
       );
     }
     s.push(...this.post);

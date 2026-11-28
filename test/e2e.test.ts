@@ -203,6 +203,7 @@ describe("oauth + mcp end to end", () => {
       "set_directions",
       "set_schedule",
       "settings",
+      "stale_words",
       "stats",
       "update_deck",
       "update_note",

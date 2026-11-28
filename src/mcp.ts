@@ -248,7 +248,40 @@ export const lessonFields = {
 };
 export const RECENT_LESSONS_NOTE =
   "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
-  "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson.";
+  "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. " +
+  "empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. " +
+  "stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. " +
+  "struggled_since[].last_failed.review_id can go straight to regrade_reviews.";
+
+/** session_end `seen` description (every language). */
+export const SEEN_NOTE =
+  "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' for stale_words; no review, no nudge, schedule untouched. " +
+  "Matched like content reviews; an unknown word is created (deck's default directions) when meaning is given; ambiguous/unmatched entries are listed in problems with field 'seen'. at: default now.";
+
+/** stale_words: the same tool in every language's server (the store core implements it). */
+export function registerStaleWordsTool(
+  server: McpServer,
+  store: { staleWords: (opts: { days?: number; deck?: string; tag?: string; limit?: number }) => Promise<unknown> },
+) {
+  server.registerTool(
+    "stale_words",
+    {
+      description:
+        "Word notes not seen in a lesson for more than `days` days, oldest first: note_id, faces, meaning, deck, last_seen, days_ago, via (seen = a session_end seen mark, lesson / chat = a review with that source). " +
+        "Only lesson sightings count: ui/self reviews and nudges don't, and words never seen in a lesson (no seen mark, no lesson/chat review) are not listed. Words whose cards are all suspended are left out. " +
+        "Use it to plan conversation or reading that brings old words back; total = all matching words.",
+      inputSchema: z.object({
+        days: z.number().min(0).max(3650).optional().describe("Default 7"),
+        deck: short().optional(),
+        tag: short().optional(),
+        limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
+        tz: tzSchema(),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    wrap(async (a) => store.staleWords(a)),
+  );
+}
 
 /** regrade_reviews: correct earlier ratings (every language). */
 export function registerRegradeTool(
@@ -295,7 +328,8 @@ export function registerLessonHistoryTool(
     {
       description:
         "The last lessons (closed study sessions) of this language, newest first: when, kind, reviews, again, hard, recalled share, and the lesson_note / next_steps written at session_end. " +
-        "Use it to see the learner's trend over several weeks; session_start already includes the last 3.",
+        "Use it to see the learner's trend over several weeks; session_start already includes the last 3. " +
+        "Sessions with nothing saved (no review, seen mark, lesson_note or next_steps) are left out and counted in empty_sessions_skipped.",
       inputSchema: z.object({
         limit: z.number().int().min(1).max(50).optional().describe("Default 10"),
         tz: tzSchema(),
@@ -495,6 +529,22 @@ function registerTools(server: McpServer, store: Store): void {
           .boolean()
           .optional()
           .describe("Add this batch to a session that a session_end already closed (identical reviews skipped)"),
+        seen: z
+          .array(
+            z.union([
+              short(),
+              z.object({
+                kanji: short().nullish(),
+                kana: short().optional(),
+                meaning: text().optional().describe("Creates an unknown word; disambiguates homophones"),
+                deck: short().optional(),
+                at: z.string().optional().describe("ISO with offset, or local 'YYYY-MM-DD HH:mm'"),
+              }),
+            ]),
+          )
+          .max(300)
+          .optional()
+          .describe(`${SEEN_NOTE} A plain string is kana, or kanji when it has kanji (matched on kanji alone).`),
         tz: tzSchema(),
       }),
       annotations: rw,
@@ -884,6 +934,7 @@ function registerTools(server: McpServer, store: Store): void {
 
   registerNudgeTool(server, store);
   registerLessonHistoryTool(server, store);
+  registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);
 
   server.registerTool(

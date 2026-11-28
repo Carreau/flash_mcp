@@ -127,6 +127,17 @@ function lessonText(v: string | null | undefined, field: string) {
   return s;
 }
 
+/**
+ * A session_end `seen` entry as resolved by the language store: the note it names (created
+ * when unknown and a meaning was given), or why it was skipped.
+ */
+export type SeenResolution =
+  | { note_id: string; faces: Record<string, unknown>; created?: boolean }
+  | { status: "ambiguous" | "unmatched"; reason: string; candidates?: unknown[] };
+
+/** Lesson sightings older than this many days make a word stale (stale_words, session_start). */
+const STALE_DAYS = 7;
+
 export interface SessionRow {
   id: string;
   kind: string | null;
@@ -1317,16 +1328,21 @@ export class StoreCore<
         ...(l != null ? [l] : []),
       )
       .run();
+    // The last 3 lessons, plus any other closed in the last 24 h (up to 10); empty sessions are only counted.
+    const recent = await this.recentLessons(10, (l, i) => i < 3 || Date.parse(l.ended_at!) >= now - 24 * HOUR);
+    const stale = await this.staleRows({ days: STALE_DAYS, decks: opts.decks ?? undefined, limit: 5 }, now);
     return {
       sessionId,
       since,
       sinceSource,
       openSessions,
-      // The last 3 lessons, plus any other closed in the last 24 h (up to 10).
-      recentLessons: (await this.recentLessons(10)).filter(
-        (l, i) => i < 3 || (l.ended_at != null && Date.parse(l.ended_at) >= now - 24 * HOUR),
-      ),
+      recentLessons: recent.lessons,
       patterns: await this.errorPatterns(since, now),
+      extras: {
+        ...(recent.empty_sessions_skipped ? { empty_sessions_skipped: recent.empty_sessions_skipped } : {}),
+        // The words not seen in a lesson for the longest (see staleWords), first 5.
+        ...(stale.total ? { stale_words: { days: STALE_DAYS, total: stale.total, words: stale.words } } : {}),
+      },
     };
   }
 
@@ -1493,6 +1509,8 @@ export class StoreCore<
     due: Due | null;
     compact?: boolean;
     includeHeldCards?: boolean;
+    /** From openSession: empty_sessions_skipped, stale_words (only when non-empty). */
+    extras?: Record<string, unknown>;
   }) {
     // Compact decks drop the per-direction counts, hardest_notes and reviews by source; typed as the
     // full deck overview so callers keep one shape (the dropped fields are simply absent).
@@ -1519,6 +1537,7 @@ export class StoreCore<
       ...(o.unknown.length ? { unknown_decks: o.unknown } : {}),
       open_sessions: o.openSessions,
       recent_lessons: o.recentLessons,
+      ...o.extras,
       patterns: o.patterns,
       pending_grading: o.perDeck.reduce((a, d) => a + d.pending_grading, 0),
       decks,
@@ -1529,16 +1548,26 @@ export class StoreCore<
   /** lesson_history: the last `limit` closed lessons (1..50, default 10), see recentLessons. */
   async lessonHistory(opts: { limit?: number } = {}) {
     const limit = Math.max(1, Math.min(50, Math.floor(opts.limit ?? 10)));
-    return { lessons: await this.recentLessons(limit) };
+    const { lessons, empty_sessions_skipped } = await this.recentLessons(limit);
+    return { lessons, ...(empty_sessions_skipped ? { empty_sessions_skipped } : {}) };
   }
 
   /**
    * The last closed lessons of this language, newest first: when, kind, the teacher's
    * lesson_note / next_steps, and what was reviewed (count, again/hard/good/easy, share recalled).
+   * Empty sessions (no review, seen mark, lesson_note or next_steps, e.g. opened and auto-closed)
+   * are left out and counted in empty_sessions_skipped, over the time the kept lessons cover
+   * (all time when every lesson is shown). `keep` filters the lessons further (session_start).
    */
-  protected async recentLessons(limit: number) {
+  protected async recentLessons(
+    limit: number,
+    keep: (l: { ended_at: string | null }, i: number) => boolean = () => true,
+  ) {
     const t = this.t;
     const lang = this.sessLang("s.");
+    const empty = `(NOT EXISTS (SELECT 1 FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id)
+      AND s.lesson_note IS NULL AND s.next_steps IS NULL
+      AND NOT EXISTS (SELECT 1 FROM note_seen ns WHERE ns.session_id = s.id AND ns.user_id = s.user_id AND ns.language = '${this.schema.language}'))`;
     const { results } = await this.db
       .prepare(
         `SELECT s.id, s.kind, s.started_at, s.ended_at, s.closed_by, s.lesson_note, s.next_steps,
@@ -1546,7 +1575,7 @@ export class StoreCore<
            (SELECT SUM(r.rating = 1) FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id AND r.affects_schedule = 1) AS again,
            (SELECT SUM(r.rating = 2) FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id AND r.affects_schedule = 1) AS hard
          FROM ${t.studySessions} s
-         WHERE s.user_id = ? AND s.ended_at IS NOT NULL${lang.sql}
+         WHERE s.user_id = ? AND s.ended_at IS NOT NULL${lang.sql} AND NOT ${empty}
          ORDER BY s.ended_at DESC LIMIT ?`,
       )
       .bind(this.userId, ...lang.vals, limit)
@@ -1562,19 +1591,149 @@ export class StoreCore<
         again: number | null;
         hard: number | null;
       }>();
-    return results.map((r) => ({
-      session_id: r.id,
-      kind: r.kind,
-      started_at: iso(r.started_at),
-      ended_at: iso(r.ended_at),
-      ...endedBy(r.closed_by),
-      reviews: r.reviews,
-      ...(r.reviews
-        ? { again: r.again ?? 0, hard: r.hard ?? 0, recalled: round2(1 - (r.again ?? 0) / r.reviews) }
-        : {}),
-      lesson_note: r.lesson_note,
-      next_steps: r.next_steps,
-    }));
+    const lessons = results
+      .map((r) => ({
+        session_id: r.id,
+        kind: r.kind,
+        started_at: iso(r.started_at),
+        ended_at: iso(r.ended_at),
+        ...endedBy(r.closed_by),
+        reviews: r.reviews,
+        ...(r.reviews
+          ? { again: r.again ?? 0, hard: r.hard ?? 0, recalled: round2(1 - (r.again ?? 0) / r.reviews) }
+          : {}),
+        lesson_note: r.lesson_note,
+        next_steps: r.next_steps,
+      }))
+      .filter(keep);
+    // Empty sessions are counted over the window the lessons shown cover (all time if none was cut).
+    const cut = results.length === limit || lessons.length < results.length;
+    const from = cut && lessons.length ? Date.parse(lessons.at(-1)!.ended_at!) : -1;
+    const skipped = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM ${t.studySessions} s
+         WHERE s.user_id = ? AND s.ended_at IS NOT NULL AND s.ended_at >= ?${lang.sql} AND ${empty}`,
+      )
+      .bind(this.userId, from, ...lang.vals)
+      .first<{ n: number }>();
+    return { lessons, empty_sessions_skipped: skipped?.n ?? 0 };
+  }
+
+  // ---------- seen in a lesson / stale words ----------
+
+  /**
+   * session_end `seen`: mark notes as seen in this lesson (note_seen, one row per note and
+   * session, latest time wins); no review, no nudge, schedule untouched. `resolve` (the language
+   * store) matches each entry like a content review and may plan the creation of an unknown word.
+   * `at` defaults to now and is checked like reviewed_at. Writes go into `w` (session_end's batch).
+   */
+  protected planSeen<T extends { at?: string | number }>(
+    w: Writes<NI, NU>,
+    sessionId: string,
+    items: readonly (T | string)[] | undefined,
+    now: number,
+    tz: string,
+    resolve: (item: T | string, i: number) => SeenResolution,
+  ) {
+    const seen: Record<string, unknown>[] = [];
+    const problems: {
+      index: number;
+      field: "seen";
+      status: string;
+      reason: string;
+      input: Record<string, unknown>;
+      candidates?: unknown[];
+    }[] = [];
+    if (!items?.length) return { seen, problems };
+    if (items.length > 300) throw new UserError("At most 300 seen entries per session_end");
+    const times = items.map((x, i) => {
+      try {
+        return this.parseReviewTime(typeof x === "string" ? undefined : x.at, now, tz);
+      } catch (e) {
+        throw new UserError(`seen[${i}]: ${(e as Error).message.replace("reviewed_at", "at")}`);
+      }
+    });
+    const latest = new Map<string, number>();
+    items.forEach((x, i) => {
+      const r = resolve(x, i);
+      if ("status" in r) {
+        problems.push({
+          index: i,
+          field: "seen",
+          status: r.status,
+          reason: r.reason,
+          input: typeof x === "string" ? { text: x } : x,
+          ...(r.candidates?.length ? { candidates: r.candidates } : {}),
+        });
+        return;
+      }
+      latest.set(r.note_id, Math.max(latest.get(r.note_id) ?? 0, times[i]!));
+      seen.push({ index: i, note_id: r.note_id, ...r.faces, ...(r.created ? { note_created: true } : {}) });
+    });
+    for (const [id, at] of latest) w.seen.push([id, sessionId, at]);
+    return { seen, problems };
+  }
+
+  /**
+   * stale_words: word notes whose last lesson sighting is older than `days` days, oldest first.
+   * A sighting is a seen mark (session_end `seen`) or a review with source lesson or chat;
+   * ui/self reviews and nudges don't count, and notes never sighted in a lesson are not listed.
+   * Notes whose cards are all suspended are left out.
+   */
+  async staleWords(opts: { days?: number; deck?: string; tag?: string; limit?: number } = {}) {
+    const days = opts.days ?? STALE_DAYS;
+    if (!(days >= 0)) throw new UserError("days must be 0 or more");
+    const limit = Math.max(1, Math.min(100, Math.floor(opts.limit ?? 20)));
+    const { total, words } = await this.staleRows(
+      { days, decks: opts.deck ? [opts.deck.trim()] : undefined, tag: clean(opts.tag) ?? undefined, limit },
+      this.clock(),
+    );
+    return { days, total, words };
+  }
+
+  private async staleRows(opts: { days: number; decks?: string[]; tag?: string; limit: number }, now: number) {
+    const t = this.t;
+    const { results } = await this.db
+      .prepare(
+        `WITH sightings AS (
+           SELECT note_id, seen_at AS at, 'seen' AS via FROM note_seen WHERE user_id = ?1 AND language = ?2
+           UNION ALL
+           SELECT c.note_id, r.reviewed_at, r.source FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
+           WHERE r.user_id = ?1 AND r.source IN ('lesson', 'chat')
+         ), last AS (
+           SELECT note_id, MAX(at) AS last_seen, via FROM sightings GROUP BY note_id
+         )
+         SELECT n.id AS note_id, n.type, ${this.summarySql}, d.name AS deck, l.last_seen, l.via, COUNT(*) OVER () AS total
+         FROM last l JOIN ${t.notes} n ON n.id = l.note_id JOIN ${t.decks} d ON d.id = n.deck_id
+         WHERE n.user_id = ?1 AND n.type = 'word' AND l.last_seen < ?3
+           AND EXISTS (SELECT 1 FROM ${t.cards} c WHERE c.note_id = n.id AND c.suspended = 0)
+           AND (?4 IS NULL OR d.name IN (SELECT value FROM json_each(?4)))
+           AND (?5 IS NULL OR EXISTS (SELECT 1 FROM ${t.noteTags} g WHERE g.note_id = n.id AND g.tag = ?5))
+         ORDER BY l.last_seen, n.id LIMIT ?6`,
+      )
+      .bind(
+        this.userId,
+        this.schema.language,
+        now - opts.days * DAY,
+        opts.decks?.length ? JSON.stringify(opts.decks) : null,
+        opts.tag ?? null,
+        opts.limit,
+      )
+      .all<Record<string, unknown> & { type: string; last_seen: number; total: number }>();
+    return {
+      total: results[0]?.total ?? 0,
+      words: results.map(({ last_seen, total: _, ...row }) => {
+        const [faces, rest] = this.splitSummary(row);
+        return {
+          note_id: rest.note_id,
+          ...faces,
+          deck: rest.deck,
+          last_seen: iso(last_seen),
+          days_ago: Math.floor((now - last_seen) / DAY),
+          via: rest.via,
+        };
+      }),
+    };
   }
 
   /**
@@ -1623,7 +1782,7 @@ export class StoreCore<
              c.id AS card_id, c.direction, c.lapses, c.due,
              SUM(r.rating = 1) AS again, SUM(r.rating = 2) AS hard, MAX(r.reviewed_at) AS last_failed_at,
              (SELECT x.rating FROM ${t.reviewLog} x WHERE x.card_id = c.id AND x.affects_schedule = 1 ORDER BY x.reviewed_at DESC, x.rowid DESC LIMIT 1) AS latest_rating,
-             (SELECT json_object('answer', x.answer, 'source', x.source, 'rating', x.rating) FROM ${t.reviewLog} x
+             (SELECT json_object('review_id', x.id, 'answer', x.answer, 'source', x.source, 'rating', x.rating) FROM ${t.reviewLog} x
                 WHERE x.card_id = c.id AND x.affects_schedule = 1 AND x.rating <= 2 ORDER BY x.reviewed_at DESC, x.rowid DESC LIMIT 1) AS last_failed
            FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id ${join}
            WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.rating <= 2 AND r.affects_schedule = 1 AND ${inDecks.replace("?", "?3")}
@@ -1702,7 +1861,12 @@ export class StoreCore<
             }): Record<string, unknown> & { last_failed_at: string | null; next_due: string | null } => {
               const [faces, s] = this.splitSummary(row);
               // The latest failed answer, so a false negative (e.g. kanji typed on a kana face) shows without note_history.
-              const lf = parseJson<{ answer: string | null; source: string; rating: number } | null>(last_failed, null);
+              const lf = parseJson<{
+                review_id: string;
+                answer: string | null;
+                source: string;
+                rating: number;
+              } | null>(last_failed, null);
               const kanjiOnKana =
                 !!lf?.answer &&
                 String(row.direction).endsWith(">kana") &&
@@ -1714,6 +1878,8 @@ export class StoreCore<
                 ...(lf
                   ? {
                       last_failed: {
+                        // regrade_reviews takes it directly (no note_history needed).
+                        review_id: lf.review_id,
                         answer: lf.answer,
                         source: lf.source,
                         rating: RATING_NAMES[lf.rating],

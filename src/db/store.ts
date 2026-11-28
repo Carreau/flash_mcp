@@ -50,6 +50,7 @@ import {
   FIELD_MAX,
   type ReviewSource,
   type ScheduleArg,
+  type SeenResolution,
   StoreCore,
   UserError,
   clean,
@@ -184,6 +185,15 @@ export interface SessionReviewInput {
   feedback?: string | null;
 }
 
+/** session_end `seen`: a word that came up in the lesson (not rated); a plain string is kana or kanji. */
+export interface SeenInput {
+  kanji?: string | null;
+  kana?: string | null;
+  meaning?: string | null;
+  deck?: string | null;
+  at?: string | number;
+}
+
 export interface BulkRow {
   deck?: string;
   kanji?: string | null;
@@ -209,6 +219,12 @@ const wordKey = (kanji: string | null | undefined, kana: string | null | undefin
 /** Basic notes compare without furigana markup: {今日|きょう}は == 今日は. */
 const basicKey = (front: string | null | undefined, back: string | null | undefined) =>
   `${normJa(front == null ? front : plainText(front))}\t${normJa(back == null ? back : plainText(back))}`;
+
+/** A `seen` entry as an object (a plain string is kanji when it has any, else kana). */
+function seenQuery(x: SeenInput | string): SeenInput {
+  if (typeof x !== "string") return x;
+  return /[㐀-鿿豈-﫿々]/.test(x) ? { kanji: x } : { kana: x };
+}
 
 function brief(n: {
   id: string;
@@ -1760,7 +1776,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
 
-    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns } = await this.openSession(
+    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns, extras } = await this.openSession(
       { since: opts.since, tz, kind: opts.kind, decks: wanted },
       now,
     );
@@ -1783,6 +1799,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       due,
       compact: opts.compact,
       includeHeldCards: opts.include_held_cards,
+      extras,
     });
   }
 
@@ -1812,6 +1829,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       tz?: string;
       /** Apply this batch to a session already closed by session_end (exact duplicate reviews are skipped). */
       append?: boolean;
+      /** Words seen in the lesson without a rating (see planSeen). */
+      seen?: (SeenInput | string)[];
     },
   ) {
     const now = this.clock();
@@ -1894,17 +1913,24 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     };
     const basicItems = basics.map((x, i) => ({ ...x, deck: needDeck(x.deckName, `add_basic[${i}]`) }));
 
-    const kanaKeys = lookupKeys([...parsedReviews.map((p) => p.r.kana), ...addWords.map((x) => x.kana)]);
+    const seenQ = (input.seen ?? []).map(seenQuery);
+    const kanaKeys = lookupKeys([
+      ...parsedReviews.map((p) => p.r.kana),
+      ...addWords.map((x) => x.kana),
+      ...seenQ.map((q) => q.kana),
+    ]);
     const frontKeys = lookupKeys([...parsedReviews.map((p) => p.r.front), ...addBasic.map((x) => x.front)]);
+    const kanjiKeys = lookupKeys(seenQ.filter((q) => !q.kana).map((q) => q.kanji));
     const cardIds = parsedReviews.filter((p) => p.kind === "card").map((p) => p.r.card_id!);
     const [candidates, idCards] = await Promise.all([
       this.db
         .prepare(
           `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
            WHERE n.user_id = ?1 AND ((n.type = 'word' AND n.kana IN (SELECT value FROM json_each(?2)))
-                                  OR (n.type = 'basic' AND (n.front IN (SELECT value FROM json_each(?3)) OR instr(n.front, '{') > 0)))`,
+                                  OR (n.type = 'basic' AND (n.front IN (SELECT value FROM json_each(?3)) OR instr(n.front, '{') > 0))
+                                  OR (n.type = 'word' AND n.kanji IN (SELECT value FROM json_each(?4))))`,
         )
-        .bind(this.userId, JSON.stringify(kanaKeys), JSON.stringify(frontKeys))
+        .bind(this.userId, JSON.stringify(kanaKeys), JSON.stringify(frontKeys), JSON.stringify(kanjiKeys))
         .all<NoteWithDeck>()
         .then((r) => r.results),
       cardIds.length
@@ -1986,6 +2012,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     // ---- resolve reviews ----
     type Problem = {
       index: number;
+      field?: string;
       status: string;
       reason: string;
       input: Record<string, unknown>;
@@ -2127,6 +2154,18 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       resolved.push({ p, card, note, noteCreated, cardCreated, deckMismatch });
     }
     for (const [id, set] of enabledPatch) w.patchNote({ id, enabled_directions: JSON.stringify([...set]) });
+    const seenOut = this.planSeen(w, sessionId, input.seen, now, tz, (_, i) =>
+      this.resolveSeen(seenQ[i]!, i, {
+        index,
+        notes,
+        globalKeys,
+        defaultDeckName,
+        deckFor,
+        w,
+        register: (p) => (registerPlanned(p, "seen"), notes.get(p.insert.id)!),
+      }),
+    );
+    problems.push(...seenOut.problems);
 
     // append: skip reviews already saved in this session (same card, rating and time).
     if (appending) {
@@ -2177,6 +2216,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       problems: problems.length,
       deck_mismatch: resolved.filter((x) => x.deckMismatch).length,
       graded_pending: entries.filter((e) => e.graded).length,
+      ...(seenOut.seen.length ? { seen: seenOut.seen.length } : {}),
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
     const progress = await this.lessonProgress(sessionId, entries, final);
@@ -2224,12 +2264,78 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           ...(deckMismatch ? { deck_mismatch: { requested: p.r.deck, actual: note.deck_name } } : {}),
         };
       }),
+      ...(seenOut.seen.length ? { seen: seenOut.seen } : {}),
       problems,
       ...(furiganaProblems.length ? { furigana_problems: furiganaProblems } : {}),
       notes_created: createdNotes,
       add_words: wordsOut.map(({ planned: _, ...o }) => o),
       add_basic: basicsOut.map(({ planned: _, ...o }) => o),
     };
+  }
+
+  /**
+   * One session_end `seen` entry: matched like a content review (kanji+kana exact, kana alone,
+   * or kanji alone when only kanji is given), else created with the deck's default directions
+   * when kana and meaning are given.
+   */
+  private resolveSeen(
+    q: SeenInput,
+    i: number,
+    ctx: {
+      index: NoteIndex<NoteWithDeck>;
+      notes: Map<string, NoteWithDeck>;
+      globalKeys: Map<string, NoteWithDeck>;
+      defaultDeckName: string | null;
+      deckFor: (name: string) => DeckInfo;
+      w: Writes;
+      register: (p: { insert: NoteInsert; cardIds: Map<Direction, string>; deck: DeckInfo }) => NoteWithDeck;
+    },
+  ): SeenResolution {
+    const kana = cleanJa(q.kana);
+    const kanji = cleanJa(q.kanji);
+    if (!kana && !kanji) throw new UserError(`seen[${i}]: give kana (and kanji), or a plain kana/kanji string`);
+    const found = (n: NoteWithDeck, created = false) => ({ note_id: n.id, faces: faceFields(n), created });
+    let candidates: NoteWithDeck[] = [];
+    if (kana) {
+      const m = ctx.index.matchWord({ kanji, kana, deck: q.deck, meaning: q.meaning });
+      if (m.status === "found") return found(m.note);
+      candidates = m.candidates;
+      if (m.status === "ambiguous")
+        return {
+          status: "ambiguous",
+          reason: "several notes match; give kanji, deck or meaning",
+          candidates: candidates.map(brief),
+        };
+      const same = ctx.globalKeys.get(`w:${wordKey(kanji, kana)}`);
+      if (same) return found(same);
+    } else {
+      let hits = [...ctx.notes.values()].filter((n) => n.type === "word" && normJa(n.kanji) === kanji);
+      if (hits.length > 1 && q.deck && hits.some((n) => n.deck_name === q.deck))
+        hits = hits.filter((n) => n.deck_name === q.deck);
+      if (hits.length === 1) return found(hits[0]!);
+      if (hits.length > 1)
+        return {
+          status: "ambiguous",
+          reason: "several notes have this kanji; give kana or deck",
+          candidates: hits.map(brief),
+        };
+    }
+    const meaning = clean(q.meaning);
+    const deckName = clean(q.deck) ?? ctx.defaultDeckName;
+    if (!kana || !meaning || !deckName)
+      return {
+        status: "unmatched",
+        reason: !kana
+          ? "no note with this kanji; give kana and meaning to create it"
+          : !meaning
+            ? "no such note; give meaning to create it"
+            : "no such note and no deck to create it in",
+        candidates: candidates.map(brief),
+      };
+    const deck = ctx.deckFor(deckName);
+    const enabled = deck.default_directions ?? DEFAULT_WORD_DIRECTIONS;
+    const p = this.planNewNote(ctx.w, deck, { type: "word", kanji, kana, meaning }, [...enabled], {});
+    return found(ctx.register({ ...p, deck }), true);
   }
 
   private existingWordsFrom(notes: Iterable<NoteRow>) {
