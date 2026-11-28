@@ -547,8 +547,13 @@ async function logout() {
 }
 
 // ---------- furigana ----------
-/** Text with furigana markup removed: {今日|きょう} → 今日. */
-const plain = (s) => String(s ?? "").replace(/\{([^{}|\n]+?)(?:\|[^{}|\n]*)?\}/g, "$1");
+/** Text with furigana markup removed: {今日|きょう} → 今日, {行|い|行く}き → 行き. */
+const plain = (s) => String(s ?? "").replace(/\{([^{}|｜\n]+?)(?:[|｜][^{}|｜\n]*){0,2}\}/g, "$1");
+/**
+ * Accepted answers of an ask entry: word faces list `accept`; sentence faces (front/back) give
+ * the one model `answer` (furigana markup) plus its `variants`.
+ */
+const askAccept = (a) => a.accept || [a.answer, ...(a.variants || [])].filter((x) => x != null).map(plain);
 /**
  * Render a field: ruby spans from the API when it has furigana markup, else plain text.
  * showAll: show every reading (the per-card furigana toggle), not only the ones still needed.
@@ -889,7 +894,7 @@ function drawReview() {
 
 function askForm(p) {
   const inputs = p.ask.map((a, i) => {
-    const ja = JA_FACES.has(a.face) || (a.accept || []).some(isJaText);
+    const ja = JA_FACES.has(a.face) || askAccept(a).some(isJaText);
     const inLang = ja ? "ja" : langFor(a.face, "");
     const last = i === p.ask.length - 1;
     const id = "ans-" + a.card_id;
@@ -956,7 +961,7 @@ function resultView(item, p) {
     const ok = r?.correct || overridden;
     const cls = !R.results || toTeacher ? "" : ok ? "r-ok" : r?.close || r?.unverifiable ? "r-close" : "r-bad";
     const mark = toTeacher ? "?" : !R.results ? "·" : ok ? (r?.warning || overridden ? "✓⚠" : "✓") : r?.close ? "~" : r?.unverifiable ? "?" : "✗";
-    const expected = (r?.expected?.length ? r.expected : a.accept) || [];
+    const expected = (r?.expected?.length ? r.expected : askAccept(a)) || [];
     const lang = langFor(a.face, expected.join(" "));
     const rated = R.ratings[a.card_id];
     const seg = h("div", { class: "seg", role: "group", "aria-label": "Rate " + faceLabel(a.face) },
@@ -977,7 +982,9 @@ function resultView(item, p) {
       onclick: () => { R.overrides[a.card_id] = true; R.ratings[a.card_id] = "good"; drawReview(); } }, "I was right") : null;
     // Model answer: with furigana when the field has markup; other accepted answers below.
     const model = item.ruby && item.ruby[a.face] ? rich(item, a.face, item.faces[a.face], R.furiAll) : null;
-    const others = model ? expected.filter((x) => x !== plain(item.faces[a.face]) && !/^[ぁ-ゖー\s、。！？]+$/.test(x)) : [];
+    // Sentences: the model answer's real variants (no kana-only / mixed spellings of the same text).
+    const others = !model ? [] : a.answer != null ? (a.variants || []).map(plain)
+      : expected.filter((x) => x !== plain(item.faces[a.face]) && !/^[ぁ-ゖー\s、。！？]+$/.test(x));
     return h("div", { class: "result " + cls },
       h("div", { class: "head" }, h("span", { class: "mark" }, mark),
         h("span", { class: "muted small" }, faceLabel(a.face), r?.close && !r?.correct ? " · almost" : "")),

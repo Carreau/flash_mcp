@@ -97,7 +97,7 @@ describe("furigana markup", () => {
     expect(item.faces.front).toBe("{今日|きょう}は{雨|あめ}です");
     expect(item.display!.front).toBe("今日(きょう)は雨(あめ)です");
     expect(item.ruby!.front![0]).toEqual({ text: "今日", reading: "きょう", show: true });
-    expect(item.prompts[0]!.ask[0]!.accept).toEqual(["It rains today"]);
+    expect(item.prompts[0]!.ask[0]).toMatchObject({ face: "back", answer: "It rains today" });
 
     // 雨 kanji>kana in review with 10 days stability: its furigana fades.
     const card = (await store.getNote(w!.note_id)).cards.find((c) => c.direction === "kanji>kana")!;
@@ -146,7 +146,7 @@ describe("grade later", () => {
       answer: "すしをたべたい",
       answered_at: iso(answeredAt),
       trap: "が, not を",
-      accept: ["寿司が食べたいです", "すしがたべたいです"],
+      expected: { answer: "{寿司|すし}が{食|た}べたいです", answer_display: "寿司(すし)が食(た)べたいです" },
     });
     expect(pending.items[0]!.display!.back).toBe("寿司(すし)が食(た)べたいです");
 

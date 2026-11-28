@@ -1,14 +1,33 @@
-// Furigana markup in text fields: {今日|きょう} (base + reading) or {漢字} (reading looked up
-// at write time from the word note whose kanji face is exactly that text).
+// Furigana markup in text fields: {今日|きょう} (base + reading), {行|い|行く} (base + reading +
+// the word note it belongs to, in dictionary form) or {漢字} (reading looked up at write time
+// from the word note whose kanji face is exactly that text). The full-width bar ｜ works too.
 //
-// Display rule: a span's reading is shown unless the learner can already read it, i.e. a word
-// note with that kanji has a kanji>kana card in review with stability >= the user's threshold.
+// Display rule: a span's reading is shown unless the learner can already read it, i.e. its word
+// note (the linked one, else the one whose kanji is the base) has a kanji>kana card in review
+// with stability >= the user's threshold.
 
-const SPAN = /\{([^{}|\n]+?)(?:\|([^{}|\n]*))?\}/g;
+const SPAN = /\{([^{}|｜\n]+?)(?:[|｜]([^{}|｜\n]*))?(?:[|｜]([^{}|｜\n]*))?\}/g;
 const KANJI = /[㐀-鿿豈-﫿々〆]/;
 const KANA = /^[ぁ-ゖァ-ヺー・ー\s]+$/;
 
-export type Segment = { text: string } | { base: string; reading: string | null };
+export interface Span {
+  base: string;
+  reading: string | null;
+  /** Kanji face of the word note this span belongs to ({行|い|行く} → 行く). */
+  word?: string;
+}
+export type Segment = { text: string } | Span;
+
+/** Katakana → hiragana (ー and other marks are kept). */
+export function toHiragana(s: string): string {
+  return s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+
+/** Kana compared script-insensitively: NFKC, hiragana, no spaces. */
+export const kanaKey = (s: string | null | undefined) => toHiragana((s ?? "").normalize("NFKC")).replace(/\s+/g, "");
+
+/** Okurigana: kana only. */
+export const isKana = (s: string) => KANA.test(s);
 
 /**
  * Split a marked-up string into plain text and spans. `{x}` without a reading only counts as a
@@ -20,9 +39,10 @@ export function parseMarkup(s: string): Segment[] {
   for (const m of s.matchAll(SPAN)) {
     const base = m[1]!;
     const reading = m[2] === undefined ? null : m[2].trim() || null;
+    const word = m[3]?.trim();
     if (m[2] === undefined && !KANJI.test(base)) continue;
     if (m.index > last) out.push({ text: s.slice(last, m.index) });
-    out.push({ base, reading });
+    out.push(word ? { base, reading, word } : { base, reading });
     last = m.index + m[0].length;
   }
   if (last < s.length) out.push({ text: s.slice(last) });
@@ -63,20 +83,27 @@ export function bareBases(s: string): string[] {
   return parseMarkup(s).flatMap((x) => ("base" in x && !x.reading ? [x.base] : []));
 }
 
-/** Every span base (for the "known reading" lookup). */
-export function spanBases(s: string): string[] {
-  return parseMarkup(s).flatMap((x) => ("base" in x ? [x.base] : []));
+/** A span written back as markup (ASCII bars). */
+export function spanMarkup(x: Span): string {
+  if (x.word) return `{${x.base}|${x.reading ?? ""}|${x.word}}`;
+  return x.reading ? `{${x.base}|${x.reading}}` : `{${x.base}}`;
 }
 
-/** Rewrite bare spans whose base has a reading in `readings`; others are left as they are. */
-export function fillReadings(s: string, readings: ReadonlyMap<string, string>): string {
+/** Rewrite every span with `f`; plain text is kept as written. */
+export function mapSpans(s: string, f: (x: Span) => Span): string {
   return parseMarkup(s)
-    .map((x) => {
-      if (!("base" in x)) return x.text;
-      const r = x.reading ?? readings.get(x.base) ?? null;
-      return r ? `{${x.base}|${r}}` : `{${x.base}}`;
-    })
+    .map((x) => ("base" in x ? spanMarkup(f(x)) : x.text))
     .join("");
+}
+
+/** Full-width bars inside spans → |: {行｜い｜行く} → {行|い|行く}. */
+export function normalizeBars(s: string): string {
+  return s.includes("｜") ? s.replace(/\{[^{}\n]*\}/g, (m) => m.replace(/｜/g, "|")) : s;
+}
+
+/** Rewrite bare spans whose base has a reading in `readings`; others (and word links) are kept. */
+export function fillReadings(s: string, readings: ReadonlyMap<string, string>): string {
+  return mapSpans(s, (x) => ({ ...x, reading: x.reading ?? readings.get(x.base) ?? null }));
 }
 
 /** A reading should be kana; returns the spans whose reading isn't. */
@@ -93,13 +120,18 @@ export interface RubySpan {
   show: boolean;
 }
 
-/** Spans for <ruby> rendering. `known(base)`: the learner reads this base reliably. */
-export function rubySpans(s: string, known: (base: string) => boolean): RubySpan[] {
+/** Spans for <ruby> rendering. `known(base, span)`: the learner reads this span reliably. */
+export function rubySpans(s: string, known: (base: string, span: Span) => boolean): RubySpan[] {
   return parseMarkup(s).map((x) =>
     "base" in x
-      ? { text: x.base, reading: x.reading, show: !!x.reading && !known(x.base) }
+      ? { text: x.base, reading: x.reading, show: !!x.reading && !known(x.base, x) }
       : { text: x.text, reading: null, show: false },
   );
+}
+
+/** Every reading in brackets (model answers): {今日|きょう}は{雨|あめ} → 今日(きょう)は雨(あめ). */
+export function fullDisplay(s: string): string {
+  return displayText(rubySpans(s, () => false));
 }
 
 /** Plain text with the readings to show in brackets: 今日(きょう)は 雨です. */

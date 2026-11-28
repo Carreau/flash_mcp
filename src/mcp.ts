@@ -31,7 +31,8 @@ const onConflict = z
       "The schedule is always kept.",
   );
 const furiganaNote =
-  "Furigana: write {今日|きょう} in front/back/notes/trap/extra.example; {漢字} alone takes the reading of the single word note written 漢字 (else kept bare and listed in furigana_problems).";
+  "Furigana: write {今日|きょう} in front/back/notes/trap/extra.example; {漢字} alone takes the reading of the single word note written 漢字 (else kept bare and listed in furigana_problems). " +
+  "Link a conjugated form to its word note with {行|い|行く}きます (dictionary form; added automatically when unambiguous, write it for irregular verbs: {来|き|来る}ます); ｜ works as well as |.";
 export const scheduleSchema = z
   .object({
     state: z.enum(["new", "learning", "review", "relearning"]).optional().describe("Default review"),
@@ -193,7 +194,7 @@ Unclosed sessions: session_start auto-closes the learner's sessions open for ove
 Grade later: the learner can type an answer in the phone UI and press "Grade later" (free answers: sentences, "Say in Japanese" builds). That card is then neither asked nor counted as due until graded. session_start returns pending_grading per deck; get_pending_grading lists them (faces, accept, trap, notes, the learner's answer, answered_at). Grade each with rate (or session_end): card_id + rating; reviewed_at, answer and source default to the waiting answer's, so you can omit them. Add "feedback" (a short correction or encouragement, e.g. the natural sentence) whenever useful: the learner sees it in the UI.
 ${NUDGE_NOTE}
 
-Furigana: in front, back, notes, trap and extra.example write {今日|きょう} (base|reading) over words the learner may not read yet. {漢字} without a reading takes the reading of the one word note whose kanji face is exactly that text; none or several → kept bare and returned in furigana_problems (then write the reading yourself). Readings change inside compounds (今日 きょう, 日 ひ/にち), so prefer explicit readings. Prompts return the raw text (with markup) plus display (readings in brackets, only those still needed: a reading is hidden once the word's kanji>kana card is in review with stability ≥ the learner's furigana_known_days setting) and ruby spans {text, reading, show}. Show the asked face (e.g. the Japanese model answer of a production card) only AFTER the learner answered. Typed answers are checked span by span: each marked word may be typed in kanji or in kana, in any mix. So mark every kanji word of a Japanese answer ({寿司|すし}), or the learner must type it in kanji; add_basic lists unmarked kanji in unmarked_kanji (fix with update_note).
+Furigana: in front, back, notes, trap and extra.example write {今日|きょう} (base|reading) over words the learner may not read yet. {漢字} without a reading takes the reading of the one word note whose kanji face is exactly that text; none or several → kept bare and returned in furigana_problems (then write the reading yourself). Readings change inside compounds (今日 きょう, 日 ひ/にち), so prefer explicit readings. A conjugated word links to its word note with a third part, {行|い|行く}きます (dictionary form), so its reading fades with that word; unambiguous ones are linked automatically, irregular ones (来ます → {来|き|来る}) you link yourself. Prompts return the raw text (with markup) plus display (readings in brackets, only those still needed: a reading is hidden once the word's kanji>kana card is in review with stability ≥ the learner's furigana_known_days setting) and ruby spans {text, reading, show}. Show the asked face (e.g. the Japanese model answer of a production card) only AFTER the learner answered. Sentence asks (front/back) carry answer (with markup), answer_display and variants (other correct answers) instead of accept. Typed answers are checked span by span: each marked word may be typed in kanji or in kana, in any mix. So mark every kanji word of a Japanese answer ({寿司|すし}), or the learner must type it in kanji; add_basic lists unmarked kanji in unmarked_kanji (fix with update_note).
 
 Editing: add_words with on_conflict "update" upserts, "merge" adds directions to an existing note (a kana-only word merges into the note with that kana, e.g. in another deck: no need to call lookup first); update_note / update_notes merge tags (replace_tags to replace, remove_tags to remove); bulk_import for large lists; lookup to check which words already exist (matching is global; deck only flags deck_mismatch unless deck_only: true). Imported cards: bulk_import rows (or set_schedule for existing cards) take a schedule from the other tool so they keep their interval. Only delete notes when the learner explicitly asks.`;
 
@@ -735,6 +736,7 @@ function registerTools(server: McpServer, store: Store): void {
         "for sibling_gap_hours after a sibling was reviewed, so answers don't leak. " +
         "after_answer {trap, notes, example?, feedback?}: show it only AFTER the learner answered, never with the prompt (the top-level `notes` is the same after-answer material; feedback = your last feedback on that card). " +
         "Furigana: fields with markup ({今日|きょう}) also come as display[field] (readings still needed, in brackets) and ruby[field] spans {text, reading, show}; show the asked face's display only after the answer. " +
+        "ask entries: word faces list accept; front/back faces give answer (as written, with furigana markup), answer_display (all readings in brackets) and variants (other correct answers): each {kanji|kana} segment may be answered in kanji or kana, in any mix. " +
         "Cards waiting for grading (UI 'Grade later') are not returned. " +
         "include_not_due: practice ahead of schedule (not-yet-due cards after the due ones); rating such cards counts as an early review. " +
         "Counts: due_review_cards = due reviews askable now (all of them, also those beyond limit); held_back.cards lists due reviews held back by the sibling gap (with `until`; new cards held back are only counted in held_back.new_cards); " +
@@ -839,7 +841,7 @@ function registerTools(server: McpServer, store: Store): void {
     {
       description:
         "Answers the learner typed in the phone UI and sent with 'Grade later' (sentences, free production the UI can't check), oldest first. " +
-        "Per item: card_id, note_id, deck, direction (shown>asked), faces (front/back or kanji/kana/meaning, raw with furigana markup, plus display/ruby), accept, trap, notes, extra, the learner's answer, answered_at. " +
+        "Per item: card_id, note_id, deck, direction (shown>asked), faces (front/back or kanji/kana/meaning, raw with furigana markup, plus display/ruby), accept (word faces) or expected {answer, answer_display, variants} (front/back: the model answer with furigana markup and the other correct answers; each {kanji|kana} segment may be answered in kanji or kana, in any mix), trap, notes, extra, the learner's answer, answered_at. " +
         "Grade each with rate (card_id, rating, optional feedback; reviewed_at/answer/source default to the waiting answer's) or in session_end. Until graded, the card is not asked again.",
       inputSchema: z.object({
         deck: short().optional(),

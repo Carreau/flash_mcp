@@ -1027,15 +1027,14 @@ exports[`golden: get_due > ask_mode grouped 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "今日は雨です",
-                "きょうはあめです",
-                "今日、雨が降ります",
-                "きょう、あめがふります",
-              ],
+              "answer": "{今日|きょう}は{雨|あめ}です",
+              "answer_display": "今日(きょう)は雨(あめ)です",
               "card_id": "<id:4>",
               "direction": "front>back",
               "face": "back",
+              "variants": [
+                "{今日|きょう}、{雨|あめ}が{降|ふ}ります",
+              ],
             },
           ],
           "show": "front",
@@ -1043,9 +1042,7 @@ exports[`golden: get_due > ask_mode grouped 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "It rains today",
-              ],
+              "answer": "It rains today",
               "card_id": "<id:5>",
               "direction": "back>front",
               "face": "front",
@@ -1421,15 +1418,14 @@ exports[`golden: get_due > ask_mode same_script 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "今日は雨です",
-                "きょうはあめです",
-                "今日、雨が降ります",
-                "きょう、あめがふります",
-              ],
+              "answer": "{今日|きょう}は{雨|あめ}です",
+              "answer_display": "今日(きょう)は雨(あめ)です",
               "card_id": "<id:4>",
               "direction": "front>back",
               "face": "back",
+              "variants": [
+                "{今日|きょう}、{雨|あめ}が{降|ふ}ります",
+              ],
             },
           ],
           "show": "front",
@@ -1437,9 +1433,7 @@ exports[`golden: get_due > ask_mode same_script 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "It rains today",
-              ],
+              "answer": "It rains today",
               "card_id": "<id:5>",
               "direction": "back>front",
               "face": "front",
@@ -1830,15 +1824,14 @@ exports[`golden: get_due > ask_mode single 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "今日は雨です",
-                "きょうはあめです",
-                "今日、雨が降ります",
-                "きょう、あめがふります",
-              ],
+              "answer": "{今日|きょう}は{雨|あめ}です",
+              "answer_display": "今日(きょう)は雨(あめ)です",
               "card_id": "<id:4>",
               "direction": "front>back",
               "face": "back",
+              "variants": [
+                "{今日|きょう}、{雨|あめ}が{降|ふ}ります",
+              ],
             },
           ],
           "show": "front",
@@ -1846,9 +1839,7 @@ exports[`golden: get_due > ask_mode single 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "It rains today",
-              ],
+              "answer": "It rains today",
               "card_id": "<id:5>",
               "direction": "back>front",
               "face": "front",
@@ -2239,15 +2230,14 @@ exports[`golden: get_due > first prompts only, limits 1`] = `
         {
           "ask": [
             {
-              "accept": [
-                "今日は雨です",
-                "きょうはあめです",
-                "今日、雨が降ります",
-                "きょう、あめがふります",
-              ],
+              "answer": "{今日|きょう}は{雨|あめ}です",
+              "answer_display": "今日(きょう)は雨(あめ)です",
               "card_id": "<id:4>",
               "direction": "front>back",
               "face": "back",
+              "variants": [
+                "{今日|きょう}、{雨|あめ}が{降|ふ}ります",
+              ],
             },
           ],
           "show": "front",
@@ -3281,15 +3271,14 @@ exports[`golden: sessions > session_start 1`] = `
           {
             "ask": [
               {
-                "accept": [
-                  "今日は雨です",
-                  "きょうはあめです",
-                  "今日、雨が降ります",
-                  "きょう、あめがふります",
-                ],
+                "answer": "{今日|きょう}は{雨|あめ}です",
+                "answer_display": "今日(きょう)は雨(あめ)です",
                 "card_id": "<id:5>",
                 "direction": "front>back",
                 "face": "back",
+                "variants": [
+                  "{今日|きょう}、{雨|あめ}が{降|ふ}ります",
+                ],
               },
             ],
             "show": "front",

@@ -1,4 +1,4 @@
-import { plainText, readingText } from "./furigana";
+import { fullDisplay, hasMarkup, plainText, readingText } from "./furigana";
 
 // The Japanese "triangle": a word has up to three faces, and each ordered pair
 // of faces is a separate skill with its own schedule.
@@ -191,19 +191,46 @@ export interface DueCardRef {
   direction: Direction;
 }
 
+/**
+ * What a correct answer looks like, as shown to the teacher. Word faces: the flat `accept`
+ * list. front/back: the model `answer` as written (with furigana markup; each {kanji|kana}
+ * span may be answered in kanji or kana, in any mix), `answer_display` (every reading in
+ * brackets) and the real alternatives (`variants`: alt_backs / alt_fronts) once each.
+ */
+export type AnswerSpec = { accept: string[] } | { answer: string; answer_display?: string; variants?: string[] };
+
+export function answerSpec(
+  note: NoteFaces & { extra?: Record<string, unknown> | null },
+  askFace: string,
+  showFace?: string,
+): AnswerSpec {
+  if (askFace !== "front" && askFace !== "back") return { accept: acceptedAnswers(note, askFace, showFace) };
+  const answer = (askFace === "back" ? note.back : note.front) ?? "";
+  const alts = note.extra?.[askFace === "back" ? "alt_backs" : "alt_fronts"];
+  const variants: string[] = [];
+  for (const v of Array.isArray(alts) ? alts : [alts]) {
+    if (typeof v !== "string" || !v.trim()) continue;
+    if (plainText(v) !== plainText(answer) && !variants.some((x) => plainText(x) === plainText(v))) variants.push(v);
+  }
+  return {
+    answer,
+    ...(hasMarkup(answer) ? { answer_display: fullDisplay(answer) } : {}),
+    ...(variants.length ? { variants } : {}),
+  };
+}
+
 export interface Prompt {
   show: string;
-  ask: {
+  ask: ({
     face: string;
     card_id: string;
     direction: Direction;
-    accept: string[];
     /**
      * Also correct, but the answer can't be verified: for kanji>kana the shown
      * kanji itself, which an IME produces from the typed reading.
      */
     accept_with_warning?: string[];
-  }[];
+  } & AnswerSpec)[];
 }
 
 /** Answers to accept with a caveat (see Prompt.accept_with_warning). */
@@ -265,7 +292,7 @@ export function groupPrompts(
       face: to,
       card_id: c.card_id,
       direction: c.direction,
-      accept: acceptedAnswers(note, to, from),
+      ...answerSpec(note, to, from),
       ...(warn.length ? { accept_with_warning: warn } : {}),
     });
   }

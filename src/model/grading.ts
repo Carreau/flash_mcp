@@ -2,15 +2,10 @@
 // hiragana, full/half width, IME kanji, the wrong keyboard), strict about the
 // actual reading. Keyboard slips count as correct but carry a `warning`.
 
-import { parseMarkup } from "./furigana";
+import { parseMarkup, toHiragana } from "./furigana";
 import { isRomaji, kanaToRomaji, romajiToHiragana } from "./romaji";
 
 const PUNCT = /[\s、。・，．,.!?！？「」『』()（）［］[\]"'“”‘’…〜~]/g;
-
-/** Katakana → hiragana (ー and other marks are kept). */
-function toHiragana(s: string): string {
-  return s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
-}
 
 export function normalizeJa(s: string): string {
   return toHiragana(s.normalize("NFKC").toLowerCase()).replace(PUNCT, "");

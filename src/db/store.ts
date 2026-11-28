@@ -6,8 +6,8 @@ import {
   type Direction,
   type NoteType,
   type Prompt,
-  acceptedAnswers,
   activeDirections,
+  answerSpec,
   groupPrompts,
   splitDirection,
   isApplicable,
@@ -19,13 +19,18 @@ import {
   badReadings,
   bareBases,
   displayText,
-  fillReadings,
   hasMarkup,
+  isKana,
+  kanaKey,
+  mapSpans,
+  spanMarkup,
+  normalizeBars,
+  parseMarkup,
   plainText,
   rubySpans,
-  spanBases,
   unmarkedKanji,
   type RubySpan,
+  type Span,
 } from "../model/furigana";
 import { NoteIndex, lookupKeys, normJa } from "../model/match";
 import {
@@ -79,7 +84,7 @@ const DEFAULT_SETTINGS: Settings = { furigana_known_days: 7 };
 export interface FuriganaProblem {
   field: string;
   text: string;
-  status: "no_word" | "ambiguous" | "reading_not_kana";
+  status: "no_word" | "ambiguous" | "reading_not_kana" | "ambiguous_link" | "unknown_link";
   reason: string;
   candidates?: { note_id: string; kanji: string | null; kana: string | null; meaning: string | null }[];
 }
@@ -262,16 +267,22 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   // ---------- furigana ----------
 
   /**
-   * Resolve bare {漢字} spans in the text fields of `items` (front, back, notes, trap,
-   * extra.example / alt_backs / alt_fronts): exactly one word note with that kanji face → its
-   * reading is written in; none or several → kept bare and reported. Words added in the same
-   * call (`pending`) count too. Returns copies; nothing is guessed from partial matches.
+   * Resolve furigana spans in the text fields of `items` (front, back, notes, trap,
+   * extra.example / alt_backs / alt_fronts); full-width bars become |. Words added in the same
+   * call (`pending`) count as word notes too. Returns copies; problems are reported per item.
+   * - bare {漢字}: exactly one word note with that kanji face → its reading is written in;
+   *   none or several → kept bare and reported.
+   * - {行|い} whose base isn't itself a word's kanji: linked to the word it conjugates,
+   *   {行|い|行く}, when exactly one word's kanji is the base + kana (okurigana) and its kana
+   *   starts with the reading; several → reported (ambiguous_link), none → left alone.
+   * - explicit links {行|い|行く} to a kanji no word note has → reported (unknown_link).
    */
   private async resolveFurigana<T extends object>(
     items: readonly T[],
     pending: ReadonlyArray<{ kanji?: string | null; kana?: string | null }> = [],
   ): Promise<{ items: T[]; problems: FuriganaProblem[][] }> {
     type Loc = { obj: Record<string, unknown>; key: string; label: string };
+    type Cand = { note_id: string; kanji: string; kana: string | null; meaning: string | null };
     const copies = items.map((it) => {
       const c = { ...(it as Record<string, unknown>) };
       if (c.extra && typeof c.extra === "object") c.extra = { ...(c.extra as Record<string, unknown>) };
@@ -296,38 +307,49 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       return out;
     });
     const problems: FuriganaProblem[][] = copies.map(() => []);
-    const bases = new Set<string>();
-    locs.flat().forEach((l) => bareBases(l.obj[l.key] as string).forEach((b) => bases.add(b)));
-    const byKanji = new Map<
-      string,
-      { note_id: string; kanji: string | null; kana: string | null; meaning: string | null }[]
-    >();
-    if (bases.size) {
+    // Every span base and link: word notes whose kanji starts with one of them.
+    const keys = new Set<string>();
+    for (const l of locs.flat()) {
+      const text = normalizeBars(l.obj[l.key] as string);
+      l.obj[l.key] = text;
+      for (const x of parseMarkup(text)) if ("base" in x) keys.add(x.word ?? x.base);
+    }
+    const byKanji = new Map<string, Cand[]>();
+    const words: Cand[] = [];
+    const addWord = (w: Cand) => {
+      words.push(w);
+      byKanji.set(w.kanji, [...(byKanji.get(w.kanji) ?? []), w]);
+    };
+    if (keys.size) {
       const { results } = await this.db
         .prepare(
-          `SELECT id, kanji, kana, meaning FROM notes WHERE user_id = ? AND type = 'word' AND kanji IN (SELECT value FROM json_each(?))`,
+          `SELECT DISTINCT n.id, n.kanji, n.kana, n.meaning FROM notes n JOIN json_each(?) j ON substr(n.kanji, 1, length(j.value)) = j.value
+           WHERE n.user_id = ? AND n.type = 'word' AND n.kanji IS NOT NULL`,
         )
-        .bind(this.userId, JSON.stringify([...bases]))
-        .all<{ id: string; kanji: string; kana: string; meaning: string }>();
-      for (const r of results)
-        byKanji.set(r.kanji, [
-          ...(byKanji.get(r.kanji) ?? []),
-          { note_id: r.id, kanji: r.kanji, kana: r.kana, meaning: r.meaning },
-        ]);
+        .bind(JSON.stringify([...keys]), this.userId)
+        .all<{ id: string; kanji: string; kana: string | null; meaning: string | null }>();
+      for (const r of results) addWord({ note_id: r.id, kanji: r.kanji, kana: r.kana, meaning: r.meaning });
       for (const p of pending) {
         const k = cleanJa(p.kanji);
-        if (!k || !bases.has(k) || (byKanji.get(k) ?? []).some((x) => x.kana === cleanJa(p.kana))) continue;
-        byKanji.set(k, [
-          ...(byKanji.get(k) ?? []),
-          { note_id: "(added in this call)", kanji: k, kana: cleanJa(p.kana), meaning: null },
-        ]);
+        if (!k || ![...keys].some((b) => k.startsWith(b))) continue;
+        if ((byKanji.get(k) ?? []).some((x) => x.kana === cleanJa(p.kana))) continue;
+        addWord({ note_id: "(added in this call)", kanji: k, kana: cleanJa(p.kana), meaning: null });
       }
     }
     const readings = new Map<string, string>();
     for (const [k, list] of byKanji) if (list.length === 1 && list[0]!.kana) readings.set(k, list[0]!.kana);
+    /** Words a {base|reading} span conjugates: base + okurigana, kana starting with the reading. */
+    const linkCandidates = (base: string, reading: string) =>
+      words.filter((w) => {
+        const rest = w.kanji.slice(base.length);
+        return (
+          w.kanji.startsWith(base) && !!rest && isKana(rest) && !!w.kana && kanaKey(w.kana).startsWith(kanaKey(reading))
+        );
+      });
     locs.forEach((list, i) => {
       for (const l of list) {
         const text = l.obj[l.key] as string;
+        const segs = parseMarkup(text).filter((x) => "base" in x);
         for (const b of new Set(bareBases(text))) {
           if (readings.has(b)) continue;
           const cands = byKanji.get(b) ?? [];
@@ -356,7 +378,45 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
             reason: "the reading should be kana (stored as written)",
           });
         }
-        if (bareBases(text).length) l.obj[l.key] = fillReadings(text, readings);
+        // Word links: validate explicit ones, add the unambiguous ones.
+        const links = new Map<string, string>();
+        const reported = new Set<string>();
+        for (const x of segs) {
+          if (!("base" in x) || !x.reading) continue;
+          const markup = `{${x.base}|${x.reading}${x.word ? `|${x.word}` : ""}}`;
+          if (reported.has(markup)) continue;
+          if (x.word) {
+            if (byKanji.has(x.word)) continue;
+            reported.add(markup);
+            problems[i]!.push({
+              field: l.label,
+              text: markup,
+              status: "unknown_link",
+              reason: `no word note with kanji ${x.word} (kept as written)`,
+            });
+            continue;
+          }
+          if (byKanji.has(x.base)) continue;
+          const cands = linkCandidates(x.base, x.reading);
+          const kanji = [...new Set(cands.map((c) => c.kanji))];
+          if (kanji.length === 1) links.set(`${x.base}\t${x.reading}`, kanji[0]!);
+          else if (kanji.length > 1) {
+            reported.add(markup);
+            problems[i]!.push({
+              field: l.label,
+              text: markup,
+              status: "ambiguous_link",
+              reason: `several words fit; link it yourself, e.g. {${x.base}|${x.reading}|${kanji[0]}} (kept unlinked)`,
+              candidates: cands,
+            });
+          }
+        }
+        const fill = (x: Span): Span => {
+          const reading = x.reading ?? readings.get(x.base) ?? null;
+          const word = x.word ?? (reading ? links.get(`${x.base}\t${reading}`) : undefined);
+          return word ? { base: x.base, reading, word } : { base: x.base, reading };
+        };
+        if (segs.some((x) => "base" in x && spanMarkup(fill(x)) !== spanMarkup(x))) l.obj[l.key] = mapSpans(text, fill);
       }
     });
     return { items: copies as T[], problems };
@@ -364,30 +424,43 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /**
    * Furigana rendering for text fields: per field with markup, `display` (readings to show in
-   * brackets) and `ruby` spans. A reading is hidden once a word note with that kanji has a
-   * kanji>kana card in review with stability >= furigana_known_days.
+   * brackets) and `ruby` spans. A reading is hidden once its word note has a kanji>kana card in
+   * review with stability >= furigana_known_days: the linked word ({行|い|行く} → 行く; with
+   * several such notes, those whose kana starts with the reading), else a word whose kanji is
+   * the span's base.
    */
   private async furiganaRenderer(texts: Iterable<string | null | undefined>) {
-    const bases = new Set<string>();
-    for (const t of texts) if (t && hasMarkup(t)) spanBases(t).forEach((b) => bases.add(b));
-    const known = new Set<string>();
-    if (bases.size) {
+    const keys = new Set<string>();
+    for (const t of texts)
+      if (t && hasMarkup(t)) for (const x of parseMarkup(t)) if ("base" in x) keys.add(x.word ?? x.base);
+    const notes = new Map<string, { kana: string | null; known: number }[]>();
+    if (keys.size) {
       const settings = await this.getSettings();
       const { results } = await this.db
         .prepare(
-          `SELECT DISTINCT n.kanji FROM notes n JOIN cards c ON c.note_id = n.id AND c.direction = 'kanji>kana'
-           WHERE n.user_id = ? AND n.type = 'word' AND n.kanji IN (SELECT value FROM json_each(?)) AND c.state = 2 AND c.stability >= ?`,
+          `SELECT n.kanji, n.kana, MAX(CASE WHEN c.state = 2 AND c.stability >= ? THEN 1 ELSE 0 END) AS known
+           FROM notes n LEFT JOIN cards c ON c.note_id = n.id AND c.direction = 'kanji>kana'
+           WHERE n.user_id = ? AND n.type = 'word' AND n.kanji IN (SELECT value FROM json_each(?)) GROUP BY n.id`,
         )
-        .bind(this.userId, JSON.stringify([...bases]), settings.furigana_known_days)
-        .all<{ kanji: string }>();
-      results.forEach((r) => known.add(r.kanji));
+        .bind(settings.furigana_known_days, this.userId, JSON.stringify([...keys]))
+        .all<{ kanji: string; kana: string | null; known: number }>();
+      for (const r of results) notes.set(r.kanji, [...(notes.get(r.kanji) ?? []), r]);
     }
+    const known = (base: string, x: Span) => {
+      const list = notes.get(x.word ?? base) ?? [];
+      const reading = x.reading;
+      const fit =
+        x.word && reading && list.length > 1
+          ? list.filter((n) => n.kana && kanaKey(n.kana).startsWith(kanaKey(reading)))
+          : [];
+      return (fit.length ? fit : list).some((n) => n.known);
+    };
     return (fields: Record<string, string | null | undefined>) => {
       const display: Record<string, string> = {};
       const ruby: Record<string, RubySpan[]> = {};
       for (const [k, v] of Object.entries(fields)) {
         if (!v || !hasMarkup(v)) continue;
-        ruby[k] = rubySpans(v, (b) => known.has(b));
+        ruby[k] = rubySpans(v, known);
         display[k] = displayText(ruby[k]);
       }
       return Object.keys(display).length ? { display, ruby } : null;
@@ -1586,6 +1659,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         const [show, ask] = splitDirection(r.direction);
         const faces =
           r.type === "word" ? { kanji: r.kanji, kana: r.kana, meaning: r.meaning } : { front: r.front, back: r.back };
+        // Word faces: accept; front/back: expected {answer, answer_display, variants} (`answer` is the learner's).
+        const spec = answerSpec({ ...r, extra }, ask, show);
         return {
           card_id: r.card_id,
           note_id: r.note_id,
@@ -1595,7 +1670,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           shown: show,
           asked: ask,
           faces,
-          accept: acceptedAnswers({ ...r, extra }, ask, show),
+          ...("accept" in spec ? spec : { expected: spec }),
           trap: r.trap,
           notes: r.notes,
           ...(extra ? { extra } : {}),
