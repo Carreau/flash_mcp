@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./model/directions";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
-import type { NudgeInput } from "./db/core";
+import { type NudgeInput, compactSessionEnd } from "./db/core";
 import { FIELD_MAX, type Store, UserError } from "./db/store";
 
 // Length limits keep every value (and every set-based insert chunk) far below D1's limits.
@@ -166,7 +166,7 @@ const INSTRUCTIONS = `Japanese flashcards with spaced repetition (FSRS). You are
 5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
 Model: a word note has kanji?, kana, meaning and one card per direction (default kanji>kana, kanji>meaning, kana>meaning, meaning>kana; kana-only words: kana>meaning, meaning>kana; decks may set default_directions). Basic notes (sentences, grammar): front>back, optionally back>front. Decks are named exactly (case-sensitive) and created on first use: call list_decks and reuse names.
-Naming cards: reviews, nudges and seen take card_id or content ({kanji?, kana, direction}, {front}, {front_contains} / {back_contains}); an unknown word is created when meaning is given.
+Naming cards: reviews and nudges take card_id or content ({kanji?, kana, direction}, {front}, {front_contains} / {back_contains}); seen takes words (or plain strings). An unknown word is created when meaning is given.
 Voice lessons: you can't call tools while talking. Log each word asked (kanji/kana, direction, rating, rough time), words used or met, new words and failed sentences; send them in one session_end.
 Furigana: write {今日|きょう} over words the learner may not read yet, and {行|い|行く}きます to link a conjugated form to its word (see add_basic).
 Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
@@ -190,22 +190,78 @@ export function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unkn
   };
 }
 
-const nudgeItem = z.object({
-  card_id: z.string(),
-  action: z.enum(["later", "sooner", "due", "reset", "suspend", "unsuspend"]),
-  weight: z.number().min(0).max(1).optional().describe("later only (default 0.5)"),
-  due: z.string().optional().describe("due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'"),
-  reason: z.string().max(500).optional().describe("Short reason, kept in the nudge log"),
-});
+/** Content forms of a basic note, shared by reviews and nudges in every language. */
+export const basicContentFields = {
+  front_contains: z
+    .string()
+    .max(500)
+    .optional()
+    .describe(
+      "Basic note whose front contains this text (case, spaces and {…|…} markup ignored); only when exactly one note matches (deck narrows), else skipped as ambiguous with candidates",
+    ),
+  back_contains: z.string().max(500).optional().describe("Same on the back (with front_contains: both must match)"),
+};
 
-/** session_end fields for the teacher's own memory (every language). */
-export const lessonFields = {
+/** session_end output switches (every language). */
+export const sessionEndFlags = {
+  verbose: z
+    .boolean()
+    .optional()
+    .describe(
+      "Default false: compact result (summary, progress, problems, fuzzy/deck_mismatch matches, notes_created as faces + note_id, nudge_problems). true: also one block per review (card_id, reviewed_at, state, next_due, interval_days) and every add_words/add_basic/nudge entry",
+    ),
+  dry_run: z
+    .boolean()
+    .optional()
+    .describe(
+      "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and the nudges' cards. Validation errors still throw. Then send the same call without dry_run",
+    ),
+};
+
+/** session_end in every language: dry_run → the store's dry run; else compact unless verbose. */
+export async function runSessionEnd<I, R extends Parameters<typeof compactSessionEnd>[0], Dry>(
+  store: {
+    sessionEnd: (id: string, input: I) => Promise<R>;
+    sessionEndDryRun: (id: string, input: I) => Promise<Dry>;
+  },
+  id: string,
+  input: I,
+  flags: { verbose?: boolean; dry_run?: boolean },
+) {
+  if (flags.dry_run) return store.sessionEndDryRun(id, input);
+  const r = await store.sessionEnd(id, input);
+  return flags.verbose ? r : compactSessionEnd(r);
+}
+
+/**
+ * One nudge (nudge_cards and session_end.nudges): card_id, or the card named by content with the
+ * language's word fields (`content`) or a basic note's front / front_contains / back_contains.
+ */
+export function nudgeItem<C extends z.ZodRawShape>(content: C, direction: z.ZodType<string>) {
+  return z.object({
+    card_id: z.string().optional().describe("Exact card; otherwise name it by content"),
+    ...content,
+    front: z.string().max(FIELD_MAX).optional().describe("Basic note front"),
+    ...basicContentFields,
+    deck: short().optional().describe("Narrows content matching"),
+    direction: direction
+      .optional()
+      .describe("With content: the card to nudge; omitted → all of the note's active cards (unsuspend: all its cards)"),
+    action: z.enum(["later", "sooner", "due", "reset", "suspend", "unsuspend"]),
+    weight: z.number().min(0).max(1).optional().describe("later only (default 0.5)"),
+    due: z.string().optional().describe("due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'"),
+    reason: z.string().max(500).optional().describe("Short reason, kept in the nudge log"),
+  });
+}
+
+/** session_end fields for the teacher's own memory (every language); `nudge` is the language's nudgeItem. */
+export const lessonFields = <N extends z.ZodType>(nudge: N) => ({
   nudges: z
-    .array(nudgeItem)
+    .array(nudge)
     .max(200)
     .optional()
     .describe(
-      "Nudges applied in the same batch (like nudge_cards): words used well (later) or badly (sooner) in sentences or conversation. Skipped for cards rated in this call.",
+      "Nudges applied in the same batch (like nudge_cards; card_id or content): words used well (later) or badly (sooner) in sentences or conversation. Skipped for cards rated in this call; unknown or ambiguous ones are listed in nudge_problems.",
     ),
   lesson_note: z
     .string()
@@ -219,7 +275,7 @@ export const lessonFields = {
     .max(4000)
     .optional()
     .describe("What the next lesson should do (words or patterns to reinforce, what to introduce)."),
-};
+});
 export const RECENT_LESSONS_NOTE =
   "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
   "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. " +
@@ -321,6 +377,7 @@ export const PROGRESS_NOTE =
 export function registerNudgeTool(
   server: McpServer,
   store: { nudgeCards: (items: NudgeInput[], opts: { tz?: string }) => Promise<unknown> },
+  nudge: z.ZodType<NudgeInput>,
 ) {
   server.registerTool(
     "nudge_cards",
@@ -331,9 +388,10 @@ export function registerNudgeTool(
         "sooner: got it wrong in context; due now, no lapse, stability kept. due: set the due date (ISO or local 'YYYY-MM-DD HH:mm'). " +
         "reset: back to new (history kept). suspend / unsuspend: stop or resume asking the card. " +
         "later/sooner apply at most once per card per 24 h (else skipped). Each nudge is logged with its reason and shown in note_history. " +
-        "Returns before/after (state, due, stability_days, suspended) per card. Find card_ids with lookup or search_notes.",
+        "Name each card by card_id or by content (the word as in session_end reviews, or a basic note's front / front_contains / back_contains, with direction; without direction every active card of the note is nudged). " +
+        "Returns {nudges: one entry per card (index of the entry, card_id, direction, before/after: state, due, stability_days, suspended), problems: entries that matched no card and were skipped (unmatched, ambiguous with candidates, not_applicable, duplicate); the rest is applied}.",
       inputSchema: z.object({
-        cards: z.array(nudgeItem).min(1).max(200),
+        cards: z.array(nudge).min(1).max(200),
         tz: tzSchema(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -341,6 +399,14 @@ export function registerNudgeTool(
     wrap(async (a, tz) => store.nudgeCards(a.cards, { tz })),
   );
 }
+
+const jaNudge = nudgeItem(
+  {
+    kanji: short().nullish().describe("Word: with kana; omit for kana-only words"),
+    kana: short().optional().describe("Word: its reading"),
+  },
+  direction,
+);
 
 const wordFields = {
   kanji: short().nullish().describe("Omit for kana-only words"),
@@ -398,7 +464,7 @@ function registerTools(server: McpServer, store: Store): void {
       description:
         `${RECENT_LESSONS_NOTE} ` +
         "Open a study session (call once at the start of every lesson/quiz). Returns session_id (pass it to session_end), and per deck: due counts per direction " +
-        "(due reviews, new available, learning), cards rated again/hard since `since` (default: the latest end of any closed session, auto-closed ones included, else 7 days ago) with their latest rating, " +
+        "(due reviews, new available, learning), cards rated again/hard since `since` (default: the start of the last closed session, auto-closed ones included, so that lesson is covered; else 7 days ago) with their latest rating, " +
         "the struggling notes (lapses, again/hard since `since`, or fragile after 2+ reviews; up to 15, often fewer), reviews since grouped by source (chat/lesson/self/ui), and the first due prompts (like get_due). " +
         "Counts: decks[].due.due_reviews = available_now + held_back (cards held back for a few hours because a sibling direction was just reviewed). " +
         "server_version / tools_hash: compare with earlier calls in this conversation (see instructions). " +
@@ -448,7 +514,8 @@ function registerTools(server: McpServer, store: Store): void {
         "A review of a card waiting for grading grades it (reviewed_at/answer/source default to the waiting answer's). feedback is shown to the learner. " +
         "Retries: the exact same call again returns duplicate_request: true and writes nothing. A session already closed by session_end is refused (the error says when and what it saved) unless append: true, which adds this batch and skips reviews identical to ones already saved. " +
         `${furiganaNote} ` +
-        "Returns per review the rating applied, next due and interval_days (next due − reviewed_at), notes created, and problems.",
+        "Voice sessions: reviews without reviewed_at are spread evenly, in order, between the session's start and its end. " +
+        "Returns summary (counts per rating), progress, problems and notes created; verbose: true adds per review the rating applied, next due and interval_days (next due − reviewed_at; null for early). dry_run: true checks the batch without writing.",
       inputSchema: z.object({
         session_id: z.string(),
         reviews: z
@@ -463,6 +530,7 @@ function registerTools(server: McpServer, store: Store): void {
               kana: short().optional(),
               meaning: text().optional().describe("Needed to create an unknown word; also disambiguates homophones"),
               front: text().optional().describe("Basic note front (instead of kana)"),
+              ...basicContentFields,
               back: text().optional().describe("Needed to create an unknown basic note"),
               direction: direction
                 .optional()
@@ -498,7 +566,7 @@ function registerTools(server: McpServer, store: Store): void {
           .describe("Default deck for created notes (else the session's single deck, else your only deck)"),
         on_conflict: onConflict,
         source: source.optional().describe("Default source for all reviews"),
-        ...lessonFields,
+        ...lessonFields(jaNudge),
         append: z
           .boolean()
           .optional()
@@ -519,11 +587,14 @@ function registerTools(server: McpServer, store: Store): void {
           .max(300)
           .optional()
           .describe(`${SEEN_NOTE} A plain string is kana, or kanji when it has kanji (matched on kanji alone).`),
+        ...sessionEndFlags,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
-    wrap(async ({ session_id, ...a }, tz) => store.sessionEnd(session_id, { ...a, tz } as never)),
+    wrap(async ({ session_id, verbose, dry_run, ...a }, tz) =>
+      runSessionEnd(store, session_id, { ...a, tz } as never, { verbose, dry_run }),
+    ),
   );
 
   server.registerTool(
@@ -649,7 +720,7 @@ function registerTools(server: McpServer, store: Store): void {
     "lookup",
     {
       description:
-        "Check which words already exist (up to 500 per call; one call for a whole lesson's vocabulary). Per word: found, note_id, meaning, trap, and each card's direction, state, last rating, next due, lapses, suspended. " +
+        "Check which words already exist (up to 500 per call; one call for a whole lesson's vocabulary). Per word: found, note_id, kanji, kana, deck, directions (active cards), trap; verbose: true gives meaning and each card's direction, state, last rating, next due, lapses, suspended instead. " +
         "Matching: kanji+kana exact; kana alone matches the kana-only note or the single note with that kana, otherwise 'ambiguous' with candidates. " +
         "Matching is global: deck only prefers that deck and flags deck_mismatch when the word is found elsewhere; deck_only: true restricts matching to the deck.",
       inputSchema: z.object({
@@ -659,6 +730,7 @@ function registerTools(server: McpServer, store: Store): void {
           .array(z.object({ kanji: short().nullish(), kana: short() }))
           .min(1)
           .max(500),
+        verbose: z.boolean().optional().describe("Per-card schedules (default false: active directions only)"),
         tz: tzSchema(),
       }),
       annotations: ro,
@@ -907,7 +979,7 @@ function registerTools(server: McpServer, store: Store): void {
     wrap(async (a, tz) => store.setSchedule(a.cards as never, { tz })),
   );
 
-  registerNudgeTool(server, store);
+  registerNudgeTool(server, store, jaNudge);
   registerLessonHistoryTool(server, store);
   registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);

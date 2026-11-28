@@ -111,12 +111,19 @@ describe("session_end", () => {
     expect(row!.ended_at).toBe(now);
     expect(JSON.parse(row!.summary)).toMatchObject({ reviews_applied: 6, notes_created: 2, problems: 2 });
 
-    // Ending twice is refused; the next session starts from this end.
+    // Ending twice is refused; the next session starts from this lesson's start, so the voice
+    // lesson's reviews (spread over the lesson, i.e. before its end) are in struggled_since.
     await expect(store.sessionEnd(s.session_id, { reviews: [] })).rejects.toThrow(/already ended/);
+    const started = await env.DB.prepare(`SELECT started_at FROM study_sessions WHERE id = ?`)
+      .bind(s.session_id)
+      .first<{ started_at: number }>();
     now += DAY;
-    const s2 = await store.sessionStart({ include_due: false });
-    expect(s2).toMatchObject({ since: new Date(row!.ended_at).toISOString(), since_source: "last_session_end" });
-    const jp = s2.decks.find((d) => d.deck === "JP")!;
+    const s3 = await store.sessionStart({ include_due: false });
+    expect(s3).toMatchObject({
+      since: new Date(started!.started_at).toISOString(),
+      since_source: "last_session_start",
+    });
+    const jp = s3.decks.find((d) => d.deck === "JP")!;
     expect(jp.struggled_since.map((x) => [x.kana, x.direction]).sort()).toEqual(
       [
         ["かみ", "kanji>meaning"],
@@ -275,7 +282,7 @@ describe("lookup", () => {
     await store.bulkImport({ deck: "Big", rows: words.slice(0, 150) });
     const { db, c } = counting(env.DB);
     const s = new Store(db, store.userId, clock);
-    const res = await s.lookup({ words: words.map(({ kanji, kana }) => ({ kanji, kana })) });
+    const res = await s.lookup({ verbose: true, words: words.map(({ kanji, kana }) => ({ kanji, kana })) });
     expect(c.prepared).toBeLessThanOrEqual(2);
     expect(res.found).toBe(150);
     expect(res.words[0]).toMatchObject({ found: true, kanji: "字0", meaning: "m0", cards: expect.any(Array) });
@@ -292,6 +299,7 @@ describe("lookup", () => {
     const n = (await store.searchNotes({ query: "paper" }))[0]!;
     await store.rate([{ card_id: n.cards[0]!.card_id, rating: "hard" }]);
     const res = await store.lookup({
+      verbose: true,
       words: [{ kanji: "紙", kana: "かみ" }, { kana: "かみ" }, { kana: "カメラ" }, { kana: " ｶﾒﾗ " }],
     });
     expect(res.words[0]!.cards!.find((c) => c.direction === n.cards[0]!.direction)!.last_rating).toBe("hard");
@@ -325,7 +333,7 @@ describe("bulk_import", () => {
         store.userId,
       ),
     ).toBe(1500);
-    const one = (await store.lookup({ words: [{ kanji: "字1", kana: "よみ1" }] })).words[0]!;
+    const one = (await store.lookup({ verbose: true, words: [{ kanji: "字1", kana: "よみ1" }] })).words[0]!;
     expect(one).toMatchObject({ deck: "Odd", meaning: "meaning, 1" });
 
     // Re-import: duplicates skipped, or updated with on_conflict update.
@@ -693,7 +701,7 @@ describe("unclosed sessions", () => {
       .bind(id)
       .first<{ ended_at: number | null; closed_by: string | null }>();
 
-  it("auto-closes sessions older than 12h at their last review, lists younger ones, since uses the latest end", async () => {
+  it("auto-closes sessions older than 12h at their last review, lists younger ones, since starts at the last closed session's start", async () => {
     const [w] = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]);
     const card = (await store.getNote(w!.note_id)).cards[0]!.card_id;
     const old = await store.sessionStart({ include_due: false });
@@ -715,8 +723,8 @@ describe("unclosed sessions", () => {
     expect(s.open_sessions).toEqual([
       { session_id: young.session_id, started_at: iso(now - 8 * HOUR), age_hours: 8, kind: "text" },
     ]);
-    expect(s.since).toBe(iso(reviewedAt)); // latest ended_at among closed sessions
-    expect(s.since_source).toBe("last_session_end");
+    expect(s.since).toBe(iso(reviewedAt - HOUR)); // start of the closed session that ended last (old, tie with empty)
+    expect(s.since_source).toBe("last_session_start");
   });
 
   it("accepts session_end on an auto-closed session once, still rejects a second", async () => {

@@ -253,8 +253,10 @@ describe("oauth + mcp end to end", () => {
       ],
       deck: "Japanese",
     });
-    expect(end.data.notes_created).toHaveLength(1);
-    expect(end.data.reviews[0].reviewed_at).toBe("2020-01-01T09:00:00.000Z");
+    // Compact by default: counts and created notes, no per-review blocks.
+    expect(end.data.notes_created).toEqual([{ note_id: expect.any(String), kanji: "猫", kana: "ねこ" }]);
+    expect(end.data.reviews).toBeUndefined();
+    expect(end.data.summary).toMatchObject({ reviews_applied: 1, ratings: { again: 1 } });
     const noConfirm = await tool("delete_note", { note_ids: [end.data.notes_created[0].note_id], confirm: false });
     expect(noConfirm.isError).toBe(true);
     // Length limits are enforced by the schema.
@@ -345,6 +347,7 @@ describe("oauth + mcp end to end", () => {
     expect(start.due.items[0].faces).toEqual({ de: "der Kuchen", meaning: "cake" });
     const end = await deTool("session_end", {
       session_id: start.session_id,
+      verbose: true,
       reviews: [{ lemma: "Kuchen", direction: "meaning>de", rating: "hard", parts: { article: false } }],
     });
     expect(end.reviews[0]).toMatchObject({ lemma: "Kuchen", parts: { article: false } });
@@ -375,6 +378,7 @@ describe("oauth + mcp end to end", () => {
     expect(start.due.items[0].faces).toEqual({ en: "go", meaning: "aller" });
     const end = await enTool("session_end", {
       session_id: start.session_id,
+      verbose: true,
       reviews: [{ word: "go", direction: "meaning>en", rating: "hard", parts: { past: true, participle: false } }],
     });
     expect(end.reviews[0]).toMatchObject({ word: "go", parts: { participle: false } });

@@ -7,7 +7,11 @@ import {
   DEFAULT_TZ,
   SERVER_DATE,
   RECENT_LESSONS_NOTE,
+  basicContentFields,
   lessonFields,
+  nudgeItem,
+  runSessionEnd,
+  sessionEndFlags,
   hashToolDefs,
   listToolDefs,
   registerLessonHistoryTool,
@@ -64,6 +68,10 @@ const trap = text()
   .nullish()
   .describe("Short pitfall shown AFTER the answer, e.g. 'actually = en fait, pas actuellement'");
 const feedback = text().nullish().describe("Short feedback for the learner on this answer");
+const enNudge = nudgeItem(
+  { word: short().optional().describe("Word, matched like a session_end review"), pos },
+  direction,
+);
 const reviewFlags = {
   verified: z.boolean().optional().describe("false = judged correct but couldn't be checked. Default true"),
   early: z
@@ -126,7 +134,7 @@ const INSTRUCTIONS = `English flashcards with spaced repetition (FSRS). The lear
 5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
 Model: word notes: word (base form), pos, ipa, verb_forms ("went, gone"), particle, variants, meaning (French); directions en>meaning and meaning>en. Identity = word + pos (record noun ≠ record verb). word also takes raw text ("go, went, gone", "give up (phrasal)"). Expressions: pos "phrase". Sentences: basic notes, English front → French back. Decks are named exactly and created on first use: call list_decks and reuse names.
-Naming cards: reviews, nudges and seen take card_id or content ({word, pos?, direction}, {front}, {front_contains} / {back_contains}); an unknown word is created when meaning is given.
+Naming cards: reviews and nudges take card_id or content ({word, pos?, direction}, {front}, {front_contains} / {back_contains}); seen takes words (or plain strings). An unknown word is created when meaning is given.
 Voice lessons: you can't call tools while talking. Log each word asked (word, direction, rating, rough time, parts), words used or met, new words and failed sentences; send them in one session_end.
 Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
 Only delete notes when the learner explicitly asks. Details are in each tool's description.`;
@@ -175,7 +183,9 @@ function registerTools(server: McpServer, store: StoreEn): void {
         "Close a study session and write everything in ONE atomic batch: add_words/add_basic, then reviews, then the end time. " +
         "A review names its card by card_id or by content: word {word, pos?, direction, rating, parts?} (case, a leading 'to' and UK/US spelling ignored; pos/deck/meaning narrow; no exact match → same sound, flagged fuzzy) or basic {front, direction?}. " +
         "Unknown words are created when meaning is given, unknown basic notes when back is given. Ambiguous/unmatched entries are skipped and listed in problems. " +
-        "The exact same call again returns duplicate_request; a closed session is refused unless append: true.",
+        "The exact same call again returns duplicate_request; a closed session is refused unless append: true. " +
+        "Voice sessions: reviews without reviewed_at are spread evenly, in order, between the session's start and its end. " +
+        "Returns summary, progress, problems, fuzzy, notes created; verbose: true adds per review next due and interval_days (null for early). dry_run: true checks the batch without writing.",
       inputSchema: z.object({
         session_id: z.string(),
         reviews: z
@@ -188,6 +198,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
               verb_forms: short().nullish().describe("Only used when the word is created"),
               meaning: text().optional().describe("French; creates an unknown word; disambiguates"),
               front: text().optional().describe("Basic note front (instead of word)"),
+              ...basicContentFields,
               back: text().optional().describe("Creates an unknown basic note"),
               direction: direction.optional().describe("Required for words; basic defaults to front>back"),
               rating,
@@ -217,7 +228,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
           .describe("Default deck for created notes (else the session's single deck, else your only deck)"),
         on_conflict: onConflict,
         source: source.optional(),
-        ...lessonFields,
+        ...lessonFields(enNudge),
         append: z.boolean().optional(),
         seen: z
           .array(
@@ -235,11 +246,14 @@ function registerTools(server: McpServer, store: StoreEn): void {
           .max(300)
           .optional()
           .describe(`${SEEN_NOTE} A plain string is the word.`),
+        ...sessionEndFlags,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
-    wrap(async ({ session_id, ...a }, tz) => store.sessionEnd(session_id, { ...a, tz })),
+    wrap(async ({ session_id, verbose, dry_run, ...a }, tz) =>
+      runSessionEnd(store, session_id, { ...a, tz }, { verbose, dry_run }),
+    ),
   );
 
   server.registerTool(
@@ -359,7 +373,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
     {
       description:
         "Check which words exist (up to 500). Match on the folded word (case, leading 'to', UK/US spelling, stored variants); pos ('record (n.)' works too) and meaning narrow; no exact match → same sound returned with fuzzy: true. " +
-        "Per word: found, note_id, pos, meaning, ipa, verb_forms, trap, cards (direction, state, last rating, next due, lapses). Several hits → ambiguous with candidates.",
+        "Per word: found, note_id, word, pos, deck, directions (active cards), trap; verbose: true gives meaning, ipa, verb_forms and cards (direction, state, last rating, next due, lapses) instead. Several hits → ambiguous with candidates.",
       inputSchema: z.object({
         deck: short().optional(),
         deck_only: z.boolean().optional(),
@@ -367,6 +381,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
           .array(z.object({ word: short(), pos, meaning: text().nullish() }))
           .min(1)
           .max(500),
+        verbose: z.boolean().optional().describe("Per-card schedules (default false: active directions only)"),
         tz: tzSchema(),
       }),
       annotations: ro,
@@ -566,7 +581,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
     wrap(async (a, tz) => store.setSchedule(a.cards as never, { tz })),
   );
 
-  registerNudgeTool(server, store);
+  registerNudgeTool(server, store, enNudge);
   registerLessonHistoryTool(server, store);
   registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);

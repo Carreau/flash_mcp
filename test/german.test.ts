@@ -212,7 +212,7 @@ describe("German review", () => {
     );
     // `since` is per language: Japanese still defaults to 7 days.
     expect((await ja.sessionStart({ include_due: false })).since_source).toBe("default_7_days");
-    expect((await de.sessionStart({ include_due: false })).since_source).toBe("last_session_end");
+    expect((await de.sessionStart({ include_due: false })).since_source).toBe("last_session_start");
   });
 
   it("rate accepts parts; update_note re-keys the word", async () => {
@@ -340,6 +340,7 @@ describe("German lookup and updates (follow-up 2026-11-22)", () => {
       { lemma: "sein", pos: "possessive", meaning: "his" },
     ]);
     const r = (await de.lookup({
+      verbose: true,
       words: [
         { lemma: "morgen" },
         { lemma: "Morgen" },

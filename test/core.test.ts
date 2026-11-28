@@ -175,7 +175,7 @@ describe("store core on another language's tables", () => {
     });
     await expect(store.end(s.sessionId, cards["meaning>word"])).rejects.toThrow(UserError);
     const next = await store.start();
-    expect(next.sinceSource).toBe("last_session_end");
+    expect(next.sinceSource).toBe("last_session_start");
     const [deck] = await store.overview(next.since - HOUR);
     expect(deck!.struggled_since).toEqual([
       expect.objectContaining({ word: "Katze", meaning: "cat", direction: "word>meaning", again: 1 }),

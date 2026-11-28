@@ -123,8 +123,11 @@ describe("English decks and words", () => {
     await de.addWords("Vocabulary", [{ lemma: "Gift", article: "das", meaning: "poison" }]);
     expect(await count(`SELECT COUNT(*) AS n FROM en_notes WHERE user_id = ?`, userId)).toBe(1);
     expect(await count(`SELECT COUNT(*) AS n FROM de_notes WHERE user_id = ?`, userId)).toBe(1);
-    expect((await en.lookup({ words: [{ word: "gift" }] })).words[0]).toMatchObject({ found: true, meaning: "cadeau" });
-    expect((await de.lookup({ words: [{ lemma: "Gift" }] })).words[0]).toMatchObject({
+    expect((await en.lookup({ verbose: true, words: [{ word: "gift" }] })).words[0]).toMatchObject({
+      found: true,
+      meaning: "cadeau",
+    });
+    expect((await de.lookup({ verbose: true, words: [{ lemma: "Gift" }] })).words[0]).toMatchObject({
       found: true,
       meaning: "poison",
     });
@@ -262,7 +265,7 @@ describe("English review", () => {
     await expect(en.sessionEnd(sd.session_id, {})).rejects.toThrow(/No study session/);
     now += HOUR;
     await en.sessionEnd(se.session_id, {});
-    expect((await en.sessionStart({ include_due: false })).since_source).toBe("last_session_end");
+    expect((await en.sessionStart({ include_due: false })).since_source).toBe("last_session_start");
     expect((await de.sessionStart({ include_due: false })).since_source).toBe("default_7_days");
   });
 
