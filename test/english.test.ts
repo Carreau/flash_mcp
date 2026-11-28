@@ -283,6 +283,6 @@ describe("English connector instructions", async () => {
     for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /Japanese/, /German/, /lemma/])
       expect(INSTRUCTIONS_EN).not.toMatch(bad);
     expect(INSTRUCTIONS_EN).toMatch(/French/);
-    expect(INSTRUCTIONS_EN.length).toBeLessThan(5500);
+    expect(INSTRUCTIONS_EN.length).toBeLessThan(3300);
   });
 });

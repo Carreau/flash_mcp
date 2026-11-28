@@ -6,7 +6,6 @@ import { GERMAN_RULES } from "./lang/de";
 import {
   DEFAULT_TZ,
   SERVER_DATE,
-  NUDGE_NOTE,
   RECENT_LESSONS_NOTE,
   lessonFields,
   hashToolDefs,
@@ -121,32 +120,18 @@ const noteEdit = {
   remove_tags: tags().optional(),
 };
 
-const INSTRUCTIONS = `Personal flashcards with spaced repetition (FSRS) for German. You are usually acting as the learner's German teacher.
+const INSTRUCTIONS = `German flashcards with spaced repetition (FSRS). You are the learner's German teacher. Essential rules:
+1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" and "fuzzy" (matched by sound only) in every result.
+2. Show only the prompt's "show" face; reveal the answer, after_answer (full form, trap, notes, example) only AFTER the learner answered.
+3. Rate honestly: again = not recalled, hard = with effort or a wrong article / plural, good = recalled, easy = instant. Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+4. Nouns: article and plural matter (right word, wrong article = hard). meaning>de prompts carry parts (article, word, plural): send them with the rating, e.g. {article: false}. ae/oe/ue/ss, capitals, spaces and hyphens are never graded; voice transcripts are judged by sound.
+5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
-Decks are referenced by exact, case-sensitive name and created on first use: call list_decks first and reuse names.
-
-Model: a note is what you learn; each note has one card per direction, each with its own schedule.
-- word notes: lemma (no article), article (der/die/das for nouns), plural ("die Schlüssel"; "–" = none), pos, verb_forms, separable ("auf|stehen"), meaning (English). Directions: de>meaning (recognition) and meaning>de (production), both by default; a deck's default_directions may be recognition only (update_deck). Identity = article + lemma for nouns (der See and die See are two notes); without an article, lemma with its capitalization plus pos (morgen adverb ≠ der Morgen; sein verb ≠ sein possessive). Plural-only nouns: plural_only: true (die Ferien (pl.)). lemma also takes raw teacher text ("der Kuchen, die Kuchen", "der Tisch, -e"); read warnings in the result.
-- Fixed phrases (zu Hause, morgen früh): word notes with pos "phrase". Lesson sentences: basic notes, German front → English back, accept for other good translations.
-
-Session workflow (one call at the start, one at the end):
-1. session_start(decks?, kind) → session_id, due counts, struggled_since, hardest notes, first due prompts. Plan the lesson from it.
-2. Quiz. Text: show the prompt's "show" face, ask the "ask" faces, judge each against "accept" (and "parts" for nouns). Voice: you can't call tools while talking; log each word asked (lemma, article, direction, rating, approximate time, parts) and new words / failed sentences.
-3. session_end(session_id, reviews[], add_words?, add_basic?) → ONE atomic batch. Reviews may name the card by content: {lemma, article?, direction, rating, parts?} or {front}; unknown words are created when meaning is given. Read "problems" (skipped: ambiguous/unmatched; fix with card_id and rate) and "fuzzy" reviews (matched by sound only: check it was the intended word).
-
-Grading:
-${GERMAN_RULES}
-meaning>de noun prompts carry parts (article, word, plural) with their accept lists: send parts with the rating, e.g. {article: false} for "die Schlüssel". ae/oe/ue/ss, capitals, spaces and hyphens are never graded; mention the right spelling in one line.
-Rate honestly: again = not recalled, hard = recalled with effort or a wrong article/plural, good = recalled, easy = instant.
-After the answer (never with the prompt): after_answer.full, trap, notes, example.
-Volunteered answers to cards that weren't asked: leave out or send with early: true.
-Counts: due_reviews = available now + held_back (a sibling direction was reviewed in the last hours). Don't say cards are missing when they're only held back.
-
-Times: ISO UTC plus "<field>_local" in the learner's zone (tz, default ${DEFAULT_TZ}). reviewed_at: ISO with offset or local "YYYY-MM-DD HH:mm"; past times are fine (history is replayed).
-Versions: session_start returns server_version and tools_hash; if they changed during the conversation, ask the user to reconnect the connector.
-Grade later: answers typed in the phone UI with "Grade later" are listed by get_pending_grading; grade with rate (card_id, rating, feedback?).
-${NUDGE_NOTE}
-Editing: add_words on_conflict update/merge; update_note(s) merge tags; bulk_import for lists (schedule goes to the de>meaning card, meaning>de starts new); lookup checks which words exist. Only delete notes when the learner explicitly asks.`;
+Model: word notes: lemma (no article), article, plural ("die Schlüssel"; "–" none), pos, verb_forms, separable ("auf|stehen"), meaning (English); directions de>meaning and meaning>de. Identity = article + lemma for nouns (der See ≠ die See), else lemma + pos. lemma also takes raw text ("der Tisch, -e"). Phrases: pos "phrase". Sentences: basic notes, German front → English back. Decks are named exactly and created on first use: call list_decks and reuse names.
+Naming cards: reviews, nudges and seen take card_id or content ({lemma, article?, direction}, {front}, {front_contains} / {back_contains}); an unknown word is created when meaning is given.
+Voice lessons: you can't call tools while talking. Log each word asked (lemma, article, direction, rating, rough time, parts), words used or met, new words and failed sentences; send them in one session_end.
+Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
+Only delete notes when the learner explicitly asks. Details are in each tool's description.`;
 
 function registerTools(server: McpServer, store: StoreDe): void {
   const ro = { readOnlyHint: true, openWorldHint: false };
@@ -480,6 +465,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
     "get_due",
     {
       description:
+        `Grading: ${GERMAN_RULES} ` +
         "Due cards grouped per note into prompts: show the `show` face (de = 'der Schlüssel', meaning, front, back), ask the `ask` faces, grade each card_id. " +
         "meaning>de noun asks carry parts (article, word, plural) with accept lists. after_answer {full, trap, notes, example?, feedback?}: only AFTER the answer. " +
         "Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews.",
@@ -506,6 +492,7 @@ function registerTools(server: McpServer, store: StoreDe): void {
     "rate",
     {
       description:
+        `Grading: ${GERMAN_RULES} ` +
         "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: noun part results. interval_days = next due − reviewed_at.",
       inputSchema: z.object({
         reviews: z

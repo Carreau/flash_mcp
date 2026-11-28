@@ -236,7 +236,7 @@ describe("German connector instructions", async () => {
     for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/, /Japanese/])
       expect(INSTRUCTIONS_DE).not.toMatch(bad);
     expect(INSTRUCTIONS_DE).toMatch(/article/);
-    expect(INSTRUCTIONS_DE.length).toBeLessThan(5000);
+    expect(INSTRUCTIONS_DE.length).toBeLessThan(3300);
   });
 });
 

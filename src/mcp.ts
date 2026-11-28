@@ -31,8 +31,10 @@ const onConflict = z
       "The schedule is always kept.",
   );
 const furiganaNote =
-  "Furigana: write {今日|きょう} in front/back/notes/trap/extra.example; {漢字} alone takes the reading of the single word note written 漢字 (else kept bare and listed in furigana_problems). " +
-  "Link a conjugated form to its word note with {行|い|行く}きます (dictionary form; added automatically when unambiguous, write it for irregular verbs: {来|き|来る}ます); ｜ works as well as |.";
+  "Furigana: write {今日|きょう} (base|reading) in front/back/notes/trap/extra.example over words the learner may not read yet; readings change inside compounds (今日 きょう, 日 ひ/にち), so give them explicitly. " +
+  "{漢字} alone takes the reading of the single word note written 漢字 (else kept bare and listed in furigana_problems). " +
+  "A conjugated form links to its word note with a third part, {行|い|行く}きます (dictionary form), so its reading is hidden once that word is known; unambiguous links are added automatically, irregular ones ({来|き|来る}ます) you write. " +
+  "Mark every kanji word of a Japanese answer, or the learner must type it in kanji (unmarked_kanji lists them; fix with update_note).";
 export const scheduleSchema = z
   .object({
     state: z.enum(["new", "learning", "review", "relearning"]).optional().describe("Default review"),
@@ -156,47 +158,19 @@ export const DEFAULT_TZ = (() => {
   return t && isValidTz(t) ? t : FALLBACK_TZ;
 })();
 
-/** Teacher guidance on nudges, shared by every language's instructions. */
-export const NUDGE_NOTE =
-  "Nudges: when the learner works with a word outside its card (a sentence you asked for, a mistake in conversation), change that word's cards with nudge_cards instead of rating them: later (used well; part of a good review, weight 0..1, default 0.5), sooner (got it wrong; due now, no lapse), due (set a date), reset (back to new), suspend / unsuspend. Give a short reason. later/sooner count once per card per day. Exact FSRS numbers: set_schedule.";
+const INSTRUCTIONS = `Japanese flashcards with spaced repetition (FSRS). You are the learner's Japanese teacher. Essential rules:
+1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" in every result.
+2. Show only the prompt's "show" face; reveal the answer, trap and notes only AFTER the learner answered.
+3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant. Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+4. Kana faces: only the reading matters; romaji and IME kanji are correct (verified: false when the reading couldn't be checked). Sentences: each {漢字|かな} segment of the answer may be typed in kanji or kana.
+5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
-const INSTRUCTIONS = `Personal flashcards with spaced repetition (FSRS), built for Japanese. You are usually acting as the learner's Japanese teacher.
-
-Decks are referenced by exact, case-sensitive name and are created automatically on first use, so call list_decks first and reuse existing names.
-
-Model: a *note* is what you learn; each note has one *card* per direction, each with its own schedule.
-- word notes have up to three faces: kanji, kana, meaning. Directions: ${WORD_DIRECTIONS.join(", ")}.
-  Defaults: kanji>kana (reading), kanji>meaning, kana>meaning, meaning>kana (production).
-  A word without kanji only gets kana>meaning and meaning>kana.
-  Each deck has default_directions for NEW notes (e.g. a kanji-reading deck with only kanji>kana + kanji>meaning); change them with update_deck.
-- basic notes (sentences, grammar, anything else): front>back, optionally back>front.
-
-Session workflow (one call at the start, one at the end):
-1. session_start(decks?, kind) → session_id, per-deck due counts, what went wrong since last time (struggled_since), hardest notes, and the first due prompts. Use it to plan the lesson.
-2. Quiz.
-   - Text session: use the due prompts (or get_due) and quiz live. Show the prompt face ("show"), ask the "ask" faces, judge each part separately against "accept". Rate as you go with rate, or collect ratings for session_end.
-   - Voice lesson: you cannot call tools while talking. Keep a log of every word asked: kanji/kana, direction, rating, approximate time, and new words / failed sentences.
-3. session_end(session_id, reviews[], add_words?, add_basic?) → writes everything in ONE atomic batch. Reviews may name the card by content ({kanji?, kana, direction, rating} or {front}) instead of card_id; unknown words are created when you give meaning. Read "problems" in the result: ambiguous or unmatched entries were skipped, fix them with card_id or kanji and rate them via rate.
-
-Prompts: get_due ask_mode "grouped" (default) asks all faces at once; "same_script" never mixes a Japanese answer with a meaning answer (best when the learner answers on a phone); "single" asks one card at a time. With same_script/single, several prompts may share the same shown face: ask them back-to-back. Reverse directions are held back for sibling_gap_hours so answers don't leak.
-After the answer (never with the prompt): show the item's after_answer.trap and after_answer.notes (the trap is the specific pitfall to remember).
-Kana faces: only the reading matters. Answers in romaji (neko) or kanji produced by IME completion are acceptable: rate them as correct and mention it briefly. Each ask entry lists "accept"; "accept_with_warning" (e.g. the shown kanji itself, for kanji>kana, which the IME produces from the typed reading) is also correct, but the reading couldn't be verified: rate it as correct and say so in one short sentence.
-Rate honestly: again = not recalled, hard = recalled with effort, good = recalled, easy = instant.
-Unverifiable readings: when a kanji>kana answer is the shown kanji itself (accept_with_warning) or a different kanji with the same reading produced by IME (e.g. 見ず for 水), count it as correct but send verified: false with the rating.
-Volunteered answers: when the learner also answers faces whose cards weren't asked (or aren't due), either leave them out or send them with early: true (preferred: kept in history, schedule unchanged). Never rate them as normal reviews.
-Counts: due_reviews = available now + held_back (held back for a few hours after a sibling direction was reviewed). held_back.cards lists only held-back due REVIEWS (with "until"); held-back new cards are just a count (held_back.new_cards). Don't tell the learner cards are missing when they are only held back.
-
-Times: every timestamp is ISO UTC plus a "<field>_local" version in the learner's time zone (tz parameter, default ${DEFAULT_TZ}). reviewed_at accepts ISO with offset (2026-11-20T15:04+01:00) or local "YYYY-MM-DD HH:mm" read in tz. Past times are fine (lesson ratings entered later replay the history).
-
-Versions: session_start returns server_version and tools_hash. If server_version/tools_hash differs from the one seen earlier in this conversation or in your notes, the tool schemas changed: ask the user to reconnect the connector (Settings → Connectors) so the new fields become available. Same if a tool these instructions mention seems missing.
-Unclosed sessions: session_start auto-closes the learner's sessions open for over 12 h and lists younger ones as open_sessions; close or ignore them. "since" starts at the latest end of any closed session.
-
-Grade later: the learner can type an answer in the phone UI and press "Grade later" (free answers: sentences, "Say in Japanese" builds). That card is then neither asked nor counted as due until graded. session_start returns pending_grading per deck; get_pending_grading lists them (faces, accept, trap, notes, the learner's answer, answered_at). Grade each with rate (or session_end): card_id + rating; reviewed_at, answer and source default to the waiting answer's, so you can omit them. Add "feedback" (a short correction or encouragement, e.g. the natural sentence) whenever useful: the learner sees it in the UI.
-${NUDGE_NOTE}
-
-Furigana: in front, back, notes, trap and extra.example write {今日|きょう} (base|reading) over words the learner may not read yet. {漢字} without a reading takes the reading of the one word note whose kanji face is exactly that text; none or several → kept bare and returned in furigana_problems (then write the reading yourself). Readings change inside compounds (今日 きょう, 日 ひ/にち), so prefer explicit readings. A conjugated word links to its word note with a third part, {行|い|行く}きます (dictionary form), so its reading fades with that word; unambiguous ones are linked automatically, irregular ones (来ます → {来|き|来る}) you link yourself. Prompts return the raw text (with markup) plus display (readings in brackets, only those still needed: a reading is hidden once the word's kanji>kana card is in review with stability ≥ the learner's furigana_known_days setting) and ruby spans {text, reading, show}. Show the asked face (e.g. the Japanese model answer of a production card) only AFTER the learner answered. Sentence asks (front/back) carry answer (with markup), answer_display and variants (other correct answers) instead of accept. Typed answers are checked span by span: each marked word may be typed in kanji or in kana, in any mix. So mark every kanji word of a Japanese answer ({寿司|すし}), or the learner must type it in kanji; add_basic lists unmarked kanji in unmarked_kanji (fix with update_note).
-
-Editing: add_words with on_conflict "update" upserts, "merge" adds directions to an existing note (a kana-only word merges into the note with that kana, e.g. in another deck: no need to call lookup first); update_note / update_notes merge tags (replace_tags to replace, remove_tags to remove); bulk_import for large lists; lookup to check which words already exist (matching is global; deck only flags deck_mismatch unless deck_only: true). Imported cards: bulk_import rows (or set_schedule for existing cards) take a schedule from the other tool so they keep their interval. Only delete notes when the learner explicitly asks.`;
+Model: a word note has kanji?, kana, meaning and one card per direction (default kanji>kana, kanji>meaning, kana>meaning, meaning>kana; kana-only words: kana>meaning, meaning>kana; decks may set default_directions). Basic notes (sentences, grammar): front>back, optionally back>front. Decks are named exactly (case-sensitive) and created on first use: call list_decks and reuse names.
+Naming cards: reviews, nudges and seen take card_id or content ({kanji?, kana, direction}, {front}, {front_contains} / {back_contains}); an unknown word is created when meaning is given.
+Voice lessons: you can't call tools while talking. Log each word asked (kanji/kana, direction, rating, rough time), words used or met, new words and failed sentences; send them in one session_end.
+Furigana: write {今日|きょう} over words the learner may not read yet, and {行|い|行く}きます to link a conjugated form to its word (see add_basic).
+Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
+Only delete notes when the learner explicitly asks. Details are in each tool's description.`;
 
 function ok(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 1) }] };
@@ -787,6 +761,7 @@ function registerTools(server: McpServer, store: Store): void {
         "after_answer {trap, notes, example?, feedback?}: show it only AFTER the learner answered, never with the prompt (the top-level `notes` is the same after-answer material; feedback = your last feedback on that card). " +
         "Furigana: fields with markup ({今日|きょう}) also come as display[field] (readings still needed, in brackets) and ruby[field] spans {text, reading, show}; show the asked face's display only after the answer. " +
         "ask entries: word faces list accept; front/back faces give answer (as written, with furigana markup), answer_display (all readings in brackets) and variants (other correct answers): each {kanji|kana} segment may be answered in kanji or kana, in any mix. " +
+        "Kana faces: only the reading matters; romaji (neko) and kanji from IME completion are correct (mention it briefly). accept_with_warning (e.g. the shown kanji itself for kanji>kana) is correct but unverified: rate it as correct with verified: false and say so in one sentence; same for another kanji with the same reading (見ず for 水). " +
         "Cards waiting for grading (UI 'Grade later') are not returned. " +
         "include_not_due: practice ahead of schedule (not-yet-due cards after the due ones); rating such cards counts as an early review. " +
         "Counts: due_review_cards = due reviews askable now (all of them, also those beyond limit); held_back.cards lists due reviews held back by the sibling gap (with `until`; new cards held back are only counted in held_back.new_cards); " +
@@ -962,3 +937,4 @@ export const TOOLS_HASH = await hashToolDefs(
 );
 /** `<date>+<tools_hash>`: changes whenever a tool name, description or input schema changes. */
 export const SERVER_VERSION = `${SERVER_DATE}+${TOOLS_HASH}`;
+export const INSTRUCTIONS_JA = INSTRUCTIONS;

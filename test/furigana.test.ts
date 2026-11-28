@@ -182,3 +182,11 @@ describe("sentence answers: one furigana answer + variants", () => {
     expect(item).not.toHaveProperty("accept");
   });
 });
+
+describe("Japanese connector instructions", async () => {
+  const { INSTRUCTIONS_JA } = await import("../src/mcp");
+  it("stay short enough for the client (it truncates around 4000 characters)", () => {
+    expect(INSTRUCTIONS_JA.length).toBeLessThan(3300);
+    expect(INSTRUCTIONS_JA.indexOf("session_end")).toBeLessThan(600);
+  });
+});

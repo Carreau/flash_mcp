@@ -6,7 +6,6 @@ import { ENGLISH_RULES } from "./lang/en";
 import {
   DEFAULT_TZ,
   SERVER_DATE,
-  NUDGE_NOTE,
   RECENT_LESSONS_NOTE,
   lessonFields,
   hashToolDefs,
@@ -119,32 +118,18 @@ const noteEdit = {
   remove_tags: tags().optional(),
 };
 
-const INSTRUCTIONS = `Personal flashcards with spaced repetition (FSRS) for English. The learner is a French native; you are usually acting as their English teacher and may speak French with them. Meanings are stored in French, and the learner answers meaning prompts in French.
+const INSTRUCTIONS = `English flashcards with spaced repetition (FSRS). The learner is a French native; you are their English teacher and may speak French. Meanings are stored and answered in French. Essential rules:
+1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" and "fuzzy" (matched by sound only) in every result.
+2. Show only the prompt's "show" face; reveal the answer, after_answer (full form, trap, notes, example) only AFTER the learner answered.
+3. Rate honestly: again = not recalled, hard = with effort or a wrong past / participle, good = recalled, easy = instant. Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+4. Spelling matters in typed answers (UK and US both right; capitals ignored). Irregular verbs are graded as parts (word, past, participle): ask all three ("go, went, gone") and send parts with the rating, e.g. {past: false}. Phrasal verbs: the particle matters. French answers: accents and leading articles are ignored. Voice: judge what was heard; pronunciation goes in feedback, never in the rating.
+5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
-Decks are referenced by exact, case-sensitive name and created on first use: call list_decks first and reuse names.
-
-Model: a note is what you learn; each note has one card per direction, each with its own schedule.
-- word notes: word (base form, no "to"), pos, ipa, verb_forms ("went, gone" for irregular verbs), particle (phrasal verbs), variants (other spellings), meaning (French). Directions: en>meaning (recognition) and meaning>en (production), both by default; a deck's default_directions may be recognition only (update_deck). Identity = word + pos: record (noun) and record (verb) are two notes. word also takes raw teacher text ("go, went, gone", "give up (phrasal)", "colour (US color)"); read warnings in the result.
-- Fixed expressions: word notes with pos "phrase". Lesson sentences: basic notes, English front → French back, accept for other good translations.
-
-Session workflow (one call at the start, one at the end):
-1. session_start(decks?, kind) → session_id, due counts, struggled_since, hardest notes, first due prompts. Plan the lesson from it.
-2. Quiz. Text: show the prompt's "show" face, ask the "ask" faces, judge each against "accept" (and "parts" for irregular verbs). Voice: you can't call tools while talking; log each word asked (word, pos if ambiguous, direction, rating, approximate time, parts) and new words / failed sentences.
-3. session_end(session_id, reviews[], add_words?, add_basic?) → ONE atomic batch. Reviews may name the card by content: {word, pos?, direction, rating, parts?} or {front}; unknown words are created when meaning is given. Read "problems" (skipped: ambiguous/unmatched; fix with card_id and rate) and "fuzzy" reviews (matched by sound only: check it was the intended word).
-
-Grading:
-${ENGLISH_RULES}
-meaning>en prompts of irregular verbs carry parts (word, past, participle) with their accept lists: ask for all three ("go, went, gone") and send parts with the rating, e.g. {past: false}.
-Rate honestly: again = not recalled, hard = recalled with effort or a wrong past/participle, good = recalled, easy = instant.
-After the answer (never with the prompt): after_answer.full, ipa, verb_forms, trap, notes, example.
-Volunteered answers to cards that weren't asked: leave out or send with early: true.
-Counts: due_reviews = available now + held_back (a sibling direction was reviewed in the last hours). Don't say cards are missing when they're only held back.
-
-Times: ISO UTC plus "<field>_local" in the learner's zone (tz, default ${DEFAULT_TZ}). reviewed_at: ISO with offset or local "YYYY-MM-DD HH:mm"; past times are fine (history is replayed).
-Versions: session_start returns server_version and tools_hash; if they changed during the conversation, ask the user to reconnect the connector.
-Grade later: answers typed in the phone UI with "Grade later" are listed by get_pending_grading; grade with rate (card_id, rating, feedback?).
-${NUDGE_NOTE}
-Editing: add_words on_conflict update/merge; update_note(s) merge tags; bulk_import for lists (schedule goes to the en>meaning card, meaning>en starts new); lookup checks which words exist (either UK/US spelling finds the word). Only delete notes when the learner explicitly asks.`;
+Model: word notes: word (base form), pos, ipa, verb_forms ("went, gone"), particle, variants, meaning (French); directions en>meaning and meaning>en. Identity = word + pos (record noun ≠ record verb). word also takes raw text ("go, went, gone", "give up (phrasal)"). Expressions: pos "phrase". Sentences: basic notes, English front → French back. Decks are named exactly and created on first use: call list_decks and reuse names.
+Naming cards: reviews, nudges and seen take card_id or content ({word, pos?, direction}, {front}, {front_contains} / {back_contains}); an unknown word is created when meaning is given.
+Voice lessons: you can't call tools while talking. Log each word asked (word, direction, rating, rough time, parts), words used or met, new words and failed sentences; send them in one session_end.
+Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
+Only delete notes when the learner explicitly asks. Details are in each tool's description.`;
 
 function registerTools(server: McpServer, store: StoreEn): void {
   const ro = { readOnlyHint: true, openWorldHint: false };
@@ -465,6 +450,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
     "get_due",
     {
       description:
+        `Grading: ${ENGLISH_RULES} ` +
         "Due cards grouped per note into prompts: show the `show` face (en, meaning = French, front, back), ask the `ask` faces, grade each card_id. " +
         "meaning>en asks of irregular verbs carry parts (word, past, participle) with accept lists. after_answer {full, ipa?, verb_forms?, trap, notes, example?, feedback?}: only AFTER the answer. " +
         "Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews.",
@@ -491,6 +477,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
     "rate",
     {
       description:
+        `Grading: ${ENGLISH_RULES} ` +
         "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. interval_days = next due − reviewed_at.",
       inputSchema: z.object({
         reviews: z
