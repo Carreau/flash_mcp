@@ -78,7 +78,7 @@ export function tzSchema() {
  * tools/list until the connector is reconnected, and this stateless server can't push
  * tools/list_changed, so session_start reports both and the instructions say what to do.
  */
-export const SERVER_DATE = "2026-11-22";
+export const SERVER_DATE = "2026-11-28";
 
 /** Stable JSON: object keys sorted, so the hash doesn't depend on property order. */
 function stableJson(v: unknown): string {
