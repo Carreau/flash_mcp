@@ -396,16 +396,63 @@ Done: home `#/` with one card per language, sorted by work to do ("Review N" / "
 
 Not done yet (ideas from the review): highlight the differing letters between "you" and the answer; "next due in 3h" / "done today" on the home cards (needs a next_due field); one global "reviewed today" line; check that iOS raises the keyboard after Next (the focus happens after an await).
 
-### Proposal: one-time exercises (not started, 2026-11-22)
+### Proposal: one-time exercises (not started, 2026-11-22; revised 2026-11-29)
 
-Goal: fresh prompts from the teacher, answered once and graded later, so the learner produces language instead of reciting memorised sentences.
+Goal: fresh prompts from the teacher, answered once and graded later, so the learner produces language instead of reciting memorised sentences. Variation is the point: the same grammar point should come back in a new sentence each time.
 
-- An exercise is a prompt ("Say in Japanese: I went to the station yesterday"), optional hints, optional model answers (with furigana) and `targets`: the note ids it practises. No FSRS schedule; it is gone once answered (or expired, default 7 days).
-- Storage: one shared `exercises` table with a `language` column (like study_sessions): prompt, hints, model_answers JSON, targets JSON, created_at, expires_at, answer, answered_at, graded_at, rating, feedback, session_id.
-- MCP: `add_exercises` (batch); answers show up in get_pending_grading; `grade_exercises` (rating + feedback). session_start lists struggled notes, so the teacher can write exercises for exactly those.
-- UI: a session ends with up to N open exercises (or a separate "Exercises (3)" button on the language card); free-text answer, always sent to the teacher. If it matches a model answer (span-by-span for Japanese), it is marked correct straight away and the teacher only sees it in a summary.
-- Decided 2026-11-22: exercises/sentences are decided later. For now the teacher grades sentence work itself and nudges the underlying word cards with a `nudge_cards` tool (to build): `later` = partial gain (weight × what a good review would add, default 0.5, difficulty unchanged), `sooner` = due now without a lapse; at most one nudge per card per day, logged with source "nudge" and a reason. The MCP description will tell the teacher about it.
-- (Superseded) Open: should a graded exercise also count for its target cards? Proposal: log it as evidence (review_log with affects_schedule = 0) first, and decide later whether a good answer may push the target card's schedule.
+History: on 2026-11-22 this was postponed. The teacher grades sentence work in conversation and nudges the word cards (`nudge_cards`: `later` = weight × a good review's gain, `sooner` = due now without a lapse). That stays; exercises build on it.
+
+**Exercises (disposable prompts)**
+
+- An exercise is:
+  - a prompt ("Say in Japanese: I went to the station yesterday"; "Fill in: Ich fahre ___ dem Bus");
+  - optional hints and model answers (with furigana for ja);
+  - `targets`: the note ids it practises, either word notes or skill notes (below).
+- No FSRS schedule of its own.
+  - `max_shows` (default 1): after that many answers it leaves circulation automatically, with no delete needed.
+  - `expires_at` (default 7 days) is the backstop.
+  - Retired exercises are kept (prompt, answer, grade, feedback) as lesson history, never deleted.
+- Storage: one shared `exercises` table with a `language` column, like study_sessions. Columns: prompt, hints, model_answers JSON, targets JSON, max_shows, shows, created_at, expires_at, retired_at, session_id. Answers go in their own table (several per exercise when max_shows > 1): answer, answered_at, graded_at, rating, feedback.
+- MCP:
+  - `add_exercises` (batch, also accepted inside session_end).
+  - Answers show up in `get_pending_grading`.
+  - `grade_exercises` takes a rating and feedback, plus optional per-target ratings, e.g. tense wrong but vocabulary fine.
+- Grading moves the targets:
+  - word targets get a nudge (good → `later`, wrong → `sooner`);
+  - skill targets get a real scheduling review (source `exercise`). This is honest because each exercise is new, so it can't be recalled by heart.
+- Refill loop: session_start reports `exercises: {open, answered_ungraded, retired_since}` and the skills due (below). The teacher grades, then writes fresh exercises for what's due or weak.
+- UI:
+  - "Exercises (3)" on the language card, or a few at the end of a session.
+  - Free-text answer, always sent to the teacher.
+  - A match with a model answer (span-by-span for ja) shows as correct straight away; the teacher sees it in a summary.
+
+**Skill notes (grammar points that are never asked directly)**
+
+Some things shouldn't be a flashcard because a fixed card gets memorised:
+
+- the て-form, た-form, ～てから;
+- dative after mit / aus / bei, two-way prepositions, Perfekt with sein vs haben;
+- present perfect vs simple past, in / on / at.
+
+They still need a memory schedule, to know _when_ to practise them again.
+
+- New note type `skill`:
+  - title ("te-form"), description and examples for the teacher;
+  - optional link to the catalog of patterns from error analysis;
+  - one card, direction `practice`, with a normal FSRS schedule.
+- Never served as a prompt:
+  - excluded from get_due, the UI review and the due counts;
+  - visible in Cards (marked "practised through exercises") and in Stats.
+- Its schedule moves only through exercise grades, teacher nudges (e.g. "used the te-form wrong in conversation" → `sooner`) and per-target ratings.
+- session_start lists `skills_due`: skill notes whose practice card is due or weak, with recent mistakes. That's the teacher's cue for what to write exercises about.
+- Word cards can still mention the skill (tags or notes), but the skill's own schedule lives only on the skill note.
+- Error patterns (review_log.parts, the `patterns` block, e.g. article accuracy for de) could later suggest skills automatically, e.g. "article wrong 6 times on dative nouns".
+
+**Open**
+
+- Does `practice` need several directions per skill (recognise vs produce)? Probably not: the exercise prompt sets the direction.
+- When max_shows > 1, should the UI show the same prompt again or a teacher-written variant? A variant is better, which means max_shows = 1 plus a refill.
+- Phone answers for ja: span-by-span matching only works against model answers, so free variation always goes to the teacher. That's fine: the teacher is the grader.
 
 ### Deploy checklist (branch `multi-language`, prepared 2026-11-21)
 
