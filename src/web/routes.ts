@@ -21,6 +21,24 @@ const html = (body: string, status = 200, extra: Record<string, string> = {}) =>
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...extra },
   });
 
+// The app page: revalidated on every load (no-cache) but answered with 304 when unchanged, so a
+// reload costs one small round trip instead of ~37 KB. The ETag is a hash of the HTML, computed
+// once per isolate.
+let appEtag: Promise<string> | undefined;
+const etagOfApp = () =>
+  (appEtag ??= crypto.subtle
+    .digest("SHA-256", new TextEncoder().encode(appHtml))
+    .then((b) => `"${[...new Uint8Array(b, 0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("")}"`));
+
+async function serveApp(request: Request) {
+  const etag = await etagOfApp();
+  const extra = { "Cache-Control": "private, no-cache", ETag: etag };
+  const inm = request.headers.get("If-None-Match");
+  if (inm && inm.split(",").some((t) => t.trim().replace(/^W\//, "") === etag || t.trim() === "*"))
+    return new Response(null, { status: 304, headers: { ...SECURITY_HEADERS, ...extra } });
+  return html(appHtml, 200, extra);
+}
+
 /** Only same-site paths, never "//host" or a scheme. */
 function safeNext(next: string | null) {
   return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/app";
@@ -87,7 +105,7 @@ export async function handleWeb(request: Request, env: Env): Promise<Response | 
 
   if (path === "/app" || path.startsWith("/api/")) {
     const user = await sessionUser(env, request);
-    if (path === "/app") return user ? html(appHtml) : redirect(`/login?next=${encodeURIComponent("/app")}`);
+    if (path === "/app") return user ? serveApp(request) : redirect(`/login?next=${encodeURIComponent("/app")}`);
     if (!user)
       return new Response(JSON.stringify({ error: "unauthenticated" }), {
         status: 401,

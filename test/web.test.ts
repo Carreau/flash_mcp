@@ -61,6 +61,16 @@ describe("web ui", () => {
     expect(app.status).toBe(200);
     expect(app.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     expect(await app.text()).toContain("<html");
+    // Revalidated with an ETag: unchanged → 304 with no body, still behind the login.
+    const etag = app.headers.get("ETag")!;
+    expect(etag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(app.headers.get("Cache-Control")).toBe("private, no-cache");
+    const again = await call("/app", { headers: { Cookie: cookie, "If-None-Match": etag } });
+    expect(again.status).toBe(304);
+    expect(again.headers.get("ETag")).toBe(etag);
+    expect(again.headers.get("X-Frame-Options")).toBe("DENY");
+    expect((await call("/app", { headers: { Cookie: cookie, "If-None-Match": '"stale"' } })).status).toBe(200);
+    expect((await call("/app", { headers: { "If-None-Match": etag } })).status).toBe(303);
   });
 
   it("review flow: due → check → rate", async () => {

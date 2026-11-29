@@ -481,6 +481,16 @@ td.wide { white-space: normal; min-width: 14em; }
 #toast.err { background: var(--bad); color: #fff; }
 @media (prefers-color-scheme: dark) { #toast.err { color: #1d0b09; } }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+/* Outbox: "Saving…" while ratings wait to be sent, "n not saved · Retry" when the server refused them. */
+#obstat {
+  position: fixed; right: max(10px, env(safe-area-inset-right)); top: calc(max(4px, env(safe-area-inset-top)) + 54px); z-index: 19;
+  display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: .8rem;
+  box-shadow: 0 2px 10px rgba(0,0,0,.08);
+}
+#obstat.saving { padding-right: 12px; }
+#obstat.failed { color: var(--bad); border-color: var(--bad); background: var(--bad-bg); font-weight: 600; }
+#obstat button { min-height: 30px; padding: 0 10px; font-size: .8rem; border-radius: 999px; }
 
 /* Settings */
 .set-group { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 16px; }
@@ -538,6 +548,7 @@ a.set-row:hover { text-decoration: none; }
 </header>
 <main id="main"></main>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="obstat" role="status" aria-live="polite" hidden></div>
 <script>
 "use strict";
 // ---------- helpers ----------
@@ -578,7 +589,8 @@ function toLogin() {
 /** The language being studied: every /api/ call goes to /api/<lang>/ except the language-neutral ones. */
 let LANG = "ja";
 const NEUTRAL_API = /^\/api\/(me|languages)\b/;
-async function api(path, method = "GET", body) {
+/** JSON API call. quiet: no toast on failure (background requests report their own way). */
+async function api(path, method = "GET", body, { quiet = false } = {}) {
   if (path.startsWith("/api/") && !NEUTRAL_API.test(path)) path = "/api/" + LANG + path.slice(4);
   const init = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
   if (method !== "GET") {
@@ -588,13 +600,13 @@ async function api(path, method = "GET", body) {
   }
   let res;
   try { res = await fetch(path, init); }
-  catch (e) { toast("Network error, check your connection"); throw e; }
+  catch (e) { if (!quiet) toast("Network error, check your connection"); throw e; }
   if (res.status === 401) { toLogin(); throw new Error("unauthorized"); }
   let data = null;
   if ((res.headers.get("content-type") || "").includes("json")) data = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = (data && data.error) || `Request failed (${res.status})`;
-    toast(msg);
+    if (!quiet) toast(msg);
     throw new Error(msg);
   }
   return data;
@@ -706,15 +718,24 @@ let languages = []; // [{language, notes, due_reviews, new_cards}] from /api/lan
 /** In-language link: href("cards") → "#/de/cards". */
 const href = (path) => `#/${LANG}/${path}`;
 let decksLang = null; // language the deck list was loaded for
+let decksP = null; // the deck list request (route waits for it, except on the review screen)
 
-/** Switch the studied language (from the URL). Per-language state is dropped. */
-async function enterLang(l) {
+/**
+ * Switch the studied language (from the URL). Per-language state is dropped. The deck list loads
+ * in the background: the review screen only needs the stored deck name, and is redrawn if that
+ * deck turns out to be gone.
+ */
+function enterLang(l) {
   if (!languages.length) loadLanguages().then(() => syncNav(true, curTab())).catch(() => {});
   LANG = l;
   document.documentElement.dataset.lang = l;
   R.loaded = false; R.fc = null; R.fcKey = null; R.seen.clear(); R.screen = "home";
   tagsCache = null; C = freshC();
-  await loadTopBar();
+  decksLang = l;
+  const deck = curDeck();
+  decksP = loadTopBar().then(() => {
+    if (LANG === l && curDeck() !== deck && curTab() === "review") { R.loaded = false; route(); }
+  });
 }
 
 async function loadLanguages() {
@@ -774,11 +795,12 @@ async function route() {
   const tok = ++seq;
   const parts = hashParts();
   const inLang = !!LANGS[parts[0]];
-  if (inLang && (parts[0] !== LANG || decksLang !== LANG)) {
-    await enterLang(parts[0]);
+  if (inLang && (parts[0] !== LANG || decksLang !== LANG)) enterLang(parts[0]);
+  const tab = inLang ? parts[1] || "review" : parts[0] === "settings" ? "settings" : "";
+  if (inLang && tab !== "review" && decksP) {
+    await decksP;
     if (tok !== seq) return;
   }
-  const tab = inLang ? parts[1] || "review" : parts[0] === "settings" ? "settings" : "";
   syncNav(inLang, tab);
   main.replaceChildren();
   syncHeader();
@@ -854,6 +876,117 @@ async function viewHome(tok) {
     ...(shown.length && rest.length ? [more] : []));
 }
 
+// ---------- Outbox ----------
+// Ratings are saved in the background so Next never waits for the network. Each rated card
+// becomes one entry {id, lang, note_id, at, later: [answers], reviews: [reviews]}; each answer and
+// review carries a client review_id fixed when the entry is made, so a resend is a no-op on the
+// server. Entries are kept in localStorage (per user) and sent by ONE sequential loop, oldest
+// first (a card's grade-later and rate requests go in parallel; each part is sent until it
+// succeeds). Network errors and 5xx retry with backoff; a 4xx moves the entry to `failed`, kept
+// and offered as "n not saved · Retry"; a 401 goes to the login page and the entries wait for the
+// next load. A hidden page flushes with keepalive requests. Unrecorded practice adds nothing.
+const OB = { items: [], failed: [], running: false, tries: 0, wake: null, idle: [], showT: 0 };
+const obKey = () => "outbox." + (me?.email || "?"); // "?" until /api/me answers; merged then
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+/** Notes of this language whose rating isn't on the server yet (left out of /due results). */
+const obNotes = () => new Set([...OB.items, ...OB.failed].filter((e) => e.lang === LANG).map((e) => e.note_id));
+
+function obSave() {
+  store.set(obKey(), OB.items.length || OB.failed.length ? JSON.stringify({ items: OB.items, failed: OB.failed }) : "");
+  obShow();
+}
+
+/** Once the user is known: take over entries left by an earlier page (or saved before we knew), then send. */
+function obLoad() {
+  const read = (k) => { try { return JSON.parse(store.get(k) || "null") || {}; } catch { return {}; } };
+  const mine = read(obKey()), anon = read("outbox.?");
+  store.set("outbox.?", "");
+  const merge = (...lists) => { const ids = new Set(); return lists.flat().filter((e) => e && !ids.has(e.id) && ids.add(e.id)); };
+  OB.items = merge(mine.items || [], anon.items || [], OB.items);
+  OB.failed = merge(mine.failed || [], anon.failed || [], OB.failed);
+  obSave();
+  obDrain();
+}
+
+function obPush(entry) {
+  OB.items.push({ id: uuid(), at: Date.now(), ...entry });
+  obSave();
+  obDrain();
+}
+
+/** Send what is left of one entry. Resolves to {status, msg}: 0 = network error. */
+async function obSend(e, keepalive = false) {
+  const post = (path, body) => fetch(`/api/${e.lang}/${path}`, { method: "POST", credentials: "same-origin", keepalive,
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Requested-With": "flash" },
+    body: JSON.stringify(body) });
+  // Sent minutes late (offline, or left over from an earlier page): say when it was reviewed.
+  const late = Date.now() - e.at > 5 * 60e3 ? { reviewed_at: new Date(e.at).toISOString() } : {};
+  const jobs = [];
+  if (e.later.length && !e.laterDone) jobs.push(post("grade-later", { answers: e.later }).then((r) => (r.ok && (e.laterDone = true), r)));
+  if (e.reviews.length && !e.rateDone) jobs.push(post("rate", { reviews: e.reviews.map((r) => ({ ...r, ...late })) }).then((r) => (r.ok && (e.rateDone = true), r)));
+  const res = await Promise.allSettled(jobs);
+  const st = res.map((x) => (x.status === "fulfilled" ? x.value.status : 0));
+  const bad = res.find((x) => x.status === "fulfilled" && x.value.status >= 400 && x.value.status < 500 && x.value.status !== 401);
+  const status = st.includes(401) ? 401 : st.some((x) => x === 0 || x >= 500) ? 0 : bad ? bad.value.status : 200;
+  let msg = "";
+  if (bad && status === bad.value.status) msg = ((await bad.value.json().catch(() => null)) || {}).error || `Request failed (${status})`;
+  return { status, msg };
+}
+
+/** The one drain loop: oldest entry first, never two at once. */
+async function obDrain() {
+  if (OB.running) return;
+  OB.running = true;
+  while (OB.items.length) {
+    const e = OB.items[0];
+    const { status, msg } = await obSend(e).catch(() => ({ status: 0 }));
+    if (status === 401) { OB.running = false; obSave(); toLogin(); return; }
+    if (status === 0) {
+      // Offline or server trouble: wait 1, 2, 4… 30 s (sooner when the network comes back), then retry.
+      obSave();
+      const wait = Math.min(30e3, 1000 * 2 ** OB.tries++);
+      await new Promise((r) => { OB.wake = r; setTimeout(r, wait); });
+      OB.wake = null;
+      continue;
+    }
+    OB.tries = 0;
+    OB.items = OB.items.filter((x) => x !== e);
+    if (status >= 400) { OB.failed.push(e); toast("Not saved: " + msg); }
+    obSave();
+  }
+  OB.running = false;
+  OB.idle.splice(0).forEach((r) => r());
+}
+
+/** Resolves once everything queued has been sent (or after `max` ms, whichever is first). */
+const obIdle = (max = 8000) => (OB.items.length ? new Promise((r) => { OB.idle.push(r); setTimeout(r, max); }) : Promise.resolve());
+
+/** Page hidden or closing: send everything now with keepalive (a duplicate of an in-flight request is a no-op). */
+function obFlush() { OB.items.forEach((e) => obSend(e, true).catch(() => {})); }
+addEventListener("pagehide", obFlush);
+document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? obFlush() : OB.wake?.()));
+addEventListener("online", () => OB.wake?.());
+
+/** "Saving…" only when something has waited over a second; refused entries always show. */
+function obShow() {
+  const el = $("#obstat");
+  if (OB.failed.length) {
+    clearTimeout(OB.showT); OB.showT = 0;
+    el.className = "failed"; el.hidden = false;
+    el.replaceChildren(`${OB.failed.length} not saved`,
+      h("button", { type: "button", title: "Send the refused ratings again", onclick: () => { OB.items.push(...OB.failed.splice(0)); obSave(); obDrain(); } }, "Retry"),
+      h("button", { type: "button", title: "Throw them away", "aria-label": "Discard", onclick: () => {
+        if (confirm(`Discard ${OB.failed.length} unsaved rating${OB.failed.length === 1 ? "" : "s"}? They will be lost.`)) { OB.failed = []; obSave(); }
+      } }, "×"));
+    return;
+  }
+  if (!OB.items.length) { clearTimeout(OB.showT); OB.showT = 0; el.hidden = true; return; }
+  if (el.hidden && !OB.showT) OB.showT = setTimeout(() => {
+    OB.showT = 0;
+    if (OB.items.length && !OB.failed.length) { el.className = "saving"; el.replaceChildren("Saving…"); el.hidden = false; }
+  }, 1000);
+}
+
 // ---------- Review ----------
 const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   phase: "ask", results: null, ratings: {}, answers: {}, overrides: {}, busy: false, gen: 0, furi: "auto",
@@ -862,7 +995,12 @@ const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   record: store.get("practiceRecord") === "1",
   pending: 0, unseen: 0,
   // Notes skipped this session: left due on the server, not shown again until the next session.
-  seen: new Set(), skipped: new Set() };
+  seen: new Set(), skipped: new Set(),
+  // sess: bumped when a session starts or ends (stale background loads are dropped); rated: cards
+  // rated on this page; fresh: when R.queue was loaded, so Start can reuse it; refill: background load.
+  sess: 0, rated: 0, fresh: null, refill: null,
+  // The server's /due carries pending + unseen (remembered, so the first load needn't ask twice).
+  dueCounts: store.get("dueCounts") === "1" };
 const askMode = () => store.get("askMode", "grouped");
 const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record].join("|");
 const saving = () => !R.practice || R.record;
@@ -877,28 +1015,71 @@ const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().tim
 // R.screen: "home" (pick a size) | "run" (reviewing) | "summary". R.target = cards in this session.
 R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = null; R.fcSel = 0;
 
-/** Fetch up to `n` items (the API caps at the limit we send; never unbounded). */
-async function loadDue(n = 1) {
+const cardIds = (it) => (it.prompts || []).flatMap((p) => p.ask.map((a) => a.card_id));
+/** Session size picked on the review home, as a number of cards (All = the API cap). */
+const wantedSize = () => (pickedSize() === "all" ? 100 : +pickedSize() || 20);
+
+/**
+ * GET /due: up to `n` items that aren't on screen already. Left out: skipped notes (still due),
+ * notes whose rating is still in the outbox, and with `refill` (a top-up of a running session)
+ * cards already queued and notes seen this session. Unrecorded practice changes no schedule, so
+ * it always leaves out notes already practiced. A refill leaves the counts alone.
+ */
+async function fetchDue(n, refill = false) {
   const lim = Math.max(1, Math.min(n, 100));
-  // Skipped notes are still due on the server: ask for enough to replace them.
-  const ask = Math.min(lim + R.skipped.size, 100);
+  const skipSeen = refill || (R.practice && !R.record);
+  // Left-out notes may still come back from the server: ask for enough to replace them.
+  const ask = Math.min(lim + R.skipped.size + obNotes().size + (refill ? R.queue.length : 0) + (skipSeen ? R.seen.size : 0), 100);
   const params = R.practice
     ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz() }
     : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz() };
+  // /due carries pending and unseen on newer servers; until one says so, ask the old endpoints too.
+  const extra = !refill && !R.dueCounts;
   const [d, pend, fb] = await Promise.all([
-    api("/api/due" + qs(params)),
-    api("/api/pending" + qs({ deck: curDeck(), limit: 1 })).catch(() => null),
-    api("/api/feedback" + qs({ unseen: "1", limit: 1 })).catch(() => null),
+    api("/api/due" + qs(params), "GET", undefined, { quiet: refill }),
+    extra ? api("/api/pending" + qs({ deck: curDeck(), limit: 1 })).catch(() => null) : null,
+    extra ? api("/api/feedback" + qs({ unseen: "1", limit: 1 })).catch(() => null) : null,
   ]);
-  let items = (d && d.items) || [];
-  // Unrecorded practice doesn't change schedules, so skip notes already practiced.
-  if (R.practice && !R.record) items = items.filter((it) => !R.seen.has(it.note_id));
-  items = items.filter((it) => !R.skipped.has(it.note_id));
-  R.queue = items.slice(0, lim);
-  R.counts = d || {};
-  R.pending = pend ? pend.pending : 0;
-  R.unseen = fb ? fb.unseen : 0;
+  const out = new Set([...R.skipped, ...obNotes(), ...(skipSeen ? R.seen : [])]);
+  const queued = new Set(refill ? R.queue.flatMap(cardIds) : []);
+  const items = ((d && d.items) || []).filter((it) => !out.has(it.note_id) && !cardIds(it).some((id) => queued.has(id)));
+  if (!refill) {
+    R.dueCounts = typeof d?.pending === "number";
+    store.set("dueCounts", R.dueCounts ? "1" : "");
+    R.counts = d || {};
+    R.pending = R.dueCounts ? d.pending : pend ? pend.pending : 0;
+    R.unseen = typeof d?.unseen === "number" ? d.unseen : fb ? fb.unseen : 0;
+  }
+  return items.slice(0, lim);
+}
+
+/** Replace the queue with up to `n` items; Start reuses them while fresh. */
+async function loadDue(n = 1) {
+  R.queue = await fetchDue(n);
   R.loaded = true;
+  R.fresh = { key: reviewKey(), at: Date.now(), rated: R.rated };
+}
+
+/** Top the running session up in the background once only a few cards are left. */
+function maybeRefill() {
+  const want = R.target - R.done - R.queue.length;
+  if (R.refill || R.screen !== "run" || R.queue.length > 3 || want <= 0) return R.refill;
+  const sess = R.sess, key = R.key;
+  R.refill = fetchDue(want, true).then((items) => {
+    if (sess !== R.sess || key !== reviewKey()) return;
+    const have = new Set(R.queue.flatMap(cardIds));
+    R.queue.push(...items.filter((it) => !cardIds(it).some((id) => have.has(id))));
+  }).catch(() => {}).finally(() => { R.refill = null; });
+  return R.refill;
+}
+
+/** The queue ran out before the session did: wait for the refill (started if needed). */
+async function waitForCards() {
+  if (R.queue.length || R.done >= R.target) return;
+  R.busy = true;
+  $("#next") && ($("#next").disabled = true);
+  await maybeRefill();
+  R.busy = false;
 }
 
 /** Due forecast for the home screen: best effort, drawn when it arrives. */
@@ -961,39 +1142,44 @@ async function viewReview(tok, autostart) {
   if (!R.loaded || R.key !== reviewKey()) {
     R.key = reviewKey(); R.done = 0; R.screen = "home"; R.queue = [];
     main.append(h("p", { class: "muted" }, "Loading…"));
-    try { await loadDue(1); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
+    // One request for both the home's counts and the first session's cards.
+    try { await loadDue(wantedSize()); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
     if (tok !== seq) return;
   }
-  if (autostart && R.screen === "home" && totalDue()) {
-    const want = pickedSize() === "all" ? 100 : +pickedSize() || 20;
-    return startSession(Math.min(want, totalDue(), 100));
-  }
+  if (autostart && R.screen === "home" && totalDue()) return startSession(Math.min(wantedSize(), totalDue(), 100));
   resetItem();
   drawReview();
 }
 
+/** Start a session of `n` cards, reusing the loaded cards while fresh (< 1 min old, nothing rated since). */
 async function startSession(n) {
   if (R.busy) return;
-  R.busy = true;
-  try {
-    R.seen.clear(); R.skipped.clear();
-    await loadDue(n);
-  } catch { R.busy = false; return; }
-  R.busy = false;
+  const f = R.fresh;
+  const fresh = f && f.key === reviewKey() && Date.now() - f.at < 60e3 && f.rated === R.rated && R.queue.length;
+  R.sess++; R.seen.clear(); R.skipped.clear();
+  if (!fresh) {
+    R.busy = true;
+    try { await loadDue(n); } catch { R.busy = false; return; }
+    R.busy = false;
+  }
+  R.fresh = null;
   R.done = 0; R.sum = newCounts(); R.fcKey = null;
   if (!R.queue.length) { R.screen = "summary"; R.target = 0; }
-  else { R.screen = "run"; R.target = n; }
+  else { R.screen = "run"; R.target = n; maybeRefill(); }
   resetItem();
   drawReview();
 }
 
-/** Go to the summary. Counts are refreshed so "Review N more" is accurate. */
+/**
+ * Go to the summary, drawn at once. Counts (and the next session's cards) are reloaded once the
+ * outbox has drained, so "Review N more" is accurate.
+ */
 async function endSession() {
-  R.screen = "summary"; R.queue = []; R.fcKey = null;
+  R.screen = "summary"; R.queue = []; R.fcKey = null; R.sess++;
   resetItem();
   drawReview();
-  const done = R.done;
-  try { await loadDue(1); } catch {}
+  const done = R.done, sess = R.sess;
+  try { await obIdle(); if (sess === R.sess) await loadDue(Math.min(R.target || wantedSize(), 100)); } catch {}
   if (R.screen === "summary" && R.done === done && curTab() === "review") drawReview();
 }
 
@@ -1055,7 +1241,7 @@ function syncHeader() {
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.answers = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
@@ -1109,7 +1295,7 @@ function askForm(p) {
       oninput: (e) => (R.answers[a.card_id] = e.target.value),
       onkeydown: (e) => {
         if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return; // ignore IME confirm
-        e.preventDefault();
+        e.preventDefault(); e.stopPropagation();
         if (last) doCheck(); else $("#ans-" + p.ask[i + 1].card_id)?.focus();
       } });
     // Browsers can't switch the keyboard for us, so say which one this box expects.
@@ -1127,27 +1313,78 @@ function askForm(p) {
 /** Free answers (basic notes: sentences, "Say in Japanese") can't be judged by exact match. */
 const freeAnswer = (item, a) => item.type === "basic" && (a.face === "back" || a.face === "front");
 
+/** The rating a check result suggests. */
+function autoRating(item, a, r) {
+  const typed = (R.answers[a.card_id] || "").trim();
+  // A sentence that doesn't match exactly, or a kana answer typed in kanji (reading
+  // unknown), is left for the teacher by default; never "again" for the latter.
+  return r && r.correct ? "good"
+    : (freeAnswer(item, a) || r?.unverifiable) && typed && saving() ? "later"
+    : r && (r.close || r.unverifiable) ? "hard" : "again";
+}
+
+/** Take check results; suggested ratings follow them unless the learner picked one already. */
+function applyResults(item, p, results) {
+  const first = !R.results, auto = R.auto || {};
+  R.results = results; R.auto = {};
+  for (const a of p.ask) {
+    const rt = autoRating(item, a, results[a.card_id]);
+    if (first || R.ratings[a.card_id] === auto[a.card_id]) R.ratings[a.card_id] = rt;
+    R.auto[a.card_id] = rt;
+  }
+}
+
+const KANJI_RE = /[\u3400-\u9fff\uf900-\ufaff々]/;
+/** Conservative normalisation: anything equal after it is equal for the server's (looser) checks too. */
+function normLocal(s, kana) {
+  const t = String(s).normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ").replace(/[\s.!?,]+$/, "");
+  return kana ? t.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)) : t;
+}
+
+/**
+ * Fast path: every typed answer is exactly one of the accepted answers, so it is right; returns
+ * what /check would say, or null to ask the server. Never decides "wrong". Answers graded in parts
+ * (German nouns, English verbs) and kanji typed for a reading (IME: reading unchecked) go to the server.
+ */
+function localResults(p) {
+  const out = {};
+  for (const a of p.ask) {
+    const typed = (R.answers[a.card_id] || "").trim(), kana = a.face === "kana";
+    if (!typed || a.parts?.length || (kana && KANJI_RE.test(typed))) return null;
+    const g = normLocal(typed, kana);
+    if (!askAccept(a).some((x) => normLocal(x, kana) === g)) return null;
+    out[a.card_id] = { card_id: a.card_id, face: a.face, correct: true, close: false };
+  }
+  return out;
+}
+
 async function doCheck() {
   if (R.busy) return;
   const p = curPrompt();
   if (!p) return;
-  const gen = R.gen, item = curItem();
+  const gen = R.gen, item = curItem(), local = localResults(p);
+  const req = () => api("/api/check", "POST",
+    { answers: p.ask.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim() })) }, { quiet: !!local });
+  const byId = (res) => Object.fromEntries((res || []).map((r) => [r.card_id, r]));
+  if (local) {
+    // ✓ now; the server's answer only redraws if it adds something (a warning, parts, an
+    // unverified reading) or disagrees.
+    applyResults(item, p, local);
+    R.phase = "checked";
+    drawReview();
+    req().then((res) => {
+      if (gen !== R.gen) return;
+      const srv = { ...local, ...byId(res) };
+      const news = p.ask.some((a) => { const r = srv[a.card_id]; return !r.correct || r.warning || r.verified === false || r.parts || r.unverifiable; });
+      if (news) { applyResults(item, p, srv); drawReview(); } else R.results = srv;
+    }).catch(() => {});
+    return;
+  }
   R.busy = true; $("#check") && ($("#check").disabled = true);
   try {
-    const res = await api("/api/check", "POST",
-      { answers: p.ask.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim() })) });
+    const res = await req();
     if (gen !== R.gen) return;
-    R.results = {};
-    for (const r of res || []) R.results[r.card_id] = r;
-    for (const a of p.ask) {
-      const r = R.results[a.card_id];
-      const typed = (R.answers[a.card_id] || "").trim();
-      // A sentence that doesn't match exactly, or a kana answer typed in kanji (reading
-      // unknown), is left for the teacher by default; never "again" for the latter.
-      R.ratings[a.card_id] = r && r.correct ? "good"
-        : (freeAnswer(item, a) || r?.unverifiable) && typed && saving() ? "later"
-        : r && (r.close || r.unverifiable) ? "hard" : "again";
-    }
+    applyResults(item, p, byId(res));
     R.phase = "checked";
   } catch {} finally { if (gen === R.gen) R.busy = false; }
   if (gen === R.gen) drawReview();
@@ -1239,38 +1476,39 @@ function fullNote(item, p) {
     h("div", { class: "editlink" }, h("a", { class: "hit", href: href("cards/") + encodeURIComponent(item.note_id) }, "Edit note"))];
 }
 
-/** Send the current card's ratings. Returns true when saved (or nothing needed saving). */
-async function submitCurrent() {
+/**
+ * Record the current card's ratings and move past it, without waiting: they go to the outbox,
+ * which saves them in the background (unrecorded practice saves nothing). False if a face is unrated.
+ */
+function submitCurrent() {
   const p = curPrompt();
   if (R.busy || !p || !p.ask.every((a) => R.ratings[a.card_id])) return false;
-  const item = curItem(), gen = R.gen;
-  R.busy = true; $("#next") && ($("#next").disabled = true);
+  const item = curItem();
   const later = p.ask.filter((a) => R.ratings[a.card_id] === "later");
   const rated = p.ask.filter((a) => R.ratings[a.card_id] !== "later");
-  try {
-    if (saving() && later.length) {
-      await api("/api/grade-later", "POST", { answers: later.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim() })) });
-      R.pending += later.length;
-    }
-    if (saving() && rated.length) await api("/api/rate", "POST", { reviews: rated.map((a) => {
-      const ans = (R.answers[a.card_id] || "").trim();
-      const review = { card_id: a.card_id, rating: R.ratings[a.card_id] };
-      if (ans && R.phase === "checked" && R.results) {
-        review.answer = ans;
-        // Accepted via IME kanji: the reading itself wasn't checked.
-        // Or the learner overrode the verdict with "I was right".
-        if (R.results[a.card_id]?.verified === false || R.overrides[a.card_id]) review.verified = false;
-        if (R.results[a.card_id]?.parts) review.parts = R.results[a.card_id].parts;
-      }
-      return review;
-    }) });
-  } catch { if (gen === R.gen) { R.busy = false; drawReview(); } return false; }
+  if (saving()) {
+    obPush({ lang: LANG, note_id: item.note_id,
+      later: later.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim(), review_id: uuid() })),
+      reviews: rated.map((a) => {
+        const ans = (R.answers[a.card_id] || "").trim();
+        const review = { card_id: a.card_id, rating: R.ratings[a.card_id], review_id: uuid() };
+        if (ans && R.phase === "checked" && R.results) {
+          review.answer = ans;
+          // Accepted via IME kanji: the reading itself wasn't checked.
+          // Or the learner overrode the verdict with "I was right".
+          if (R.results[a.card_id]?.verified === false || R.overrides[a.card_id]) review.verified = false;
+          if (R.results[a.card_id]?.parts) review.parts = R.results[a.card_id].parts;
+        }
+        return review;
+      }) });
+    R.rated++;
+    R.pending += later.length;
+  }
   if (later.length) toast("Saved for your teacher", false);
   for (const a of p.ask) R.sum[R.ratings[a.card_id]]++;
   if (R.queue[0] === item) R.queue.shift();
   R.seen.add(item.note_id);
   R.done++;
-  R.busy = false;
   return true;
 }
 
@@ -1281,31 +1519,30 @@ async function doSkip() {
   R.skipped.add(item.note_id);
   R.queue.shift();
   R.sum.skipped = (R.sum.skipped || 0) + 1;
-  if (!R.queue.length && R.done < R.target) {
-    R.busy = true;
-    try { await loadDue(R.target - R.done); } catch {}
-    R.busy = false;
-  }
+  maybeRefill();
+  await waitForCards();
   if (!R.queue.length) return endSession();
   resetItem();
   drawReview();
 }
 
+/** Next: the next card is drawn at once (it is already queued); saving happens in the background. */
 async function doNext() {
-  if (!(await submitCurrent())) return;
+  if (!submitCurrent()) return;
   if (R.done >= R.target) return endSession();
-  if (!R.queue.length) { try { await loadDue(R.target - R.done); } catch {} }
+  maybeRefill();
+  await waitForCards();
   if (!R.queue.length) return endSession();
   resetItem();
   drawReview();
 }
 
-/** Stop: a checked and rated card is sent first; an unrated or half-typed one asks. */
-async function doStop() {
+/** Stop: a checked and rated card is recorded first; an unrated or half-typed one asks. */
+function doStop() {
   if (R.screen !== "run" || R.busy) return;
   const p = curPrompt();
   if (p && R.phase === "checked") {
-    if (p.ask.every((a) => R.ratings[a.card_id])) { if (!(await submitCurrent())) return; }
+    if (p.ask.every((a) => R.ratings[a.card_id])) { if (!submitCurrent()) return; }
     else if (!confirm("Stop without rating this card? It stays due.")) return;
   } else if (p && p.ask.some((a) => (R.answers[a.card_id] || "").trim()) && !confirm("Stop and discard what you typed?")) return;
   endSession();
@@ -2023,7 +2260,7 @@ async function viewStats(tok) {
 // The deck choice used to be one key for Japanese; the last language is now in the URL.
 if (store.get("deck") && !store.get("deck.ja")) { store.set("deck.ja", store.get("deck")); store.set("deck", ""); }
 store.set("lang", "");
-api("/api/me").then((m) => (me = m)).catch(() => {});
+api("/api/me").then((m) => { me = m; obLoad(); }).catch(() => {});
 route();
 </script>
 </body>
