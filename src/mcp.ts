@@ -811,6 +811,10 @@ function registerTools(server: McpServer, store: Store): void {
         deck: short().optional(),
         tag: z.string().optional(),
         type: z.enum(["word", "basic"]).optional(),
+        missing_links: z
+          .boolean()
+          .optional()
+          .describe("Only notes whose furigana links a word with no note; lists them per note (add with add_words)"),
         limit: z.number().int().min(1).max(100).optional().describe("Default 50, max 100; page with offset"),
         offset: z.number().int().min(0).optional(),
         tz: tzSchema(),

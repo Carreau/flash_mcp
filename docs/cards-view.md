@@ -51,7 +51,10 @@ from its active (not suspended) cards:
 Filters: `tag` (repeatable) with `tag_mode=any|all` (default **any** = OR, because on a phone you
 usually pick several related tags to widen the list; **all** = AND narrows it), `untagged=1`,
 `state`, `due=now|today|overdue` (local day boundaries in `tz`), `weak=<days>`, `type`, `deck`,
-`query`. The sort and the list layout are saved in localStorage. The sort and all filters are
+`query`, and (Japanese) `links=missing|any`: notes whose furigana markup links a word that has no
+word note, or any note with markup. Markup is parsed in JS, so this filter first reads the notes
+with a `{` in a marked field and looks up their linked words in one batched query (2 queries),
+then hands the matching ids to the SQL filter. The Filters sheet shows it as _Missing word links_. The sort and the list layout are saved in localStorage. The sort and all filters are
 also in the hash (`#/ja/cards?sort=weakest&tag=animals`), written with `replaceState`, so the
 back link from a note returns to the same list and a link can be shared.
 
@@ -81,7 +84,14 @@ There is one panel per direction: state, a larger meter, stability, recall now, 
 (1–10), due (relative and absolute), last review, reps and lapses, and a **history strip**: the
 last 30 ratings as small squares coloured and lettered A / H / G / E, oldest on the left. Early
 (volunteered) answers are faded; regraded ones are left out. The data comes from the existing
-`GET /notes/<id>` (`noteHistory`), so no new endpoint is needed. The editable form, the directions
+`GET /notes/<id>` (`noteHistory`; Japanese: `noteDetail`), so no new endpoint is needed.
+
+Japanese notes also get `links`: one entry per word linked from the markup in front, back, notes,
+trap and extra (`{base, reading, word, note_id, kana, meaning, field}`; `note_id` null when no
+word note exists, plus `candidates` when several fit). The lookup runs in parallel with the
+history query. The page lists them under _Words in this note_ (ruby reading, meaning, link to the
+word's page; missing ones muted with "no card"), and the ruby words of the sentence title link to
+their word notes. The editable form, the directions
 and the full history table stay below it.
 
 ## Mobile, dark mode

@@ -355,6 +355,18 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 /* Detail: one panel per direction. */
 .dt-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 2px 0; overflow-wrap: anywhere; }
 .dt-title .k { font-size: 1.8rem; font-weight: 600; }
+/* Words linked from the note's furigana markup. */
+.wlinks { padding: 2px 0; }
+.wl-row { display: flex; align-items: baseline; gap: 10px; min-height: var(--tap); padding: 8px 14px; color: inherit; border-top: 1px solid var(--line); min-width: 0; }
+.wl-row:first-child { border-top: none; }
+a.wl-row:hover { text-decoration: none; background: var(--soft); }
+.wl-row .k { font-size: 1.15rem; font-weight: 600; white-space: nowrap; }
+.wl-row .mean { color: var(--muted); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-row.missing .k { color: var(--muted); font-weight: 400; }
+.wl-row .stchip { align-self: center; }
+.wl-go { color: var(--muted); }
+a.wlink { color: inherit; text-decoration: underline dotted var(--face-kanji); text-underline-offset: .2em; }
+@media (hover: hover) { a.wlink:hover { color: var(--accent); } }
 .dcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .dcard { padding: 12px 14px; }
 .dc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
@@ -783,6 +795,53 @@ const hasHiddenRuby = (item) => rubySpansOf(item).some((x) => x.reading && !x.sh
 /** ふりがな button: auto → all (only if something is hidden) → none → auto. */
 const nextFuri = (item, mode) => (mode === "auto" ? (hasHiddenRuby(item) ? "all" : "none") : mode === "all" ? "none" : "auto");
 const FURI_TITLE = { auto: "Readings you still need", all: "All readings", none: "No readings" };
+/** Markup → text and spans, like the server's parseMarkup ({x} counts only when x has a kanji). */
+const SPAN_RE = /\{([^{}|｜\n]+?)(?:[|｜]([^{}|｜\n]*))?(?:[|｜]([^{}|｜\n]*))?\}/g;
+function parseMarkup(s) {
+  s = String(s ?? "");
+  const out = [];
+  let last = 0;
+  for (const m of s.matchAll(SPAN_RE)) {
+    if (m[2] === undefined && !/[㐀-鿿豈-﫿々〆]/.test(m[1])) continue;
+    if (m.index > last) out.push({ text: s.slice(last, m.index) });
+    out.push({ base: m[1], reading: (m[2] || "").trim() || null, word: (m[3] || "").trim() || null });
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push({ text: s.slice(last) });
+  return out;
+}
+/** The link (from the note detail's `links`) a span points to, when it has a single word note. */
+function spanLink(links, sp) {
+  const target = sp.word || sp.base;
+  const mine = (links || []).filter((l) => (l.word || l.base) === target);
+  const found = mine.filter((l) => l.note_id);
+  return found.find((l) => l.reading === sp.reading) || (found.length === 1 && mine.length === 1 ? found[0] : null);
+}
+/** A marked-up field with every reading as ruby; spans with a word note link to it. */
+function linkedRuby(text, links) {
+  return parseMarkup(text).map((sp) => {
+    if (!("base" in sp)) return sp.text;
+    const r = sp.reading ? h("ruby", null, sp.base, h("rp", null, "("), h("rt", null, sp.reading), h("rp", null, ")")) : sp.base;
+    const l = spanLink(links, sp);
+    return l ? h("a", { class: "wlink", href: href("cards/" + encodeURIComponent(l.note_id)), title: l.meaning || "" }, r) : r;
+  });
+}
+/** "Words in this note": linked words → their note; missing ones muted with "no card"; ambiguous → a search. */
+function wordLinks(links) {
+  return h("div", { class: "panel wlinks" }, links.map((l) => {
+    const target = l.word || l.base;
+    const reading = l.note_id ? l.kana : l.word ? null : l.reading;
+    const k = h("span", { class: "k", lang: "ja" }, reading ? h("ruby", null, target, h("rp", null, "("), h("rt", null, reading), h("rp", null, ")")) : target);
+    if (l.note_id)
+      return h("a", { class: "wl-row", href: href("cards/" + encodeURIComponent(l.note_id)) }, k,
+        h("span", { class: "mean" }, l.meaning || ""), h("span", { class: "wl-go", "aria-hidden": "true" }, "›"));
+    if (l.candidates)
+      return h("a", { class: "wl-row", href: href("cards") + "?q=" + encodeURIComponent(target), title: "Several word notes are written " + target },
+        k, h("span", { class: "mean" }, "which one?"), h("span", { class: "stchip st-learning" }, `${l.candidates.length} cards`));
+    return h("div", { class: "wl-row missing", title: `No word note with kanji ${target}` }, k,
+      h("span", { class: "mean", lang: "ja" }, l.word && l.reading ? `${l.base}(${l.reading})…` : ""), h("span", { class: "stchip st-suspended" }, "no card"));
+  }));
+}
 
 // ---------- router ----------
 // #/ → languages; #/<lang>/<tab>[/<id>] → that language (review, cards, cards/<id>, stats, feedback, settings);
@@ -1666,7 +1725,7 @@ const SORTS = [
 const C_STATES = [["new", "New"], ["learning", "Learning"], ["review", "Review"], ["suspended", "Suspended"]];
 const C_DUE = [["now", "Due now"], ["today", "Due today"], ["overdue", "Overdue"]];
 const WEAK_DAYS = 7;
-const freshC = () => ({ query: "", type: "", tags: [], mode: "any", untagged: false, state: "", due: "", weak: false, deck: null,
+const freshC = () => ({ query: "", type: "", tags: [], mode: "any", untagged: false, state: "", due: "", weak: false, missing: false, deck: null,
   sort: store.get("cardsSort", "due") });
 let C = freshC();
 let tagsCache = null;
@@ -1681,6 +1740,7 @@ function cardsParams() {
   if (C.state) p.set("state", C.state);
   if (C.due) p.set("due", C.due);
   if (C.weak) p.set("weak", "1");
+  if (C.missing) p.set("links", "missing");
   if (C.type) p.set("type", C.type);
   if (C.deck) p.set("deck", C.deck);
   return p;
@@ -1691,11 +1751,12 @@ function readCardsParams(p) {
   C = { ...freshC(), query: p.get("q") || "", sort: known(p.get("sort"), SORTS) || store.get("cardsSort", "due"),
     tags: p.getAll("tag"), mode: p.get("mode") === "all" ? "all" : "any", untagged: p.get("untagged") === "1",
     state: known(p.get("state"), C_STATES), due: known(p.get("due"), C_DUE), weak: p.get("weak") === "1",
+    missing: LANG === "ja" && p.get("links") === "missing",
     type: ["word", "basic"].includes(p.get("type")) ? p.get("type") : "", deck: p.get("deck") || "" };
 }
 /** Replace an element's children; like h(), null / false / nested arrays are skipped. */
 const fill = (el, ...kids) => el.replaceChildren(...h("div", null, ...kids).childNodes);
-const filterCount = () => (C.untagged ? 1 : C.tags.length) + !!C.state + !!C.due + !!C.weak + !!C.type + !!C.deck;
+const filterCount = () => (C.untagged ? 1 : C.tags.length) + !!C.state + !!C.due + !!C.weak + !!C.missing + !!C.type + !!C.deck;
 const clearedC = () => ({ ...freshC(), query: C.query, sort: C.sort, deck: "" });
 let tzName = "";
 try { tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
@@ -1877,6 +1938,8 @@ async function viewCards(tok) {
         pill(`Weak (< ${WEAK_DAYS} d)`, C.weak, () => { C.weak = !C.weak; changed(); })),
       h("h3", null, "Deck and type"),
       h("div", { class: "selrow" }, deckSel, typeSel),
+      LANG === "ja" ? [h("h3", null, "Furigana"),
+        h("div", { class: "pills" }, pill("Missing word links", C.missing, () => { C.missing = !C.missing; changed(); }))] : null,
       h("div", { class: "sheet-actions" },
         h("button", { type: "button", class: "link", disabled: !filterCount(), onclick: () => { C = clearedC(); changed(); } }, "Clear filters"),
         h("button", { type: "button", class: "primary", onclick: () => setSheet(false) }, "Done")));
@@ -1893,6 +1956,7 @@ async function viewCards(tok) {
       C.state ? x(C.state, () => (C.state = "")) : null,
       C.due ? x(C_DUE.find(([k]) => k === C.due)[1].toLowerCase(), () => (C.due = "")) : null,
       C.weak ? x(`weak < ${WEAK_DAYS} d`, () => (C.weak = false)) : null,
+      C.missing ? x("missing word links", () => (C.missing = false)) : null,
       C.type ? x(C.type === "basic" ? "sentences" : "words", () => (C.type = "")) : null,
       C.deck ? x("deck: " + C.deck, () => (C.deck = "")) : null,
       n > 1 ? h("button", { type: "button", class: "clear", onclick: () => { C = clearedC(); changed(); } }, "Clear all") : null);
@@ -1921,6 +1985,7 @@ async function viewCards(tok) {
     if (C.state) p.set("state", C.state);
     if (C.due) p.set("due", C.due);
     if (C.weak) p.set("weak", String(WEAK_DAYS));
+    if (C.missing) p.set("links", "missing");
     if (C.type) p.set("type", C.type);
     if (C.deck) p.set("deck", C.deck);
     if (tzName) p.set("tz", tzName);
@@ -1990,7 +2055,12 @@ function drawDetail(note) {
     const body = { deck: deckSel.value, tags: tagsIn.value.split(",").map((t) => t.trim()).filter(Boolean) };
     for (const [k, el] of Object.entries(fields)) body[k] = el.value.trim();
     saveBtn.disabled = true;
-    try { const upd = await api("/api/notes/" + encodeURIComponent(note.note_id), "PATCH", body); tagsCache = null; toast("Saved", false); drawDetail({ ...note, ...upd, history: note.history }); }
+    try {
+      const upd = await api("/api/notes/" + encodeURIComponent(note.note_id), "PATCH", body); tagsCache = null; toast("Saved", false);
+      // The markup may have changed: reload the linked words (ja); history is unchanged by an edit.
+      const links = LANG === "ja" ? (await api("/api/notes/" + encodeURIComponent(note.note_id)).catch(() => null))?.links : null;
+      drawDetail({ ...note, ...upd, history: note.history, ...(links ? { links } : {}) });
+    }
     catch { saveBtn.disabled = false; }
   } }, faceInputs, inp("notes", "Notes", { area: true, wide: true }),
     inp("trap", "Trap (shown after the answer)", { wide: true }),
@@ -2054,9 +2124,11 @@ function drawDetail(note) {
       } }, "Delete")),
     waiting,
     h("div", { class: "dt-title" },
-      isWord ? h("span", { class: "k", lang: LANG }, LANG === "ja" ? note.kanji || note.kana || "" : wordHead(note)) : h("span", { lang: langFor("front", note.front) }, plain(note.front)),
+      isWord ? h("span", { class: "k", lang: LANG }, LANG === "ja" ? note.kanji || note.kana || "" : wordHead(note))
+        : h("span", { lang: langFor("front", note.front) }, LANG === "ja" ? linkedRuby(note.front, note.links) : plain(note.front)),
       isWord && LANG === "ja" && note.kanji ? h("span", { lang: "ja" }, note.kana || "") : null,
       h("span", { class: "muted", lang: isWord ? meaningLang : langFor("back", note.back) }, isWord ? note.meaning || "" : plain(note.back))),
+    ...((note.links || []).length ? [h("h2", null, "Words in this note", h("span", { class: "n" }, note.links.length)), wordLinks(note.links)] : []),
     h("h2", null, "Memory by direction"), sched,
     h("h2", null, isWord ? "Word" : "Basic note"), form,
     h("h2", null, "Directions"), dirs,

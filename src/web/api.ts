@@ -1,4 +1,4 @@
-import { type BrowseOptions, BROWSE_DUE, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
+import { type BrowseOptions, BROWSE_DUE, BROWSE_LINKS, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
 import { type LanguageTables, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA } from "../db/schema";
 import { Store, UserError } from "../db/store";
 import { StoreDe } from "../db/store-de";
@@ -286,7 +286,7 @@ const oneOf = <T extends string>(v: string | null, allowed: readonly T[]) =>
 
 /**
  * Query of GET /browse (the cards browser): query, deck, type, tag (repeatable), tag_mode
- * (any|all), untagged, state, due, weak (days), sort, limit, offset, tz.
+ * (any|all), untagged, state, due, weak (days), links (ja: any|missing), sort, limit, offset, tz.
  */
 function browseOptions(q: URLSearchParams): BrowseOptions {
   const type = q.get("type");
@@ -305,6 +305,7 @@ function browseOptions(q: URLSearchParams): BrowseOptions {
     state: oneOf(q.get("state"), BROWSE_STATES),
     due: oneOf(q.get("due"), BROWSE_DUE),
     weak_below_days: num(q.get("weak")),
+    links: oneOf(q.get("links"), BROWSE_LINKS),
     sort: oneOf(q.get("sort"), BROWSE_SORTS),
     limit: num(q.get("limit")),
     offset: num(q.get("offset")),
@@ -374,7 +375,7 @@ async function handleJa(api: Api): Promise<Response> {
       const b = await body<{ enable?: Direction[]; disable?: Direction[] }>(request);
       return json(await store.setDirections(id, b.enable ?? [], b.disable ?? []));
     }
-    if (m === "GET") return json(await store.noteHistory(id));
+    if (m === "GET") return json(await store.noteDetail(id));
     if (m === "PATCH") {
       const b = await body<Record<string, unknown>>(request);
       const update = pickFields(b, [...COMMON_EDIT_FIELDS, "kanji", "kana"]);

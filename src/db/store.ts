@@ -104,6 +104,91 @@ export interface FuriganaProblem {
 const MARKUP_FIELDS = ["front", "back", "notes", "trap"] as const;
 const MARKUP_EXTRA = ["example", "alt_backs", "alt_fronts"] as const;
 
+/** A furigana span of a note, with the field it was written in (extra.example, extra.alt_backs[0]…). */
+type FieldSpan = Span & { field: string };
+
+/**
+ * A word linked from a note's markup: the span's target is `word ?? base` (a word note's kanji).
+ * note_id is null when no word note has that kanji, or when several fit (then `candidates`).
+ */
+interface NoteLink {
+  base: string;
+  reading: string | null;
+  word: string | null;
+  note_id: string | null;
+  kana: string | null;
+  meaning: string | null;
+  field: string;
+  candidates?: string[];
+}
+
+interface LinkWord {
+  id: string;
+  kanji: string;
+  kana: string | null;
+  meaning: string | null;
+}
+
+/** Every span in a note's marked-up fields (front, back, notes, trap, extra.example / alt_backs / alt_fronts). */
+function noteSpans(n: Record<string, unknown>): FieldSpan[] {
+  const out: FieldSpan[] = [];
+  const add = (field: string, v: unknown) => {
+    if (typeof v !== "string" || !v.includes("{")) return;
+    for (const x of parseMarkup(normalizeBars(v))) if ("base" in x && (x.word ?? x.base)) out.push({ ...x, field });
+  };
+  for (const k of MARKUP_FIELDS) add(k, n[k]);
+  const ex = typeof n.extra === "string" ? parseJson<unknown>(n.extra, null) : n.extra;
+  if (ex && typeof ex === "object") {
+    for (const k of MARKUP_EXTRA) {
+      const v = (ex as Record<string, unknown>)[k];
+      if (Array.isArray(v)) v.forEach((s, i) => add(`extra.${k}[${i}]`, s));
+      else add(`extra.${k}`, v);
+    }
+  }
+  return out;
+}
+
+/**
+ * The words a note's spans link to, one entry per distinct word note (or missing / ambiguous
+ * target), in order of first appearance; links to the note itself are left out. With several
+ * notes sharing the kanji, the reading picks one: the exact kana, else the kana it starts with
+ * (conjugations: {行|い|行く}).
+ */
+function noteLinks(spans: readonly FieldSpan[], words: readonly LinkWord[], selfId?: string): NoteLink[] {
+  const byKanji = groupBy(words, (w) => w.kanji);
+  const out = new Map<string, NoteLink>();
+  for (const x of spans) {
+    const target = x.word ?? x.base;
+    const list = byKanji.get(target) ?? [];
+    let note: LinkWord | null = list.length === 1 ? list[0]! : null;
+    let candidates: LinkWord[] | undefined;
+    if (list.length > 1) {
+      const r = x.reading ? kanaKey(x.reading) : null;
+      const exact = r ? list.filter((w) => w.kana && kanaKey(w.kana) === r) : [];
+      const fit = exact.length ? exact : r ? list.filter((w) => w.kana && kanaKey(w.kana).startsWith(r)) : [];
+      if (fit.length === 1) note = fit[0]!;
+      else candidates = fit.length ? fit : list;
+    }
+    if (note && note.id === selfId) continue;
+    const key = note ? note.id : `?${target}`;
+    if (out.has(key)) continue;
+    out.set(key, {
+      base: x.base,
+      reading: x.reading,
+      word: x.word ?? null,
+      note_id: note?.id ?? null,
+      kana: note?.kana ?? null,
+      meaning: note?.meaning ?? null,
+      field: x.field,
+      ...(candidates ? { candidates: candidates.map((c) => c.id) } : {}),
+    });
+  }
+  return [...out.values()];
+}
+
+/** A link whose target has no word note at all (ambiguous ones do have notes). */
+const isMissing = (l: NoteLink) => l.note_id === null && !l.candidates;
+
 interface NoteRow {
   id: string;
   deck_id: string;
@@ -530,6 +615,58 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       }
       return Object.keys(display).length ? { display, ruby } : null;
     };
+  }
+
+  // ---------- word links ----------
+
+  /** One statement looking up the word notes the spans link to (by kanji, index-friendly); null without spans. */
+  private linkWordsQuery(spans: readonly FieldSpan[]) {
+    const keys = [...new Set(spans.map((x) => x.word ?? x.base))];
+    return keys.length
+      ? this.db
+          .prepare(
+            `SELECT n.id, n.kanji, n.kana, n.meaning
+             FROM (SELECT DISTINCT value FROM json_each(?2) WHERE value != '') j
+             CROSS JOIN notes n ON n.user_id = ?1 AND COALESCE(n.kanji, '') = j.value AND n.type = 'word'`,
+          )
+          .bind(this.userId, JSON.stringify(keys))
+      : null;
+  }
+
+  /** The note detail page: noteHistory plus the words linked from the note's markup (`links`). */
+  async noteDetail(noteId: string) {
+    const note = await this.getNote(noteId);
+    const spans = noteSpans(note);
+    const q = this.linkWordsQuery(spans);
+    const [history, words] = await Promise.all([this.reviewHistory(noteId), q ? q.all<LinkWord>() : null]);
+    return { ...note, ...history, links: noteLinks(spans, words?.results ?? [], noteId) };
+  }
+
+  /**
+   * Every note with furigana markup and its links (2 queries: the notes with a "{" in a marked
+   * field, then their linked words). Parsing the markup needs JS, so filters by links start here.
+   */
+  private async linkScan() {
+    const { results } = await this.db
+      .prepare(
+        `SELECT id, front, back, notes, trap, extra FROM notes WHERE user_id = ? AND (instr(front, '{') > 0
+           OR instr(back, '{') > 0 OR instr(notes, '{') > 0 OR instr(trap, '{') > 0 OR instr(substr(extra, 2), '{') > 0)`,
+      )
+      .bind(this.userId)
+      .all<Pick<NoteRow, "id" | "front" | "back" | "notes" | "trap" | "extra">>();
+    const spans = new Map(results.map((n) => [n.id, noteSpans(n)] as const));
+    const q = this.linkWordsQuery([...spans.values()].flat());
+    const words = q ? (await q.all<LinkWord>()).results : [];
+    const out = new Map<string, NoteLink[]>();
+    for (const [id, s] of spans) if (s.length) out.set(id, noteLinks(s, words, id));
+    return out;
+  }
+
+  /** Notes with markup (`any`) or with a link to a word that has no note (`missing`), as a WHERE on n.id. */
+  private async linkFilter(mode: "any" | "missing") {
+    const scan = await this.linkScan();
+    const ids = [...scan].filter(([, links]) => mode === "any" || links.some(isMissing)).map(([id]) => id);
+    return { scan, part: { sql: "n.id IN (SELECT value FROM json_each(?))", vals: [JSON.stringify(ids)] } as SqlPart };
   }
 
   // ---------- decks ----------
@@ -1289,7 +1426,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /** Cards browser page: filtered, sorted notes (alphabetical = by kana, sentences by front). */
   async browseNotes(opts: BrowseOptions) {
-    const { ids, ...page } = await this.browseIds(opts, this.searchWhere(opts.query), "COALESCE(n.kana, n.front)");
+    const search = this.searchWhere(opts.query);
+    const links = opts.links ? (await this.linkFilter(opts.links)).part : null;
+    const where =
+      search && links
+        ? { sql: `${search.sql} AND ${links.sql}`, vals: [...search.vals, ...links.vals] }
+        : (search ?? links);
+    const { ids, ...page } = await this.browseIds(opts, where, "COALESCE(n.kana, n.front)");
     return { ...page, notes: await this.presentNotes(ids) };
   }
 
@@ -1300,6 +1443,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     type?: NoteType;
     limit?: number;
     offset?: number;
+    /** Only notes linking (furigana markup) to a word that has no note; each lists them in missing_links. */
+    missing_links?: boolean;
   }) {
     const where = ["n.user_id = ?"];
     const vals: unknown[] = [this.userId];
@@ -1307,6 +1452,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     if (search) {
       where.push(search.sql);
       vals.push(...search.vals);
+    }
+    const links = opts.missing_links ? await this.linkFilter("missing") : null;
+    if (links) {
+      where.push(links.part.sql);
+      vals.push(...links.part.vals);
     }
     if (opts.deck) {
       where.push(`d.name = ?`);
@@ -1340,14 +1490,20 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         .bind(ids)
         .all<{ note_id: string; tag: string }>(),
     ]);
-    return results.map((n) =>
-      this.presentNote(
+    return results.map((n) => {
+      const note = this.presentNote(
         n,
         n.deck_name,
         tags.results.filter((t) => t.note_id === n.id).map((t) => t.tag),
         cards.results.filter((c) => c.note_id === n.id),
-      ),
-    );
+      );
+      if (!links) return note;
+      const missing = (links.scan.get(n.id) ?? []).filter(isMissing);
+      return {
+        ...note,
+        missing_links: missing.map((l) => ({ base: l.base, reading: l.reading, word: l.word, field: l.field })),
+      };
+    });
   }
 
   /**

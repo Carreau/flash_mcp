@@ -147,6 +147,7 @@ export const BROWSE_SORTS = ["due", "last_reviewed", "weakest", "strongest", "la
 type BrowseSort = (typeof BROWSE_SORTS)[number];
 export const BROWSE_STATES = ["new", "learning", "review", "suspended"] as const;
 export const BROWSE_DUE = ["now", "today", "overdue"] as const;
+export const BROWSE_LINKS = ["any", "missing"] as const;
 
 /** Filters, sort and page of the cards browser. */
 export interface BrowseOptions {
@@ -164,6 +165,8 @@ export interface BrowseOptions {
   due?: (typeof BROWSE_DUE)[number];
   /** Notes with an active, started card whose stability is below this many days. */
   weak_below_days?: number;
+  /** Japanese only: notes with furigana markup (any) or linking to a word that has no note (missing). */
+  links?: (typeof BROWSE_LINKS)[number];
   sort?: BrowseSort;
   limit?: number;
   offset?: number;
