@@ -16,7 +16,7 @@ Sorting on the client would have meant shipping thousands of notes to the phone.
 [ Search kanji, kana, meaning…                 ]
 [ Sort: Due (soonest first)       ▾] [Filters 2]
  #animals ×   weak < 7 d ×   Clear all            ← active filters, one tap removes one
- 812 notes · showing 50                  ☰ / ≡    ← per-direction rows / one line per note
+ 812 notes · showing 50   (?) [Directions|One line] ← "?" opens the legend; per-direction rows / one line per note
 ┌───────────────────────────────────────────────┐
 │ 犬  いぬ  dog                     overdue 2d  │ ← note header + earliest due
 │ 漢→か ▕██████████░░│░░│░▏ 30 d      in 5 d    │
@@ -24,7 +24,6 @@ Sorting on the client would have meant shipping thousands of notes to the phone.
 │ か→意 ▕ · · · · · · · ·▏ new                  │
 │ #animals #pets                                │
 └───────────────────────────────────────────────┘
- ▸ How to read the bars                           ← legend (collapsed)
 ```
 
 The Filters button opens an inline sheet with tag pills (each with a count, sorted by count
@@ -61,10 +60,11 @@ back link from a note returns to the same list and a link can be shared.
 There is one mini-row per card (direction), so "reads 犬 well, weak at producing" shows at a
 glance. The compact layout shows a single row per note: the weakest active card.
 
-- **Length**: stability on a **log scale from 1 day to 1 year**. Faint ticks mark 1 week,
-  1 month and 3 months. Below 1 d it is a stub; past 1 y the bar is full.
+- **Length**: stability on a **log scale from 1 day to 1 year**. Hairline ticks mark 1 week,
+  1 month and 3 months; they are drawn over the track and the fill (not as gaps), so the bar reads
+  as one length. Below 1 d it is a stub; past 1 y the bar is full.
 - **Colour** = state, the same palette as the review screen's chips and rating buttons: review
-  green, learning / relearning amber, new blue (empty track, labelled "new"). Suspended rows are
+  green, learning / relearning amber, new blue (empty outlined track, labelled "new"). Suspended rows are
   grey and hatched. A suspended card of a switched-off direction isn't listed.
 - **Opacity** = retrievability now (`recall_now` from the server, computed by ts-fsrs, FSRS-6).
   A card you're about to forget fades. The opacity stays at 35% or more, so the colour is always

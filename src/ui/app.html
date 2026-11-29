@@ -282,8 +282,17 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .active-f button::after { content: " ×"; font-weight: 700; }
 .active-f button.clear { background: none; color: var(--muted); }
 .active-f button.clear::after { content: ""; }
-.cb-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 2px 6px; min-height: 32px; }
-.cb-status .link { padding: 4px 0; min-height: 32px; }
+.cb-status { display: flex; align-items: center; gap: 8px; margin: 2px 2px 8px; min-height: 34px; }
+.cb-status > [aria-live] { flex: 1; min-width: 0; }
+/* Layout switch (segmented) and the "?" that opens the legend. Small, with a taller touch area. */
+.seg { flex: none; display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 99px; background: var(--soft); }
+.seg button, .lg-btn { position: relative; min-height: 28px; font-size: .78rem; line-height: 1; border-radius: 99px; color: var(--muted); }
+.seg button { padding: 2px 10px; border: 0; background: none; }
+.seg button[aria-pressed="true"] { background: var(--card); color: var(--fg); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+.seg button::after, .lg-btn::after { content: ""; position: absolute; inset: -8px 0; }
+.lg-btn { flex: none; width: 28px; padding: 0; font-weight: 700; background: var(--card); }
+.lg-btn::after { inset: -8px -4px; }
+.lg-btn[aria-expanded="true"] { background: var(--new-bg); color: var(--accent); border-color: var(--accent); }
 /* Note row: header (word + earliest due), then one stability line per direction. */
 .rowhead { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .rowhead .line { flex: 1; min-width: 0; }
@@ -291,29 +300,37 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .ndue.over, .when.over { color: var(--bad); font-weight: 600; }
 .ndue.due, .when.due { color: var(--fg); font-weight: 600; }
 .ndue.isnew { color: var(--accent); }
-.dlines { display: grid; grid-template-columns: 3.3em minmax(40px, 1fr) 3.6em 6.4em; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: .78rem; }
+.rowhead .line > span:not(.k):not(.mean) { font-size: 1rem; }
+.rowhead .mean { font-size: .95rem; }
+.dlines { display: grid; grid-template-columns: 3.3em minmax(40px, 1fr) 3.6em 6.4em; align-items: center; gap: 5px 8px; margin-top: 10px; font-size: .78rem; }
 .dl-dir { white-space: nowrap; font-weight: 600; }
 .dface { color: var(--fc); }
-.stab { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+.stab { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); font-weight: 600; white-space: nowrap; }
+.stab.isnew { color: var(--accent); font-weight: 400; }
 .when { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
-.row .chips { margin-top: 6px; }
+.dlines .when { text-align: right; }
+.row .chips { margin-top: 10px; gap: 4px 6px; }
+.row .tag { font-size: .72rem; padding: 1px 8px; }
 /* Stability meter: log scale 1 d … 1 y, ticks at 1 w, 1 mo, 3 mo. */
 .meter { --mc: var(--ok); position: relative; display: block; height: 8px; border-radius: 99px; background: var(--soft); overflow: hidden; min-width: 0; }
 .meter.big { height: 12px; }
 .meter > i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--w, 0); background: var(--mc); opacity: var(--r, 1); border-radius: 99px; }
-.meter::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, transparent calc(33.0% - 1px), var(--card) calc(33.0% - 1px), var(--card) 33.0%, transparent 33.0%,
-    transparent calc(57.7% - 1px), var(--card) calc(57.7% - 1px), var(--card) 57.7%, transparent 57.7%,
-    transparent calc(76.3% - 1px), var(--card) calc(76.3% - 1px), var(--card) 76.3%, transparent 76.3%); }
+/* Ticks: hairlines drawn over the track and the fill, so the bar stays one continuous length. */
+.meter::after { --tk: color-mix(in srgb, var(--fg) 30%, transparent); content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent calc(33.0% - 1px), var(--tk) calc(33.0% - 1px), var(--tk) 33.0%, transparent 33.0%,
+    transparent calc(57.7% - 1px), var(--tk) calc(57.7% - 1px), var(--tk) 57.7%, transparent 57.7%,
+    transparent calc(76.3% - 1px), var(--tk) calc(76.3% - 1px), var(--tk) 76.3%, transparent 76.3%); }
 .meter.st-review { --mc: var(--ok); }
 .meter.st-learning { --mc: var(--warn); }
-.meter.st-new { background: repeating-linear-gradient(90deg, var(--new-bg) 0 6px, transparent 6px 10px); }
+/* New: an empty, outlined track (nothing to measure yet). */
+.meter.st-new { background: var(--new-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.meter.st-new::after { content: none; }
 .meter.st-suspended { --mc: var(--muted); opacity: .55; }
 .meter.st-suspended > i { background: repeating-linear-gradient(135deg, var(--muted) 0 3px, transparent 3px 6px); }
 /* Legend */
-.legend { margin: 10px 2px 0; font-size: .85rem; color: var(--muted); }
-.legend summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
-.lg-body p { margin: 4px 0 8px; }
+.legend { margin: 0 0 10px; padding: 10px 14px; font-size: .85rem; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.legend p { margin: 0 0 8px; }
+.legend p:last-child { margin: 8px 0 0; }
 .lg-row { display: grid; grid-template-columns: minmax(80px, 160px) minmax(0, 1fr); gap: 10px; align-items: center; margin: 6px 0; }
 .lg-meter { display: block; position: relative; padding-bottom: 16px; }
 .lg-scale span { position: absolute; top: 12px; transform: translateX(-50%); font-size: .68rem; white-space: nowrap; }
@@ -324,9 +341,9 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .dt-title .k { font-size: 1.8rem; font-weight: 600; }
 .dcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .dcard { padding: 12px 14px; }
-.dc-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.dc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
 .dc-head .dl-dir { font-size: 1rem; }
-.dc-head .trunc { flex: 1; min-width: 0; }
+.dc-desc { order: 1; flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
 .stchip { font-size: .72rem; padding: 1px 8px; border-radius: 99px; white-space: nowrap; margin-left: auto; }
 .stchip.st-new { background: var(--new-bg); color: var(--accent); }
 .stchip.st-learning { background: var(--warn-bg); color: var(--warn); }
@@ -1387,7 +1404,7 @@ function meter(c, big) {
 function cardLine(c) {
   const du = dueInfo(c);
   return [dirLabel(c.direction), meter(c),
-    h("span", { class: "stab", "aria-hidden": "true" }, c.state === "new" ? "new" : fmtDays(c.stability_days)),
+    h("span", { class: "stab" + (c.state === "new" ? " isnew" : ""), "aria-hidden": "true" }, c.state === "new" ? "new" : fmtDays(c.stability_days)),
     h("span", { class: "when " + du.cls, "aria-hidden": "true" }, c.state === "new" ? "" : du.text)];
 }
 
@@ -1439,14 +1456,14 @@ function legend() {
     [["1 d", 0], ["1 w", meterTicks[0]], ["1 mo", meterTicks[1]], ["3 mo", meterTicks[2]], ["1 y", 1]]
       .map(([t, x]) => h("span", { style: `left:${(x * 100).toFixed(1)}%` }, t)));
   const row = (m, text) => h("div", { class: "lg-row" }, m, h("span", null, text));
-  return h("details", { class: "legend" }, h("summary", null, "How to read the bars"),
+  return h("div", { class: "legend", id: "cards-legend", hidden: true },
     h("div", { class: "lg-body" },
       h("p", null, "One row per direction. The bar is the card's stability (how long the memory holds), on a log scale from 1 day to 1 year:"),
       h("div", { class: "lg-row" }, h("span", { class: "lg-meter" }, ex("review", 365, 1), scale), h("span", null, "")),
       row(ex("review", 60, 0.97), "review: green"), row(ex("learning", 2, 0.9), "learning / relearning: amber"),
-      row(ex("new", 0, null), "new: empty"), row(ex("suspended", 20, 0.9), "suspended: grey"),
+      row(ex("new", 0, null), "new: empty outline"), row(ex("suspended", 20, 0.9), "suspended: grey, hatched"),
       row(ex("review", 60, 0.62), "faded: you are starting to forget it (lower recall chance now)"),
-      h("p", null, "The right column says when the card is due. The note's header shows its earliest due card; \"One line per note\" shows only its weakest card.")));
+      h("p", null, "The right column says when the card is due. The note's header shows its earliest due card; \"One line\" shows only its weakest card.")));
 }
 
 async function viewCards(tok) {
@@ -1469,11 +1486,16 @@ async function viewCards(tok) {
   sortSel.value = C.sort;
   const setSheet = (open) => { sheet.hidden = !open; fbtn.setAttribute("aria-expanded", String(open)); if (open) drawSheet(); };
   const fbtn = h("button", { type: "button", class: "fbtn", "aria-expanded": "false", onclick: () => setSheet(sheet.hidden) });
-  const viewBtn = h("button", { type: "button", class: "link small", onclick: () => {
-    compact = !compact; store.set("cardsView", compact ? "compact" : ""); syncView(); reload();
-  } });
-  const syncView = () => { viewBtn.textContent = compact ? "Show every direction" : "One line per note"; };
+  const setView = (v) => { if (v === compact) return; compact = v; store.set("cardsView", compact ? "compact" : ""); syncView(); reload(); };
+  const viewAll = h("button", { type: "button", title: "One row per direction", onclick: () => setView(false) }, "Directions");
+  const viewOne = h("button", { type: "button", title: "One line per note: its weakest card", onclick: () => setView(true) }, "One line");
+  const viewBtn = h("span", { class: "seg", role: "group", "aria-label": "Layout" }, viewAll, viewOne);
+  const syncView = () => { viewAll.setAttribute("aria-pressed", String(!compact)); viewOne.setAttribute("aria-pressed", String(compact)); };
   syncView();
+  const legendEl = legend();
+  const legendBtn = h("button", { type: "button", class: "lg-btn", "aria-label": "How to read the bars", title: "How to read the bars",
+    "aria-expanded": "false", "aria-controls": "cards-legend",
+    onclick: () => { legendEl.hidden = !legendEl.hidden; legendBtn.setAttribute("aria-expanded", String(!legendEl.hidden)); } }, "?");
 
   const pill = (text, on, onclick, n) => h("button", { type: "button", class: "pill", "aria-pressed": String(!!on), onclick },
     text, n != null ? h("span", { class: "n" }, n) : null);
@@ -1538,7 +1560,7 @@ async function viewCards(tok) {
 
   main.append(h("div", { class: "filters" }, search),
     h("div", { class: "cb-bar" }, sortSel, fbtn), sheet, active,
-    h("div", { class: "cb-status muted small" }, status, viewBtn), list, more, legend());
+    h("div", { class: "cb-status muted small" }, status, legendBtn, viewBtn), legendEl, list, more);
   drawActive();
 
   (tagsCache ? Promise.resolve(tagsCache) : api("/api/tags")).then((tags) => {
@@ -1658,7 +1680,7 @@ function drawDetail(note) {
     const kv = (k, v, title) => [h("dt", null, k), h("dd", { title }, v)];
     const started = c.state !== "new";
     return h("section", { class: "panel dcard" },
-      h("div", { class: "dc-head" }, dirLabel(c.direction), h("span", { class: "small muted trunc" }, DIR_NAME[c.direction] || ""),
+      h("div", { class: "dc-head" }, dirLabel(c.direction), h("span", { class: "small muted dc-desc" }, DIR_NAME[c.direction] || ""),
         h("span", { class: `stchip ${stateClass(c)}` }, stateName(c))),
       started ? h("div", { class: "dc-meter" }, meter(c, true),
         h("span", { class: "dc-stab" }, fmtDays(c.stability_days), c.recall_now != null ? h("small", null, " · recall " + fmtPct(c.recall_now)) : null)) : null,
