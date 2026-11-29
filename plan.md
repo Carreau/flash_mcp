@@ -59,6 +59,8 @@ Rules (in `src/model/directions.ts`):
 - Card state is a cache: the review log is the source of truth.
 - `rate` accepts `reviewed_at` in the past (lesson ratings are recorded afterwards). If `reviewed_at` ≥ `last_review`, apply it incrementally. Otherwise replay the card's whole log in time order to rebuild its state.
 - Grouping for recall: `get_due` returns one item per note, listing that note's due directions grouped by prompt face. Example: `{note: 犬, prompts: [{show: "kanji", ask: ["kana","meaning"], card_ids: {...}}]}`. The caller (Claude in chat, or the future UI) shows one face, collects every answer, and rates each card separately.
+- Daily new-note budget (2026-11-29, issue #3; details in docs/store-core.md): per user and language `new_per_day` (default 8) and `new_min` (default 3) in user_settings (`settings` tool in every language). A note is introduced on the local day of its first scheduling review, any source (lesson-added and quizzed words count; imports, nudges, seen marks and early answers don't). Due reviews > 2x the typical daily load (scheduling reviews per studied day over 14 days, min 10, 20 without history) shrink the day's budget to new_min. get_due serves at most the remaining budget (new_limit caps further), keeps up to new_min slots (at most half a batch) for new notes even under a backlog and spreads them among the reviews; `new_today {introduced, budget, remaining, reduced_by_backlog?}` in get_due and session_start. Before this, new cards came strictly after due reviews and new_limit capped each call, not the day.
+- Easy pushes siblings (same date): a verified, non-early Easy moves the note's other cards forward through the nudge machinery: new siblings get half of what an Easy would give (they become review cards), started siblings weaker than half the Easy card's stability get a `later` with weight 0.5. Suspended siblings and siblings reviewed that day are left alone. Logged in card_nudges with `review_id` and `undo` (migration `0016_sibling_push.sql`); regrade_reviews follows (to easy → push, away from easy → undo on unchanged cards). Results report `siblings_pushed`. This is the "soft coupling between sibling directions" listed below as out of scope, now done for Easy only.
 
 ## MCP tools (`src/mcp.ts`)
 
@@ -155,7 +157,7 @@ The main client is Claude acting as a Japanese teacher: one call opens a session
 
 ## Out of scope (later)
 
-Review web UI, audio/sound directions, kanji-component (single-character) tracking, soft coupling between sibling directions.
+Review web UI, audio/sound directions, kanji-component (single-character) tracking, soft coupling between sibling directions (beyond Easy pushing siblings, see Scheduling).
 
 ### TBD: listening ("audio") face (idea, 2026-11-29, owner)
 

@@ -61,9 +61,11 @@ class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNote
   // protected building blocks
   writes(now?): Writes<NI, NU>; commit(w); id(); tz(tz?);
   parseReviewTime(v, now, tz); parseSchedule(s, tz, what?);
-  planRatings(w, entries: RatingEntry<D>[]) → { final, entries };
-  dueRows<F>(q: DueQuery<D>, now) → { gap, ahead, results, held };  // rows carry F (face columns)
-  dueCounts(due, now); unknownDecks(names); latestFeedback(cardIds);
+  planRatings(w, entries: RatingEntry<D>[], {tz}) → { final, entries, siblings };  // siblings: Easy pushes
+  dueRows<F>(q: DueQuery<D>, now) → { gap, ahead, results, held };  // rows carry F (face columns) + note_started
+  newToday(now, tz) → NewToday;                          // daily new-note budget
+  pickDueNotes(results, {limit, new_limit, include_new}, budget, now) → { notes, newCardsAvailable };
+  dueCounts(due, now, newCardsAvailable?); unknownDecks(names); latestFeedback(cardIds);
   openSession({since, tz, kind, decks}, now) → { sessionId, since, sinceSource, openSessions, recentlyClosed };
   deckOverview(decks, since, now, defaultDirections);
   beginSessionEnd(sessionId, request, append) → { session, requestHash, appending, duplicate };
@@ -71,6 +73,61 @@ class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNote
   getDeck(name); loadDecks(); deckResolver(w, decks); cardsByIds/cardsOf/cardsOfNotes; cardSummaries; reviewHistory;
 }
 ```
+
+## Daily new-note budget and Easy sibling pushes (2026-11-29, issue #3)
+
+Both live in the core, so ja, de and en behave the same.
+
+**Budget** (`newToday`, `pickDueNotes`, settings `getNewCardSettings` / `updateNewCardSettings`):
+
+- Settings per user and language in `user_settings.settings.new_cards.<language>` =
+  `{new_per_day, new_min}` (defaults 8 / 3; 0 <= new_min <= new_per_day <= 200). ja's `settings`
+  tool takes them next to `furigana_known_days`; de / en got a `settings` tool with just these two.
+- **Introduced today** = distinct notes whose first scheduling review (`affects_schedule = 1`, or
+  a regraded row) falls on today's local date in the learner's tz, whatever the source (ui,
+  lesson, chat, self). Words added in a lesson and quizzed therefore count. Early answers, nudges,
+  seen marks and bulk imports write no such row and don't count. A sibling push (below) is a
+  nudge, so it doesn't count either; the Easy review that caused it does.
+- **Backlog**: due reviews now (all decks, held-back siblings included, cards waiting for grading
+  excluded) > 2 x the typical daily load → budget = new_min (at least 1 unless new_per_day is 0),
+  `reduced_by_backlog: true`. Typical daily load = scheduling reviews per studied local day over
+  the 14 days before today, at least 10; 20 with no history.
+- `remaining = max(0, budget - introduced)`. A "new note" for the budget is a note with no
+  started card (`note_started` in `dueRows`); new cards of an already started note (a sibling
+  direction was reviewed) are served like reviews and don't use the budget.
+- `pickDueNotes`: new notes = the first `remaining` new notes (creation order), further capped by
+  `new_limit`; none with `include_new: false`. Up to `min(remaining, new_min)` slots (at most half
+  the batch) stay reserved for new notes when reviews would fill the batch, and the new notes are
+  spread evenly among the due reviews (new note i after ceil((i+1) x reviews / (news+1)) reviews,
+  so a review comes first). Practice-ahead reviews (not due yet) come last.
+- get_due returns `new_today {introduced, budget, remaining, reduced_by_backlog?}`;
+  `new_cards_available` counts the new cards askable today (within the budget). session_start
+  returns `new_today` once at the top level (also in compact mode).
+
+**Easy pushes siblings** (`planSiblingPushes`, called at the end of `planRatings`, so rate,
+session_end and UI reviews all get it; `planUndoPushes` for regrades):
+
+- For each card whose latest scheduling review in the batch is a verified Easy (not early, not
+  `verified: false`), the note's other cards are pushed at the Easy review's time with weight 0.5:
+  a NEW sibling gets half of what an Easy would give it (stability and interval; it becomes a
+  review card with reps 0, since a Good on a new card only starts the 10-minute learning steps); a
+  started sibling whose stability is below half the Easy card's new stability gets the usual
+  `later` (half of a Good's gain, never earlier than its due date).
+- Skipped: suspended siblings, siblings rated in the same batch, siblings whose last_review is on
+  or after the start of the Easy review's local day, siblings the teacher nudged later/sooner in
+  the last 24 h. Cards created in the same session_end batch count as siblings. An explicit nudge
+  in the same session_end on a pushed card is skipped.
+- Each push is a `card_nudges` row: action `later`, weight 0.5, reason
+  `sibling rated easy (<direction>)`, `review_id` = the Easy review, `undo` = `{before,
+initial_state, after}` (migration `0016_sibling_push.sql`). Like any nudge the new state becomes
+  the card's `initial_state`, so later replays of that card start from it (deterministic). The
+  Easy card's own replays don't re-run pushes; pushes are events tied to that review row.
+- Regrades follow: a review regraded TO easy pushes (as of its own time, same rules); one
+  regraded AWAY from easy restores `before` / `initial_state` on each pushed card whose schedule
+  is still exactly the pushed one (else the card keeps its schedule), logged as an `undo` nudge.
+- Reported as `siblings_pushed` (rate: on the Easy entry; session_end: in summary; regrade:
+  `siblings_pushed` / `siblings_restored`). Patterns count them as `sibling_later` /
+  `sibling_undo`.
 
 `Writes` builds its note INSERT and UPDATE from `BaseNoteInsert` (id, deck_id, type,
 enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.

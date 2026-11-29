@@ -343,6 +343,7 @@ async function handleWord(api: Api, lang: "de" | "en", store: StoreDe | StoreEn)
         include_new: bool(q.get("include_new")),
         ask_mode: mode,
         include_not_due: bool(q.get("include_not_due")),
+        tz: str(q.get("tz")),
       }),
     );
   }
@@ -388,6 +389,7 @@ async function handleJa(api: Api): Promise<Response> {
           : undefined,
         // Practice ahead of schedule (cards not due yet).
         include_not_due: bool(q.get("include_not_due")),
+        tz: str(q.get("tz")),
       } as Parameters<Store["getDue"]>[0]),
     );
   }

@@ -75,6 +75,13 @@ export function parseTime(v: string | number, tz: string): number {
   return Date.parse(s);
 }
 
+/** Start (inclusive) and end (exclusive) of the local calendar day containing `ms` in `tz`, as epoch ms. */
+export function localDayBounds(ms: number, tz: string): [number, number] {
+  const [y, mo, d] = formatLocal(ms, tz).slice(0, 10).split("-").map(Number) as [number, number, number];
+  const day = (n: number) => new Date(Date.UTC(y, mo - 1, n)).toISOString().slice(0, 10);
+  return [parseTime(day(d), tz), parseTime(day(d + 1), tz)];
+}
+
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 /**

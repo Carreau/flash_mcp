@@ -867,6 +867,9 @@ const SIZES = [10, 20, 50];
 const pickedSize = () => store.get("sessionSize", "20"); // "10" | "20" | "50" | "all"
 const totalDue = () => (R.counts?.due_review_cards ?? 0) + (R.counts?.new_cards_available ?? 0);
 const newCounts = () => ({ again: 0, hard: 0, good: 0, easy: 0, later: 0 });
+/** " · 3 of 8 new today" from get_due's new_today (the daily new-note budget). */
+const newTodayText = (c) => c.new_today ? ` · ${c.new_today.introduced} of ${c.new_today.budget} new today` : "";
+const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 // R.screen: "home" (pick a size) | "run" (reviewing) | "summary". R.target = cards in this session.
 R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = null; R.fcSel = 0;
 
@@ -874,8 +877,8 @@ R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = nul
 async function loadDue(n = 1) {
   const lim = Math.max(1, Math.min(n, 100));
   const params = R.practice
-    ? { deck: curDeck(), limit: lim, new_limit: lim, include_not_due: "true", ask_mode: askMode() }
-    : { deck: curDeck(), limit: lim, ask_mode: askMode() };
+    ? { deck: curDeck(), limit: lim, new_limit: lim, include_not_due: "true", ask_mode: askMode(), tz: localTz() }
+    : { deck: curDeck(), limit: lim, ask_mode: askMode(), tz: localTz() };
   const [d, pend, fb] = await Promise.all([
     api("/api/due" + qs(params)),
     api("/api/pending" + qs({ deck: curDeck(), limit: 1 })).catch(() => null),
@@ -995,7 +998,7 @@ function drawHome() {
   if (!R.practice && !total) {
     main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
       h("div", { class: "big" }, "Nothing due"),
-      h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available`),
+      h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available${newTodayText(c)}`),
       fc,
       R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
       h("button", { onclick: () => { R.loaded = false; R.fcKey = null; route(); } }, "Check again")));
@@ -1012,7 +1015,7 @@ function drawHome() {
     onclick: () => { store.set("sessionSize", o.key); drawReview(); } }, o.label, o.sub ? h("small", null, o.sub) : null));
   main.replaceChildren(...topInfo(), h("div", { class: "panel home" },
     h("div", { class: "big" }, R.practice ? "Practice" : `${total} to review`),
-    h("p", { class: "sub" }, R.practice ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new. How many now?`),
+    h("p", { class: "sub" }, R.practice ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new${newTodayText(c)}. How many now?`),
     opts.length > 1 ? h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons) : null,
     h("button", { class: "primary start", id: "start", onclick: () => startSession(sel.n) }, `Start ${sel.n}`),
     h("div", { style: "margin-top:16px" }, fc)));

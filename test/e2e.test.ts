@@ -324,7 +324,10 @@ describe("oauth + mcp end to end", () => {
     expect(tools.map((t) => t.name)).toEqual(
       expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]),
     );
-    expect(tools.map((t) => t.name)).not.toContain("settings");
+    // settings: the daily new-note budget only (no furigana_known_days).
+    const settings = tools.find((t) => t.name === "settings")!;
+    expect(settings.inputSchema).toHaveProperty("properties.new_per_day");
+    expect(settings.inputSchema).not.toHaveProperty("properties.furigana_known_days");
     // Same shared tools as the Japanese server.
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["nudge_cards", "lesson_history"]));
     for (const bad of [/kana/i, /kanji/i, /romaji/i, /furigana/i, /\bIME\b/])

@@ -19,6 +19,9 @@ import {
   SEEN_NOTE,
   registerNudgeTool,
   registerRegradeTool,
+  registerNewCardSettingsTool,
+  NEW_BUDGET_NOTE,
+  EASY_SIBLINGS_NOTE,
   PROGRESS_NOTE,
   scheduleSchema,
   tzSchema,
@@ -136,7 +139,7 @@ const noteEdit = {
 const INSTRUCTIONS = `English flashcards with spaced repetition (FSRS). The learner is a French native; you are their English teacher and may speak French. Meanings are stored and answered in French. Essential rules:
 1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" and "fuzzy" (matched by sound only) in every result.
 2. Show only the prompt's "show" face; reveal the answer, after_answer (full form, trap, notes, example) only AFTER the learner answered.
-3. Rate honestly: again = not recalled, hard = with effort or a wrong past / participle, good = recalled, easy = instant. Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+3. Rate honestly: again = not recalled, hard = with effort or a wrong past / participle, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
 4. Spelling matters in typed answers (UK and US both right; capitals ignored). Irregular verbs are graded as parts (word, past, participle): ask all three ("go, went, gone") and send parts with the rating, e.g. {past: false}. Phrasal verbs: the particle matters. French answers: accents and leading articles are ignored. Voice: judge what was heard; pronunciation goes in feedback, never in the rating.
 5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
@@ -156,7 +159,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
       description:
         `${RECENT_LESSONS_NOTE} ` +
         "Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, " +
-        "plus open_sessions (<12 h, never closed), server_version/tools_hash and the first due prompts (like get_due).",
+        "plus open_sessions (<12 h, never closed), server_version/tools_hash, new_today (today's new-note budget, see get_due) and the first due prompts (like get_due).",
       inputSchema: z.object({
         decks: z.array(short()).max(50).optional().describe("Deck names; all when omitted"),
         kind: z.enum(["text", "voice"]).optional().describe("voice: reviews default to source 'lesson'"),
@@ -192,7 +195,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
         "Unknown words are created when meaning is given, unknown basic notes when back is given. Ambiguous/unmatched entries are skipped and listed in problems. " +
         "The exact same call again returns duplicate_request; a closed session is refused unless append: true. " +
         "Voice sessions: reviews without reviewed_at are spread evenly, in order, between the session's start and its end. " +
-        "Returns summary, progress, problems, fuzzy, notes created; verbose: true adds per review next due and interval_days (null for early). dry_run: true checks the batch without writing.",
+        "Returns summary, progress, problems, fuzzy, notes created; verbose: true adds per review next due and interval_days (null for early). dry_run: true checks the batch without writing. " +
+        EASY_SIBLINGS_NOTE,
       inputSchema: z.object({
         session_id: z.string(),
         reviews: z
@@ -485,7 +489,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
         `Grading: ${ENGLISH_RULES} ` +
         "Due cards grouped per note into prompts: show the `show` face (en, meaning = French, front, back), ask the `ask` faces, grade each card_id. " +
         "meaning>en asks of irregular verbs carry parts (word, past, participle) with accept lists. after_answer {full, ipa?, verb_forms?, trap, notes, example?, feedback?}: only AFTER the answer. " +
-        "Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews.",
+        "Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. " +
+        NEW_BUDGET_NOTE,
       inputSchema: z.object({
         deck: short().optional(),
         decks: z.array(short()).max(50).optional(),
@@ -494,7 +499,13 @@ function registerTools(server: McpServer, store: StoreEn): void {
         ask_mode: askMode,
         limit: z.number().int().min(1).max(200).optional().describe("Max notes (default 20)"),
         include_new: z.boolean().optional(),
-        new_limit: z.number().int().min(0).max(200).optional().describe("Max new notes (default 10)"),
+        new_limit: z
+          .number()
+          .int()
+          .min(0)
+          .max(200)
+          .optional()
+          .describe("Max new notes in this call (default: today's budget)"),
         sibling_gap_hours: z.number().min(0).max(72).optional().describe("Default 6"),
         all_prompts: z.boolean().optional().describe("Every due prompt per note (answers may leak)"),
         include_not_due: z.boolean().optional(),
@@ -502,7 +513,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
       }),
       annotations: ro,
     },
-    wrap(async ({ tz: _, ...a }) => store.getDue(a)),
+    wrap(async (a, tz) => store.getDue({ ...a, tz })),
   );
 
   server.registerTool(
@@ -510,7 +521,8 @@ function registerTools(server: McpServer, store: StoreEn): void {
     {
       description:
         `Grading: ${ENGLISH_RULES} ` +
-        "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. interval_days = next due − reviewed_at.",
+        "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. interval_days = next due − reviewed_at. " +
+        EASY_SIBLINGS_NOTE,
       inputSchema: z.object({
         reviews: z
           .array(
@@ -602,6 +614,7 @@ function registerTools(server: McpServer, store: StoreEn): void {
   registerLessonHistoryTool(server, store);
   registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);
+  registerNewCardSettingsTool(server, store);
 }
 
 export const TOOLS_HASH_EN = await hashToolDefs(

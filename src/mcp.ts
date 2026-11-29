@@ -78,7 +78,7 @@ export function tzSchema() {
  * tools/list until the connector is reconnected, and this stateless server can't push
  * tools/list_changed, so session_start reports both and the instructions say what to do.
  */
-export const SERVER_DATE = "2026-11-28";
+export const SERVER_DATE = "2026-11-29";
 
 /** Stable JSON: object keys sorted, so the hash doesn't depend on property order. */
 function stableJson(v: unknown): string {
@@ -161,7 +161,7 @@ export const DEFAULT_TZ = (() => {
 const INSTRUCTIONS = `Japanese flashcards with spaced repetition (FSRS). You are the learner's Japanese teacher. Essential rules:
 1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" in every result.
 2. Show only the prompt's "show" face; reveal the answer, trap and notes only AFTER the learner answered.
-3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant. Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
 4. Kana faces: only the reading matters; romaji and IME kanji are correct (verified: false when the reading couldn't be checked). Sentences: each {漢字|かな} segment of the answer may be typed in kanji or kana.
 5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
@@ -319,6 +319,7 @@ export function registerRegradeTool(
   store: {
     regradeReviews: (
       items: { review_id: string; rating: "again" | "hard" | "good" | "easy"; reason?: string | null }[],
+      opts: { tz?: string },
     ) => Promise<unknown>;
   },
 ) {
@@ -328,7 +329,8 @@ export function registerRegradeTool(
       description:
         "Correct earlier reviews, e.g. a right answer the phone UI rated again. Give review_id (from note_history) and the corrected rating. " +
         "The old review stays in note_history with superseded_by; a new review with the same time, answer and source replaces it, and the card's schedule is replayed (lapses and struggled lists follow). " +
-        "reason becomes the review's feedback, shown to the learner (keep it short and kind).",
+        "reason becomes the review's feedback, shown to the learner (keep it short and kind). " +
+        "Sibling pushes follow the Easy: regraded to easy → the note's other cards are pushed (siblings_pushed, as for rate); regraded away from easy → its pushes are undone on cards unchanged since (siblings_restored).",
       inputSchema: z.object({
         reviews: z
           .array(
@@ -344,7 +346,7 @@ export function registerRegradeTool(
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    wrap(async (a) => store.regradeReviews(a.reviews)),
+    wrap(async (a, tz) => store.regradeReviews(a.reviews, { tz })),
   );
 }
 
@@ -367,6 +369,48 @@ export function registerLessonHistoryTool(
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     wrap(async (a) => store.lessonHistory(a)),
+  );
+}
+
+/** Daily new-note budget (get_due / session_start, every language). */
+export const NEW_BUDGET_NOTE =
+  "New notes follow a daily budget (settings new_per_day, default 8): a note counts as introduced on the local day of its first scheduling review (any source: UI, lesson, chat; words added in a lesson and quizzed count, imports alone don't). " +
+  "When due reviews exceed 2x the typical daily load (reviews per studied day over 14 days), the budget drops to new_min (default 3). new_today {introduced, budget, remaining, reduced_by_backlog?}. " +
+  "Up to new_min new notes are kept in every batch (at most half of it) even with a review backlog, spread among the reviews: introduce them where they come. " +
+  "new_limit caps new notes per call further; include_new: false gives none. New cards of notes already started (a sibling direction was reviewed) don't use the budget. new_cards_available = new cards askable today.";
+
+/** Easy pushes siblings (rate / session_end / regrade_reviews, every language). */
+export const EASY_SIBLINGS_NOTE =
+  "Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. " +
+  "Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.";
+
+const NEW_SETTINGS_NOTE =
+  "new_per_day (default 8): new notes to introduce per local day in this language; new_min (default 3, 0..new_per_day): the budget when reviews pile up and the new notes kept in every get_due batch (see get_due).";
+const newCardSettingsFields = {
+  new_per_day: z.number().int().min(0).max(200).optional(),
+  new_min: z.number().int().min(0).max(200).optional(),
+};
+
+/** settings in the de / en servers: the daily new-note budget only. */
+export function registerNewCardSettingsTool(
+  server: McpServer,
+  store: {
+    getNewCardSettings: () => Promise<unknown>;
+    updateNewCardSettings: (patch: { new_per_day?: number; new_min?: number }) => Promise<unknown>;
+  },
+) {
+  server.registerTool(
+    "settings",
+    {
+      description: `Read or change the learner's settings for this language. ${NEW_SETTINGS_NOTE} Call without fields to read.`,
+      inputSchema: z.object(newCardSettingsFields),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    wrap(async (a) =>
+      a.new_per_day === undefined && a.new_min === undefined
+        ? store.getNewCardSettings()
+        : store.updateNewCardSettings(a),
+    ),
   );
 }
 
@@ -476,7 +520,8 @@ function registerTools(server: McpServer, store: Store): void {
         "Counts: decks[].due.due_reviews = available_now + held_back (cards held back for a few hours because a sibling direction was just reviewed). " +
         "server_version / tools_hash: compare with earlier calls in this conversation (see instructions). " +
         "open_sessions: sessions younger than 12 h that were never closed (session_id, started_at, age_hours, kind): close them with session_end (pass their reviews) or ignore them; older unclosed sessions are auto-closed here (closed at their last logged review) and a later session_end on one is still accepted. " +
-        "pending_grading (total and per deck): answers the learner typed in the UI with 'Grade later'; read them with get_pending_grading and grade them. Cards waiting for grading are not counted as due.",
+        "pending_grading (total and per deck): answers the learner typed in the UI with 'Grade later'; read them with get_pending_grading and grade them. Cards waiting for grading are not counted as due. " +
+        "new_today: today's new-note budget (see get_due).",
       inputSchema: z.object({
         decks: z.array(short()).max(50).optional().describe("Deck names; all decks when omitted"),
         kind: z
@@ -517,6 +562,7 @@ function registerTools(server: McpServer, store: Store): void {
         "Each review names its card by card_id, or by content: a word {kanji?, kana, direction, rating} (kanji+kana must match exactly; kana alone matches the kana-only note or the single note with that kana; deck narrows), " +
         "or a basic note {front, direction?}. An unknown word is created first when meaning is given (deck's default directions plus the reviewed direction), an unknown basic note when back is given. " +
         "Several reviews of one card apply in reviewed_at order (older than its last review → history replayed). " +
+        `${EASY_SIBLINGS_NOTE} ` +
         "Validation errors (bad rating/time/direction, missing kana/direction, unknown session) abort everything. Ambiguous or unmatched entries are skipped and listed in `problems` with candidates (note_id, kanji, kana, meaning): fix them with rate. " +
         "A review of a card waiting for grading grades it (reviewed_at/answer/source default to the waiting answer's). feedback is shown to the learner. " +
         "Retries: the exact same call again returns duplicate_request: true and writes nothing. A session already closed by session_end is refused (the error says when and what it saved) unless append: true, which adds this batch and skips reviews identical to ones already saved. " +
@@ -854,7 +900,8 @@ function registerTools(server: McpServer, store: Store): void {
         "Cards waiting for grading (UI 'Grade later') are not returned. " +
         "include_not_due: practice ahead of schedule (not-yet-due cards after the due ones); rating such cards counts as an early review. " +
         "Counts: due_review_cards = due reviews askable now (all of them, also those beyond limit); held_back.cards lists due reviews held back by the sibling gap (with `until`; new cards held back are only counted in held_back.new_cards); " +
-        "due_review_cards + held_back.due_review_cards = all due reviews (session_start's due_reviews). returned_cards = cards in the returned prompts.",
+        "due_review_cards + held_back.due_review_cards = all due reviews (session_start's due_reviews). returned_cards = cards in the returned prompts. " +
+        NEW_BUDGET_NOTE,
       inputSchema: z.object({
         deck: short().optional(),
         decks: z.array(short()).max(50).optional().describe("Several decks"),
@@ -866,7 +913,13 @@ function registerTools(server: McpServer, store: Store): void {
         ask_mode: askMode,
         limit: z.number().int().min(1).max(200).optional().describe("Max notes (default 20)"),
         include_new: z.boolean().optional().describe("Include never-reviewed cards (default true)"),
-        new_limit: z.number().int().min(0).max(200).optional().describe("Max new notes (default 10)"),
+        new_limit: z
+          .number()
+          .int()
+          .min(0)
+          .max(200)
+          .optional()
+          .describe("Max new notes in this call (default: what is left of today's budget)"),
         sibling_gap_hours: z
           .number()
           .min(0)
@@ -887,7 +940,7 @@ function registerTools(server: McpServer, store: Store): void {
       }),
       annotations: ro,
     },
-    wrap(async ({ tz: _, ...a }) => store.getDue({ ...a, directions: a.directions as never })),
+    wrap(async (a, tz) => store.getDue({ ...a, tz, directions: a.directions as never })),
   );
 
   server.registerTool(
@@ -898,7 +951,8 @@ function registerTools(server: McpServer, store: Store): void {
         "reviewed_at may be in the past, e.g. for ratings from a lesson; out-of-order history is replayed. Accepts ISO with offset or local 'YYYY-MM-DD HH:mm' in tz. " +
         "answer: what the learner actually said/typed (optional, kept in history). feedback: shown to the learner in the UI. " +
         "Grading answers from get_pending_grading: card_id + rating (+ feedback); reviewed_at, answer and source default to the waiting answer's. " +
-        "interval_days = next due − reviewed_at.",
+        "interval_days = next due − reviewed_at. " +
+        EASY_SIBLINGS_NOTE,
       inputSchema: z.object({
         reviews: z
           .array(
@@ -1006,13 +1060,19 @@ function registerTools(server: McpServer, store: Store): void {
     {
       description:
         "Read or change the learner's settings. furigana_known_days: a furigana reading is hidden once the word's kanji>kana card is in review with at least this stability (days; default 7). " +
+        `${NEW_SETTINGS_NOTE} ` +
         "Call without fields to read.",
       inputSchema: z.object({
         furigana_known_days: z.number().min(0).max(3650).optional(),
+        ...newCardSettingsFields,
       }),
       annotations: rw,
     },
-    wrap(async (a) => (a.furigana_known_days === undefined ? store.getSettings() : store.updateSettings(a))),
+    wrap(async (a) =>
+      a.furigana_known_days === undefined && a.new_per_day === undefined && a.new_min === undefined
+        ? store.getSettings()
+        : store.updateSettings(a),
+    ),
   );
 }
 
