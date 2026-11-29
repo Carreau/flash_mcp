@@ -106,6 +106,13 @@ const basicFields = {
   back: text().describe("English translation"),
   accept: z.array(text()).max(20).optional().describe("Other correct translations"),
   reversible: z.boolean().optional().describe("Also create a back>front card"),
+  directions: z
+    .array(z.enum(DE_BASIC_DIRECTIONS))
+    .min(1)
+    .optional()
+    .describe(
+      "Directions for this new note, e.g. ['back>front'] = production only; overrides reversible and the deck's basic_directions",
+    ),
   notes: text().nullish(),
   trap,
   tags: tags().optional(),
@@ -287,20 +294,30 @@ function registerTools(server: McpServer, store: StoreDe): void {
         name: short(),
         description: text().optional(),
         default_directions: z.array(wordDirection).min(1).optional(),
+        basic_directions: z
+          .array(z.enum(DE_BASIC_DIRECTIONS))
+          .min(1)
+          .optional()
+          .describe("Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only"),
       }),
       annotations: rw,
     },
-    wrap(async (a) => store.createDeck(a.name, a.description, a.default_directions)),
+    wrap(async (a) => store.createDeck(a.name, a.description, a.default_directions, a.basic_directions)),
   );
 
   server.registerTool(
     "update_deck",
     {
       description:
-        "Change a deck's description or default_directions. apply_to_existing: also switch every word note in the deck (switched-off cards are suspended, never deleted).",
+        "Change a deck's description, default_directions (word notes) or basic_directions (sentence notes). apply_to_existing: also switch every word note in the deck (switched-off cards are suspended, never deleted).",
       inputSchema: z.object({
         name: short(),
         default_directions: z.array(wordDirection).min(1).optional(),
+        basic_directions: z
+          .array(z.enum(DE_BASIC_DIRECTIONS))
+          .min(1)
+          .optional()
+          .describe("Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only"),
         description: text().nullish(),
         apply_to_existing: z.boolean().optional(),
       }),

@@ -34,6 +34,8 @@ import {
   activeCardDirections,
   dryRunSessionEnd,
   nudgeOutcome,
+  basicDirections,
+  newBasicDirections,
 } from "./core";
 import type { LanguageSchema } from "./schema";
 import type { BaseNoteFieldUpdate, BaseNoteInsert, Writes as CoreWrites } from "./writes";
@@ -195,6 +197,8 @@ export interface BasicInput {
   back: string;
   accept?: string[] | null;
   reversible?: boolean;
+  /** Directions for a new note (front>back / back>front); overrides reversible and the deck default. */
+  directions?: string[] | null;
   notes?: string | null;
   trap?: string | null;
   tags?: string[];
@@ -507,14 +511,20 @@ export class WordStore<
     }));
   }
 
-  async createDeck(name: string, description?: string | null, defaultDirections?: string[] | null) {
+  async createDeck(
+    name: string,
+    description?: string | null,
+    defaultDirections?: string[] | null,
+    basicDirs?: string[] | null,
+  ) {
     name = name.trim();
     if (!name) throw new UserError("Deck name is empty");
     if (defaultDirections) this.wordDirections(defaultDirections);
+    const basic = basicDirs ? basicDirections(basicDirs) : null;
     await this.db
       .prepare(
-        `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, created_at)
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
+        `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, basic_directions, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
       )
       .bind(
         this.id(),
@@ -522,6 +532,7 @@ export class WordStore<
         name,
         clean(description),
         defaultDirections ? JSON.stringify(defaultDirections) : null,
+        basic ? JSON.stringify(basic) : null,
         this.clock(),
       )
       .run();
@@ -531,7 +542,12 @@ export class WordStore<
   /** Description / default directions; apply_to_existing also switches every word note in the deck (suspends, never deletes). */
   async updateDeck(
     name: string,
-    opts: { default_directions?: string[] | null; description?: string | null; apply_to_existing?: boolean },
+    opts: {
+      default_directions?: string[] | null;
+      basic_directions?: string[] | null;
+      description?: string | null;
+      apply_to_existing?: boolean;
+    },
   ) {
     const deck = await this.getDeck(name);
     if (!deck) throw new UserError(`No deck "${name}"`);
@@ -541,7 +557,8 @@ export class WordStore<
       this.db
         .prepare(
           `UPDATE ${this.t.decks} SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
-             description = CASE WHEN ?3 THEN ?4 ELSE description END WHERE id = ?5 AND user_id = ?6`,
+             description = CASE WHEN ?3 THEN ?4 ELSE description END,
+             basic_directions = CASE WHEN ?7 THEN ?8 ELSE basic_directions END WHERE id = ?5 AND user_id = ?6`,
         )
         .bind(
           opts.default_directions !== undefined ? 1 : 0,
@@ -550,6 +567,8 @@ export class WordStore<
           clean(opts.description),
           deck.id,
           this.userId,
+          opts.basic_directions !== undefined ? 1 : 0,
+          opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
         ),
     );
     let applied: {
@@ -604,6 +623,7 @@ export class WordStore<
     const front = this.lang.cleanText(b.front);
     const back = this.lang.cleanText(b.back);
     if (!front || !back) return null;
+    if (b.directions) basicDirections(b.directions);
     const schedule = tz && b.schedule ? this.parseSchedule(b.schedule, tz) : null;
     return { input: b, front, back, key: this.basicKey(front, back), schedule };
   }
@@ -898,9 +918,7 @@ export class WordStore<
         out.push({ note_id: ex.id, front: it.front, status: "exists", cards: [] });
         continue;
       }
-      const enabled = (
-        it.directions?.length ? it.directions : it.input.reversible ? ["front>back", "back>front"] : ["front>back"]
-      ) as D[];
+      const enabled = newBasicDirections(it.directions ?? it.input.directions, it.input.reversible, it.deck) as D[];
       const n = this.planNewNote(w, it.deck, { type: "basic", front: it.front, back: it.back }, enabled, {
         ...it.input,
         schedule: it.schedule,

@@ -1,7 +1,6 @@
 import {
   ALL_DIRECTIONS,
   type AskMode,
-  DEFAULT_BASIC_DIRECTIONS,
   DEFAULT_WORD_DIRECTIONS,
   type Direction,
   type NoteType,
@@ -69,6 +68,8 @@ import {
   type NudgeNoteMatch,
   dryRunSessionEnd,
   nudgeOutcome,
+  basicDirections,
+  newBasicDirections,
 } from "./core";
 import { JA_SCHEMA } from "./schema";
 import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from "./writes";
@@ -144,6 +145,8 @@ export interface BasicInput {
   /** Other correct answers for the back (stored as extra.alt_backs). */
   accept?: string[] | null;
   reversible?: boolean;
+  /** Directions for a new note (front>back / back>front); overrides reversible and the deck default. */
+  directions?: string[] | null;
   schedule?: ScheduleInput | null;
   notes?: string | null;
   tags?: string[];
@@ -524,15 +527,21 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }));
   }
 
-  async createDeck(name: string, description?: string | null, defaultDirections?: Direction[] | null) {
+  async createDeck(
+    name: string,
+    description?: string | null,
+    defaultDirections?: Direction[] | null,
+    basicDirs?: string[] | null,
+  ) {
     name = name.trim();
     if (!name) throw new UserError("Deck name is empty");
     if (defaultDirections) this.wordDirections(defaultDirections);
+    const basic = basicDirs ? basicDirections(basicDirs) : null;
     const id = this.id();
     await this.db
       .prepare(
-        `INSERT INTO decks (id, user_id, name, description, default_directions, created_at)
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
+        `INSERT INTO decks (id, user_id, name, description, default_directions, basic_directions, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
       )
       .bind(
         id,
@@ -540,6 +549,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         name,
         description ?? null,
         defaultDirections ? JSON.stringify(defaultDirections) : null,
+        basic ? JSON.stringify(basic) : null,
         this.clock(),
       )
       .run();
@@ -553,7 +563,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
    */
   async updateDeck(
     name: string,
-    opts: { default_directions?: Direction[] | null; description?: string | null; apply_to_existing?: boolean },
+    opts: {
+      default_directions?: Direction[] | null;
+      basic_directions?: string[] | null;
+      description?: string | null;
+      apply_to_existing?: boolean;
+    },
   ) {
     const deck = await this.getDeck(name);
     if (!deck) throw new UserError(`No deck "${name}"`);
@@ -563,7 +578,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       this.db
         .prepare(
           `UPDATE decks SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
-             description = CASE WHEN ?3 THEN ?4 ELSE description END WHERE id = ?5 AND user_id = ?6`,
+             description = CASE WHEN ?3 THEN ?4 ELSE description END,
+             basic_directions = CASE WHEN ?7 THEN ?8 ELSE basic_directions END WHERE id = ?5 AND user_id = ?6`,
         )
         .bind(
           opts.default_directions !== undefined ? 1 : 0,
@@ -572,6 +588,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           clean(opts.description),
           deck.id,
           this.userId,
+          opts.basic_directions !== undefined ? 1 : 0,
+          opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
         ),
     );
     let applied: {
@@ -862,6 +880,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const front = clean(b.front);
     const back = clean(b.back);
     if (!front || !back) return null;
+    if (b.directions) basicDirections(b.directions);
     const schedule = tz && b.schedule ? this.parseSchedule(b.schedule, tz) : null;
     return { input: b, front, back, key: basicKey(front, back), schedule };
   }
@@ -920,11 +939,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         out.push({ note_id: ex.id, front: it.front, status: "exists", cards: [] });
         continue;
       }
-      const enabled: Direction[] = it.directions?.length
-        ? it.directions
-        : it.input.reversible
-          ? ["front>back", "back>front"]
-          : [...DEFAULT_BASIC_DIRECTIONS];
+      const enabled: Direction[] = newBasicDirections(
+        it.directions ?? it.input.directions,
+        it.input.reversible,
+        it.deck,
+      );
       const n = this.planNewNote(w, it.deck, { type: "basic", front: it.front, back: it.back }, enabled, {
         ...it.input,
         schedule: it.schedule,

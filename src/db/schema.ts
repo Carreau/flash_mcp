@@ -18,7 +18,7 @@
  *   verified, affects_schedule, feedback, feedback_seen_at, created_at.
  * - pendingAnswers: id, user_id, card_id, answer, answered_at, source, created_at,
  *   graded_at, review_id.
- * - decks: id, user_id, name, description, default_directions, created_at; UNIQUE (user_id, name).
+ * - decks: id, user_id, name, description, default_directions, basic_directions, created_at; UNIQUE (user_id, name).
  * - noteTags: note_id, tag; PRIMARY KEY (note_id, tag).
  * - studySessions: id, user_id, kind, decks, since, started_at, ended_at, summary,
  *   closed_by, end_request_hash, lesson_note, next_steps, language (= {@link LanguageSchema.sessionLanguage}).

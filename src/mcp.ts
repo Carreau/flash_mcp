@@ -427,6 +427,13 @@ const basicFields = {
     .optional()
     .describe("Other correct answers for the back (stored as extra.alt_backs), e.g. another natural phrasing"),
   reversible: z.boolean().optional().describe("Also create a back>front card"),
+  directions: z
+    .array(z.enum(BASIC_DIRECTIONS))
+    .min(1)
+    .optional()
+    .describe(
+      "Directions for this new note, e.g. ['back>front'] = production only; overrides reversible and the deck's basic_directions",
+    ),
   notes: text().nullish(),
   trap,
   tags: tags().optional(),
@@ -617,21 +624,31 @@ function registerTools(server: McpServer, store: Store): void {
         name: short(),
         description: text().optional(),
         default_directions: z.array(wordDirection).optional(),
+        basic_directions: z
+          .array(z.enum(BASIC_DIRECTIONS))
+          .min(1)
+          .optional()
+          .describe("Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only"),
       }),
       annotations: rw,
     },
-    wrap(async (a) => store.createDeck(a.name, a.description, a.default_directions)),
+    wrap(async (a) => store.createDeck(a.name, a.description, a.default_directions, a.basic_directions)),
   );
 
   server.registerTool(
     "update_deck",
     {
       description:
-        "Change a deck's description or default_directions. Defaults apply to notes added later. apply_to_existing: true also sets the directions of every existing word note in the deck " +
+        "Change a deck's description, default_directions (word notes) or basic_directions (sentence notes). Defaults apply to notes added later. apply_to_existing: true also sets the directions of every existing word note in the deck " +
         "and reconciles cards: directions switched off are suspended (history kept, never deleted), switched-on ones are created or reactivated.",
       inputSchema: z.object({
         name: short(),
         default_directions: z.array(wordDirection).min(1).optional(),
+        basic_directions: z
+          .array(z.enum(BASIC_DIRECTIONS))
+          .min(1)
+          .optional()
+          .describe("Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only"),
         description: text().nullish(),
         apply_to_existing: z.boolean().optional(),
       }),

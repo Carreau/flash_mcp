@@ -10,6 +10,7 @@ import {
   replay,
 } from "../model/scheduler";
 import { formatLocal, isValidTz, parseTime } from "../model/time";
+import { BASIC_DIRECTIONS, type BasicDirection, DEFAULT_BASIC_DIRECTIONS } from "../model/directions";
 import type { LanguageSchema, LanguageTables } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
 
@@ -83,6 +84,27 @@ export interface DeckInfo<D extends string = string> {
   id: string;
   name: string;
   default_directions: D[] | null;
+  /** Directions new basic notes get (front>back / back>front); null = front>back only. */
+  basic_directions: BasicDirection[] | null;
+}
+
+/** Checks a basic-note direction list (note or deck default). */
+export function basicDirections(list: readonly string[]): BasicDirection[] {
+  const bad = list.filter((d) => !(BASIC_DIRECTIONS as readonly string[]).includes(d));
+  if (bad.length) throw new UserError(`Unknown basic direction ${bad.join(", ")}: use front>back and/or back>front`);
+  if (!list.length) throw new UserError("Basic directions can't be empty");
+  return [...new Set(list)] as BasicDirection[];
+}
+
+/** Directions of a new basic note: its own, reversible, the deck's default, then front>back. */
+export function newBasicDirections(
+  own: readonly string[] | null | undefined,
+  reversible: boolean | null | undefined,
+  deck: { basic_directions: BasicDirection[] | null },
+): BasicDirection[] {
+  if (own?.length) return basicDirections(own);
+  if (reversible) return ["front>back", "back>front"];
+  return deck.basic_directions ?? [...DEFAULT_BASIC_DIRECTIONS];
 }
 
 export interface ReviewInput {
@@ -549,7 +571,7 @@ export class StoreCore<
     const t = this.t;
     const { results } = await this.db
       .prepare(
-        `SELECT d.id, d.name, d.description, d.default_directions,
+        `SELECT d.id, d.name, d.description, d.default_directions, d.basic_directions,
            (SELECT COUNT(*) FROM ${t.notes} n WHERE n.deck_id = d.id) AS notes,
            (SELECT COUNT(*) FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
               WHERE n.deck_id = d.id AND c.suspended = 0) AS cards,
@@ -562,27 +584,39 @@ export class StoreCore<
          FROM ${t.decks} d WHERE d.user_id = ? ORDER BY d.name`,
       )
       .bind(now, this.userId)
-      .all<{ id: string; name: string; description: string | null; default_directions: string | null }>();
-    return results.map((d) => ({ ...d, default_directions: parseJson<D[] | null>(d.default_directions, null) }));
+      .all<{
+        id: string;
+        name: string;
+        description: string | null;
+        default_directions: string | null;
+        basic_directions: string | null;
+      }>();
+    return results.map(({ basic_directions, ...d }) => {
+      const basic = parseJson<BasicDirection[] | null>(basic_directions, null);
+      return {
+        ...d,
+        default_directions: parseJson<D[] | null>(d.default_directions, null),
+        ...(basic ? { basic_directions: basic } : {}),
+      };
+    });
   }
 
   protected async getDeck(name: string): Promise<DeckInfo<D> | null> {
     const d = await this.db
-      .prepare(`SELECT id, name, default_directions FROM ${this.t.decks} WHERE user_id = ? AND name = ?`)
+      .prepare(
+        `SELECT id, name, default_directions, basic_directions FROM ${this.t.decks} WHERE user_id = ? AND name = ?`,
+      )
       .bind(this.userId, name.trim())
-      .first<{ id: string; name: string; default_directions: string | null }>();
-    if (!d) return null;
-    return { ...d, default_directions: parseJson<D[] | null>(d.default_directions, null) };
+      .first<DeckRow>();
+    return d ? deckInfo<D>(d) : null;
   }
 
   protected async loadDecks() {
     const { results } = await this.db
-      .prepare(`SELECT id, name, default_directions FROM ${this.t.decks} WHERE user_id = ?`)
+      .prepare(`SELECT id, name, default_directions, basic_directions FROM ${this.t.decks} WHERE user_id = ?`)
       .bind(this.userId)
-      .all<{ id: string; name: string; default_directions: string | null }>();
-    return new Map<string, DeckInfo<D>>(
-      results.map((d) => [d.name, { ...d, default_directions: parseJson<D[] | null>(d.default_directions, null) }]),
-    );
+      .all<DeckRow>();
+    return new Map<string, DeckInfo<D>>(results.map((d) => [d.name, deckInfo<D>(d)]));
   }
 
   /** Decks are created on first use (inside the same batch), so "add to deck X" just works. */
@@ -592,7 +626,7 @@ export class StoreCore<
       if (!n) throw new UserError("Deck name is empty");
       let d = decks.get(n);
       if (!d) {
-        d = { id: this.id(), name: n, default_directions: null };
+        d = { id: this.id(), name: n, default_directions: null, basic_directions: null };
         decks.set(n, d);
         w.decks.push({ id: d.id, name: n, description: null, default_directions: null });
       }
@@ -2352,6 +2386,21 @@ export class StoreCore<
       hardest_notes: hardest.results,
     };
   }
+}
+
+interface DeckRow {
+  id: string;
+  name: string;
+  default_directions: string | null;
+  basic_directions: string | null;
+}
+
+function deckInfo<D extends string>(d: DeckRow): DeckInfo<D> {
+  return {
+    ...d,
+    default_directions: parseJson<D[] | null>(d.default_directions, null),
+    basic_directions: parseJson<BasicDirection[] | null>(d.basic_directions, null),
+  };
 }
 
 // ---------- session_end result shapes ----------
