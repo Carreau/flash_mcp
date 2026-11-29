@@ -68,6 +68,14 @@ describe("directions", () => {
     ]);
   });
 
+  it("asked faces keep a fixed order whatever order the cards fell due in", () => {
+    const prompts = groupPrompts(inu, [
+      { card_id: "m", direction: "kana>meaning" },
+      { card_id: "k", direction: "kana>kanji" },
+    ]);
+    expect(prompts.map((p) => p.ask.map((a) => a.face))).toEqual([["kanji", "meaning"]]);
+  });
+
   it("kana answers accept kanji (IME) except when the kanji is the prompt", () => {
     expect(acceptedAnswers(inu, "kana", "meaning")).toEqual(["いぬ", "犬"]);
     expect(acceptedAnswers(inu, "kana", "kanji")).toEqual(["いぬ"]);
