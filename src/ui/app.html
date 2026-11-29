@@ -50,6 +50,10 @@ button.danger { color: var(--bad); }
 button.link { background: none; border: none; padding: 4px 6px; color: var(--muted); }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
+/* A view's only child while it loads or after it failed. */
+main > p.muted:only-child { text-align: center; margin: 0; padding: 48px 16px; }
+/* Empty-state line under a heading, aligned with the heading's inset. */
+.hint { margin: 0 2px; color: var(--muted); font-size: .85rem; }
 /* Small text links keep their look but get a 44px touch area. */
 .hit { position: relative; }
 .hit::after { content: ""; position: absolute; left: -8px; right: -8px; top: 50%; height: var(--tap); min-width: var(--tap); transform: translateY(-50%); }
@@ -75,10 +79,14 @@ header.top {
 .lang-card .nm { font-size: 1.35rem; font-weight: 700; color: inherit; }
 .lang-card .nm:hover { text-decoration: none; }
 .notstarted { margin-top: 22px; }
-.notstarted summary { color: var(--muted); cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
+.notstarted summary { color: var(--muted); cursor: pointer; min-height: var(--tap); display: flex; align-items: center; gap: 6px; padding: 0 2px; font-size: .92rem; }
+.notstarted summary::-webkit-details-marker { display: none; }
+.notstarted summary::before { content: "+"; font-weight: 600; }
+.notstarted[open] summary::before { content: "–"; }
 .notstarted .langs { margin-top: 8px; }
 .lang-card .nm small { font-size: .85rem; font-weight: 400; color: var(--muted); margin-left: 8px; }
-.lang-card .counts { grid-column: 1; color: var(--muted); font-size: .9rem; }
+.lang-card .counts { grid-column: 1; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.lang-card .counts code { font-size: .85em; }
 .lang-card .counts b { color: var(--fg); font-variant-numeric: tabular-nums; }
 .lang-card .go { grid-column: 2; grid-row: 1 / span 2; min-width: 96px; min-height: 48px; display: flex; align-items: center; justify-content: center;
   border-radius: 10px; background: var(--accent); color: var(--accent-fg); font-weight: 600; padding: 0 14px; }
@@ -103,12 +111,14 @@ main {
 }
 main:has(> .rv-bar) { max-width: 640px; } /* review reads better as a narrow column on desktop */
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--pad); }
-.stack > * + * { margin-top: 12px; }
 h2 { font-size: 1.05rem; margin: 24px 2px 10px; }
+h2 .n { margin-left: 6px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 h2:first-child { margin-top: 6px; }
 
 /* Review */
-.rv-bar { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .85rem; color: var(--muted); margin: 2px 2px 10px; align-items: center; }
+.rv-bar { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .85rem; color: var(--muted); margin: 2px 2px 10px; align-items: center; font-variant-numeric: tabular-nums; }
+/* In a session the card comes first: the teacher banner waits on the home and summary screens. */
+body.running .banner { display: none; }
 .rv-bar .deckname { margin-left: auto; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
 .rv-bar .deckname { padding: 12px 0 12px 12px; margin: -12px 0 -12px auto; }
 .rv-bar .deckname::after { content: " ▾"; color: var(--muted); }
@@ -116,6 +126,7 @@ h2:first-child { margin-top: 6px; }
 .banner:hover { text-decoration: none; }
 .furi-toggle { font-size: .8rem; padding: 4px 10px; min-height: 30px; border-radius: 99px; }
 .furi-toggle.on { background: var(--new-bg); color: var(--accent); border-color: var(--accent); }
+ruby { ruby-align: center; }
 rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .prompt rt { font-size: max(.4em, .75rem); }
 .rv-meta { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); min-height: 30px; }
@@ -185,8 +196,8 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .teacher { background: var(--new-bg); }
 .teacher .who { font-size: .78rem; color: var(--accent); font-weight: 700; margin-bottom: 2px; }
 .fullnote { background: var(--soft); border-radius: 10px; padding: 10px 14px; margin-top: 12px; }
-.fullnote dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; }
-.fullnote dt { color: var(--muted); font-size: .85rem; padding-top: 2px; }
+.fullnote dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; align-items: baseline; }
+.fullnote dt { color: var(--muted); font-size: .85rem; }
 .fullnote dd { margin: 0; overflow-wrap: anywhere; }
 .fullnote dd:has(ruby) { line-height: 1.8; }
 .editlink { font-size: .85rem; text-align: right; margin-top: 12px; }
@@ -205,6 +216,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 #prog { position: absolute; left: 0; bottom: -1px; height: 3px; width: 0; background: var(--accent); transition: width .25s; }
 #stopbtn { min-height: var(--tap); padding: 0 14px; color: var(--bad); white-space: nowrap; }
 .rv-bar .count { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
+.home, .done { font-variant-numeric: tabular-nums; }
 .home { text-align: center; padding: 20px var(--pad); }
 .home .big { font-size: 1.6rem; font-weight: 600; }
 .home .sub { color: var(--muted); margin: 4px 0 14px; }
@@ -217,6 +229,9 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .sumgrid div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 2px; }
 .sumgrid b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
 .sumgrid span { font-size: .72rem; color: var(--muted); }
+.sumgrid [data-r="again"] b { color: var(--bad); } .sumgrid [data-r="hard"] b { color: var(--warn); }
+.sumgrid [data-r="good"] b { color: var(--ok); } .sumgrid [data-r="easy"] b { color: var(--accent); }
+.sumgrid .zero b { color: var(--muted); font-weight: 400; }
 .done .actions { flex-direction: column; }
 .done .actions button { min-height: 50px; }
 /* Forecast: one column per bucket (now, 14 days, later); bars are plain CSS. */
@@ -241,8 +256,6 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 /* Cards */
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .filters input[type=search] { flex: 1 1 100%; }
-.filters select { flex: 1 1 0; }
-@media (min-width: 640px) { .filters input[type=search] { flex: 1 1 240px; } .filters select { flex: 0 1 auto; } }
 .list { display: flex; flex-direction: column; gap: 8px; }
 .row { display: block; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
 .row:hover { text-decoration: none; }
@@ -416,7 +429,7 @@ a.st-tile:hover { text-decoration: none; border-color: var(--accent); }
 .st-h2 { display: flex; align-items: baseline; gap: 12px; }
 .st-h2 a { margin-left: auto; font-weight: 400; }
 /* Detail / tables */
-.detail-top { display: flex; justify-content: space-between; align-items: center; }
+.detail-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .detail-top a { display: inline-flex; align-items: center; min-height: var(--tap); padding-right: 12px; }
 .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 @media (min-width: 640px) { .form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .form .wide { grid-column: 1 / -1; } }
@@ -469,11 +482,14 @@ td.wide { white-space: normal; min-width: 14em; }
 /* Settings */
 .set-group { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 16px; }
 .set-group h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; padding: 14px var(--pad) 2px; }
+.set-group:last-child { margin-bottom: 0; }
+@media (hover: hover) { a.set-row:hover { background: var(--soft); } a.set-row:last-child { border-radius: 0 0 var(--radius) var(--radius); } }
 .set-row { display: flex; align-items: center; gap: 8px 14px; padding: 12px var(--pad); min-height: 56px; color: inherit; }
 a.set-row:hover { text-decoration: none; }
 .set-row + .set-row { border-top: 1px solid var(--line); }
 .set-row .lbl { flex: 1; min-width: 0; }
-.set-row .lbl small { display: block; color: var(--muted); font-size: .82rem; margin-top: 2px; }
+.set-row .lbl small { display: block; color: var(--muted); font-size: .82rem; margin-top: 2px; overflow-wrap: anywhere; }
+.set-row, .set-row select { font-variant-numeric: tabular-nums; }
 .set-row select { max-width: 55%; }
 .set-row input[type=number] { width: 5.5em; }
 .set-row:has(:disabled) { opacity: .5; }
@@ -482,7 +498,7 @@ a.set-row:hover { text-decoration: none; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .set-row .chev { color: var(--muted); font-size: 1.3rem; }
 /* Rows with a long hint: control goes under the text instead of squeezing it. */
-.set-row.stack { flex-wrap: wrap; }
+.set-row.stack { flex-wrap: wrap; row-gap: 10px; }
 .set-row.stack .lbl { flex: 1 1 100%; }
 .set-row.stack select { max-width: none; width: 100%; }
 @media (min-width: 640px) { .set-row.stack { flex-wrap: nowrap; } .set-row.stack .lbl { flex: 1; } .set-row.stack select { width: auto; max-width: 50%; } }
@@ -494,6 +510,13 @@ a.set-row:hover { text-decoration: none; }
 .feed-item .face { font-size: 1.05rem; margin: 4px 0 2px; overflow-wrap: anywhere; }
 .feed-item .face:has(ruby) { line-height: 1.8; }
 .feed-item .teacher { margin-top: 8px; }
+.feed-item .rv-meta { font-variant-numeric: tabular-nums; }
+.feed-item .you { font-size: .85rem; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.feed-item .you > span { color: var(--fg); }
+/* Rating badges in the rating's colour (the Review buttons' and the history strip's). */
+.badge[data-r="again"] { background: var(--bad-bg); color: var(--bad); }
+.badge[data-r="hard"] { background: var(--warn-bg); color: var(--warn); }
+.badge[data-r="good"] { background: var(--ok-bg); color: var(--ok); }
 .kb { display: inline-block; min-width: 1.4em; padding: 0 .3em; border: 1px solid currentColor; border-radius: 4px; font-size: .8em; text-align: center; }
 </style>
 </head>
@@ -1000,7 +1023,7 @@ function drawSummary() {
   const c = R.counts || {};
   const more = R.practice ? 0 : totalDue();
   const nMore = Math.min(more, R.target || +pickedSize() || 20, 100);
-  const cell = (k, label) => h("div", null, h("b", null, R.sum[k]), h("span", null, label));
+  const cell = (k, label) => h("div", { "data-r": k, class: R.sum[k] ? null : "zero" }, h("b", null, R.sum[k]), h("span", null, label));
   main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
     h("div", { class: "big" }, R.done ? "Session complete" : "Nothing reviewed"),
     h("p", { class: "muted" }, `${R.done} card${R.done === 1 ? "" : "s"} done`),
@@ -1345,23 +1368,23 @@ async function viewFeedback(tok) {
     ? h("div", { class: "face" }, h("span", { lang: LANG }, f[L().faces[0]] || ""), h("span", { class: "muted", lang: L().meaning }, " · " + (f.meaning || "")))
     : h("div", { class: "face", lang: "ja" }, f.kanji ? `${f.kanji} ` : "", f.kana || "", h("span", { class: "muted" }, " · " + (f.meaning || "")));
   const fbItems = (fb.items || []).map((x) => h("div", { class: "feed-item" },
-    h("div", { class: "rv-meta" }, h("span", null, relTime(x.reviewed_at)), h("span", { class: "badge" }, x.rating),
+    h("div", { class: "rv-meta" }, h("span", null, relTime(x.reviewed_at)), h("span", { class: "badge", "data-r": x.rating }, x.rating),
       !x.seen ? h("span", { class: "badge" }, "new") : null,
       h("a", { class: "push hit", href: href("cards/") + encodeURIComponent(x.note_id) }, "card")),
     faceLine(x.faces),
-    x.answer ? h("div", { class: "small muted" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer)) : null,
+    x.answer ? h("div", { class: "you" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer)) : null,
     h("div", { class: "teacher" }, h("div", { class: "pre", lang: isJaText(x.feedback) ? "ja" : null }, x.feedback))));
   const pendItems = (pend.items || []).map((x) => h("div", { class: "feed-item" },
     h("div", { class: "rv-meta" }, h("span", null, relTime(x.answered_at)), h("span", null, x.deck),
       h("a", { class: "push hit", href: href("cards/") + encodeURIComponent(x.note_id) }, "card")),
     faceLine({ ...x.faces, type: x.type }, x),
-    h("div", { class: "small" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer || "(blank)"))));
+    h("div", { class: "you" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer || "(blank)"))));
   main.replaceChildren(
     h("h2", null, "From your teacher"),
-    fbItems.length ? h("div", { class: "panel" }, fbItems) : h("p", { class: "muted small" }, "No feedback yet."),
-    h("h2", null, `Waiting for grading (${pend.pending ?? 0})`),
+    fbItems.length ? h("div", { class: "panel" }, fbItems) : h("p", { class: "hint" }, "No feedback yet."),
+    h("h2", null, "Waiting for grading", h("span", { class: "n" }, pend.pending ?? 0)),
     pendItems.length ? h("div", { class: "panel" }, pendItems)
-      : h("p", { class: "muted small" }, "Nothing waiting. Use “Grade later” on a card to send a free answer to your teacher."));
+      : h("p", { class: "hint" }, "Nothing waiting. Use “Grade later” on a card to send a free answer to your teacher."));
   const unseen = (fb.items || []).filter((x) => !x.seen).map((x) => x.review_id);
   if (unseen.length) api("/api/feedback/seen", "POST", { review_ids: unseen }).then(() => { R.unseen = Math.max(0, R.unseen - unseen.length); }).catch(() => {});
 }
@@ -1719,7 +1742,7 @@ function drawDetail(note) {
         drawDetail({ ...note, ...upd, history: note.history });
       } catch { e.target.checked = !e.target.checked; e.target.disabled = false; }
     } });
-    return h("label", { title: DIR_NAME[d] }, cb, dirShort(d), h("span", { class: "small" }, DIR_NAME[d],
+    return h("label", null, cb, dirLabel(d), h("span", { class: "small" }, DIR_NAME[d],
       missing.length ? h("span", { class: "muted needs" }, `needs ${missing.map(faceLabel).join(", ")}`) : null));
   }));
 
@@ -1751,10 +1774,10 @@ function drawDetail(note) {
     ? table(["When", "Direction", "Rating", "Source", "Answer", "Teacher"], hist.map((r) => [h("span", { title: fmtDate(r.reviewed_at) }, relTime(r.reviewed_at)),
         dirShort(r.direction), typeof r.rating === "number" ? RATINGS[r.rating - 1] || r.rating : r.rating, r.source || "", h("span", { lang: isJaText(r.answer) ? "ja" : null }, r.answer || ""),
         h("span", { lang: isJaText(r.feedback) ? "ja" : null }, r.feedback || "")]), [], [4, 5])
-    : h("p", { class: "muted small" }, "No reviews yet.");
+    : h("p", { class: "hint" }, "No reviews yet.");
 
   const waiting = (note.waiting_for_grading || []).length
-    ? h("p", { class: "banner" }, `${note.waiting_for_grading.length} answer(s) waiting for your teacher`) : null;
+    ? h("p", { class: "banner" }, `${plural(note.waiting_for_grading.length, "answer")} waiting for your teacher`) : null;
   main.replaceChildren(...[
     h("div", { class: "detail-top" },
       h("a", { href: cardsHref() }, "← Cards"),

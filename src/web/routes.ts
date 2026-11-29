@@ -29,25 +29,35 @@ function safeNext(next: string | null) {
 function loginPage(next: string, error?: string, email = "") {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>Sign in · flash</title>
 <style>
-  body { font: 16px/1.5 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; max-width: 22rem; margin: 4rem auto; padding: 0 1rem; color: #222; }
-  h1 { font-size: 1.4rem; } label { display: block; margin-top: .75rem; }
-  input { width: 100%; box-sizing: border-box; padding: .55rem; font-size: 1rem; }
-  button { margin-top: 1.25rem; padding: .55rem 1.2rem; font-size: 1rem; }
-  .error { color: #a33; font-weight: 600; }
-  @media (prefers-color-scheme: dark) { body { background: #16161a; color: #ddd; } }
-</style></head><body>
+  /* Same tokens as the app (src/ui/app.html). */
+  :root { --bg: #f6f5f2; --fg: #1d1d1f; --muted: #66666d; --card: #fff; --line: #e2e0da; --accent: #2f63c9; --accent-fg: #fff; --bad: #c0392b; --bad-bg: #fbe7e4; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141416; --fg: #ececef; --muted: #a0a0a9; --card: #1d1d21; --line: #34343c; --accent: #7aa5ff; --accent-fg: #0d1526; --bad: #f07a6e; --bad-bg: #3d1b18; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12vh 16px 24px; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  main { max-width: 22rem; margin: 0 auto; }
+  h1 { font-size: 1.35rem; margin: 0 2px 14px; } h1 span { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  form { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 14px; }
+  label { display: grid; gap: 6px; font-size: .85rem; color: var(--muted); }
+  input { width: 100%; min-height: 44px; padding: 9px 12px; font: inherit; font-size: 1rem; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  button { min-height: 48px; font: inherit; font-weight: 600; color: var(--accent-fg); background: var(--accent); border: 1px solid var(--accent); border-radius: 10px; cursor: pointer; }
+  input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .error { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: var(--bad-bg); color: var(--bad); font-weight: 600; font-size: .92rem; }
+</style></head><body><main>
 <h1>flash <span lang="ja">単語帳</span></h1>
-${error ? `<p class="error">${escape(error)}</p>` : ""}
+${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}
 <form method="post" action="/login">
   <input type="hidden" name="next" value="${escape(next)}">
   <label>Email <input type="email" name="email" autocomplete="username" required value="${escape(email)}"></label>
   <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
   <button>Sign in</button>
 </form>
-</body></html>`;
+</main></body></html>`;
 }
 
 const redirect = (to: string, headers: Record<string, string> = {}) =>
