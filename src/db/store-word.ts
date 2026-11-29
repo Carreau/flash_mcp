@@ -31,6 +31,7 @@ import {
   type EntryProblem,
   type NudgeInput,
   type NudgeNoteMatch,
+  type NewToday,
   activeCardDirections,
   dryRunSessionEnd,
   nudgeOutcome,
@@ -1443,22 +1444,26 @@ export class WordStore<
     all_prompts?: boolean;
     ask_mode?: AskMode;
     include_not_due?: boolean;
+    /** Learner's zone for "today" in the new-note budget. */
+    tz?: string;
+    /** Precomputed budget (session_start). */
+    new_today?: NewToday;
   }) {
     const now = this.clock();
     const mode = opts.ask_mode ?? "grouped";
+    const budget = opts.new_today ?? (await this.newToday(now, this.tz(opts.tz)));
     const due = await this.dueRows<Rec>(opts, now);
     const unknownDecks = await this.unknownDecks(opts.decks);
-    const limit = opts.limit ?? 20;
-    const newLimit = opts.new_limit ?? 10;
+    const picked = this.pickDueNotes(
+      due.results,
+      { limit: opts.limit ?? 20, new_limit: opts.new_limit, include_new: opts.include_new },
+      budget,
+      now,
+    );
     const items: Record<string, unknown>[] = [];
     const asked: string[][] = [];
-    let newCount = 0;
-    for (const [noteId, rows] of groupBy(due.results, (r) => r.note_id)) {
-      if (items.length >= limit) break;
+    for (const { noteId, rows, isNew } of picked.notes) {
       const first = rows[0]!;
-      const isNew = rows.every((r) => r.state === 0);
-      if (isNew && newCount >= newLimit) continue;
-      if (isNew) newCount++;
       const extra = parseJson<Rec | null>(first.extra, null);
       const n = { ...first, id: noteId } as unknown as WordRow;
       const prompts = this.groupPrompts(
@@ -1493,7 +1498,7 @@ export class WordStore<
       const mine = fb.filter((f) => ids.has(f.card_id)).map(({ card_id: _, ...f }) => f);
       if (mine.length) (it.after_answer as Record<string, unknown>).feedback = mine;
     });
-    const { due_review_cards, ...counts } = this.dueCounts(due, now);
+    const { due_review_cards, ...counts } = this.dueCounts(due, now, picked.newCardsAvailable);
     return {
       now: iso(now),
       ask_mode: mode,
@@ -1501,6 +1506,7 @@ export class WordStore<
       due_review_cards,
       returned_cards: asked.reduce((a, x) => a + x.length, 0),
       ...counts,
+      new_today: this.newTodayView(budget),
       notes_returned: items.length,
       items,
     };
@@ -1746,9 +1752,15 @@ export class WordStore<
       now,
     );
     const perDeck = await this.deckOverview(decks, since, now, this.lang.defaultWordDirections);
+    const newToday = await this.newToday(now, tz);
     const due =
       !opts.compact && (opts.include_due ?? true)
-        ? await this.getDue({ decks: decks.map((d) => d.name), limit: opts.due_limit ?? 20, ask_mode: opts.ask_mode })
+        ? await this.getDue({
+            decks: decks.map((d) => d.name),
+            limit: opts.due_limit ?? 20,
+            ask_mode: opts.ask_mode,
+            new_today: newToday,
+          })
         : null;
     return this.sessionBrief({
       sessionId,
@@ -1765,6 +1777,7 @@ export class WordStore<
       compact: opts.compact,
       includeHeldCards: opts.include_held_cards,
       extras,
+      newToday,
     });
   }
 
@@ -2247,7 +2260,7 @@ export class WordStore<
       problems.sort((a, b) => a.index - b.index);
     }
 
-    const { final, entries } = await this.planRatings(
+    const { final, entries, siblings } = await this.planRatings(
       w,
       resolved.map(({ p, card }) => ({
         card,
@@ -2263,6 +2276,7 @@ export class WordStore<
         feedback: p.r.feedback,
         parts: p.r.parts,
       })),
+      { tz },
     );
     const ratingCounts = { again: 0, hard: 0, good: 0, easy: 0 };
     resolved.forEach(({ p }) => ratingCounts[p.r.rating]++);
@@ -2274,13 +2288,21 @@ export class WordStore<
       deck_mismatch: resolved.filter((x) => x.deckMismatch).length,
       fuzzy_matches: resolved.filter((x) => x.fuzzy).length,
       graded_pending: entries.filter((e) => e.graded).length,
+      ...(siblings.pushed ? { siblings_pushed: siblings.pushed } : {}),
       ...(seenOut.seen.length ? { seen: seenOut.seen.length } : {}),
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
     const progress = await this.lessonProgress(sessionId, entries, final);
     if (progress) (summary as Record<string, unknown>).recalled = progress.recalled;
     // Nudges go in the same batch; a card rated above keeps its review instead.
-    const nudged = await this.planNudges(w, input.nudges ?? [], now, tz, new Set(entries.map((e) => e.card.id)));
+    const nudged = await this.planNudges(
+      w,
+      input.nudges ?? [],
+      now,
+      tz,
+      new Set(entries.map((e) => e.card.id)),
+      siblings.cards,
+    );
     const nudgeSum = nudgeOutcome(nudged);
     if (input.nudges?.length) {
       (summary as Record<string, unknown>).nudges = nudgeSum.applied;

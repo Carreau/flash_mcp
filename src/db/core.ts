@@ -9,7 +9,7 @@ import {
   importedState,
   replay,
 } from "../model/scheduler";
-import { formatLocal, isValidTz, parseTime } from "../model/time";
+import { formatLocal, isValidTz, localDayBounds, parseTime } from "../model/time";
 import type { LanguageSchema, LanguageTables } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
 
@@ -33,6 +33,39 @@ const DEFAULT_SIBLING_GAP = 6 * HOUR;
 const STABLE_DAYS = 21;
 /** Sessions without session_end older than this are auto-closed by session_start. */
 const OPEN_SESSION_MAX = 12 * HOUR;
+
+/** Daily new-note budget (per user and language, in user_settings.new_cards.<language>). */
+export interface NewCardSettings {
+  /** New notes to introduce per local day. */
+  new_per_day: number;
+  /** Floor: the budget under a review backlog, and the slots kept for new notes in every get_due batch. */
+  new_min: number;
+}
+const DEFAULT_NEW_CARDS: NewCardSettings = { new_per_day: 8, new_min: 3 };
+/** Typical daily load (scheduling reviews per studied day) with no history in the window. */
+const DEFAULT_DAILY_LOAD = 20;
+/** The typical daily load is never taken below this (a few light days don't make a backlog). */
+const MIN_DAILY_LOAD = 10;
+/** Days of history behind the typical daily load. */
+const LOAD_WINDOW_DAYS = 14;
+/** Due reviews above this multiple of the typical daily load shrink the budget to new_min. */
+const BACKLOG_FACTOR = 2;
+/** Easy pushes the note's other cards by this share of what an Easy (new card) / Good (started card) would give. */
+const SIBLING_PUSH_WEIGHT = 0.5;
+const SIBLING_PUSH_REASON = "sibling rated easy";
+
+/**
+ * Today's new-note budget (newToday). introduced: notes whose first scheduling review is on
+ * today's local date; remaining = budget - introduced (never below 0); reserve: get_due slots
+ * kept for new notes in every batch.
+ */
+export interface NewToday {
+  introduced: number;
+  budget: number;
+  remaining: number;
+  reduced_by_backlog?: true;
+  reserve: number;
+}
 
 /** A row of the cards table. D: this language's direction names. */
 export interface CoreCardRow<D extends string = string> extends SchedState {
@@ -236,6 +269,8 @@ export interface DueRow<D extends string = string> {
   extra: string | null;
   deck_name: string;
   held_since: number | null;
+  /** 1 when the note has a started card (its new cards don't count against the daily budget). */
+  note_started: number;
 }
 
 // ---------- small helpers (shared with language stores) ----------
@@ -327,6 +362,54 @@ function pickState(s: SchedState): SchedState {
     state: s.state,
     last_review: s.last_review,
   };
+}
+
+/**
+ * A "later" nudge at `at`: `weight` (0..1) of what a Good review then would give (stability and
+ * interval scale, difficulty stays); never earlier than the current due date.
+ */
+function laterState(before: SchedState, weight: number, at: number): SchedState {
+  const good = applyReview(before, RATINGS.good, at);
+  const stability = before.stability + weight * (good.stability - before.stability);
+  const due = Math.max(before.due, Math.round(at + weight * (good.due - at)));
+  return { ...before, stability, due, last_review: at, elapsed_days: 0, scheduled_days: Math.round((due - at) / DAY) };
+}
+
+/**
+ * Sibling push of a NEW card at `at`: `weight` of what an Easy review then would give (a Good on a
+ * new card only starts the 10-minute learning steps, so Easy is the reference). The card becomes a
+ * review card without a review (reps and lapses stay 0).
+ */
+function newSiblingState(before: SchedState, weight: number, at: number): SchedState {
+  const easy = applyReview(before, RATINGS.easy, at);
+  const due = Math.max(before.due, Math.round(at + weight * (easy.due - at)));
+  return {
+    ...easy,
+    stability: weight * easy.stability,
+    due,
+    last_review: at,
+    elapsed_days: 0,
+    scheduled_days: Math.round((due - at) / DAY),
+    reps: before.reps,
+    lapses: before.lapses,
+  };
+}
+
+/** A card's schedule as logged in card_nudges.before / after. */
+function nudgeView(s: SchedState, suspended: number) {
+  return {
+    state: STATE_NAMES[s.state],
+    due: iso(s.due),
+    stability_days: Math.round(s.stability * 10) / 10,
+    suspended: !!suspended,
+  };
+}
+
+/** card_nudges.undo of a sibling push: what regrading the Easy review away restores. */
+interface PushUndo {
+  before: SchedState;
+  initial_state: string | null;
+  after: SchedState;
 }
 
 /** Name the constraint behind a UNIQUE failure (nothing was written). */
@@ -683,7 +766,7 @@ export class StoreCore<
     if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
 
     const w = this.writes(now);
-    const { final, entries } = await this.planRatings(
+    const { final, entries, siblings } = await this.planRatings(
       w,
       parsed.map((p) => ({
         card: byId.get(p.r.card_id)!,
@@ -699,11 +782,13 @@ export class StoreCore<
         feedback: p.r.feedback,
         parts: p.r.parts,
       })),
+      { tz },
     );
     await this.commit(w);
 
     return parsed.map(({ r }, i) => {
       const e = entries[i]!;
+      const pushed = siblings.byLog.get(e.logId);
       const { state, replayed } = final.get(r.card_id)!;
       return {
         card_id: r.card_id,
@@ -721,6 +806,7 @@ export class StoreCore<
         ...(r.verified === false ? { verified: false } : {}),
         ...(r.early ? { early: true, schedule_changed: false } : {}),
         ...(r.parts && this.schema.reviewParts ? { parts: r.parts } : {}),
+        ...(pushed ? { siblings_pushed: pushed } : {}),
       };
     });
   }
@@ -737,7 +823,7 @@ export class StoreCore<
    * in the UI) grades it. Without reviewed_at/answer/source, the waiting answer's time,
    * text and source are used.
    */
-  protected async planRatings(w: Writes<NI, NU>, input: RatingEntry<D>[]) {
+  protected async planRatings(w: Writes<NI, NU>, input: RatingEntry<D>[], opts: { tz?: string } = {}) {
     const pending = new Map<string, { id: string; answer: string | null; answered_at: number; source: string }>();
     const cardIds = [...new Set(input.map((e) => e.card.id))];
     if (cardIds.length) {
@@ -833,7 +919,145 @@ export class StoreCore<
       }
       if (sched.length) w.states.push({ id, ...pickState(state) });
     }
-    return { final, entries };
+    const siblings = await this.planSiblingPushes(w, entries, final, {
+      exclude: new Set(entries.map((e) => e.card.id)),
+      tz: this.tz(opts.tz),
+    });
+    return { final, entries, siblings };
+  }
+
+  /**
+   * Easy pushes siblings forward: for each card whose latest scheduling review in this batch is a
+   * verified Easy, the note's other cards move forward like a "later" nudge at the review's time
+   * with weight SIBLING_PUSH_WEIGHT: a NEW sibling gets that share of what an Easy would give it
+   * (it becomes a review card, see newSiblingState); a started sibling whose stability is below
+   * that share of the Easy card's new stability gets the usual later (share of a Good). Skipped:
+   * suspended cards, cards in `exclude` (rated in the same batch), cards reviewed (or nudged) on
+   * or after the start of the Easy review's local day, cards the teacher nudged later/sooner in the last 24 h,
+   * and early / verified: false Easy reviews. Each push is a card_nudges row (action later,
+   * reason "sibling rated easy (<direction>)", review_id = the Easy review, undo = the state it
+   * replaced); like any nudge it becomes the card's replay starting point (initial_state), so
+   * replays stay deterministic. Cards created in the same batch (session_end) count as siblings.
+   */
+  private async planSiblingPushes(
+    w: Writes<NI, NU>,
+    entries: readonly {
+      card: CoreCardRow<D>;
+      rating: number;
+      at: number;
+      early?: boolean;
+      verified?: boolean;
+      logId: string;
+    }[],
+    final: ReadonlyMap<string, { state: SchedState }>,
+    opts: { exclude: ReadonlySet<string>; tz: string },
+  ) {
+    const out = { pushed: 0, byLog: new Map<string, number>(), cards: new Set<string>() };
+    const latest = new Map<string, (typeof entries)[number]>();
+    for (const e of entries.filter((x) => !x.early).sort((a, b) => a.at - b.at)) latest.set(e.card.id, e);
+    const EASY: number = RATINGS.easy;
+    const easy = [...latest.values()].filter((e) => e.rating === EASY && e.verified !== false);
+    if (!easy.length) return out;
+    const now = this.clock();
+    const noteIds = [...new Set(easy.map((e) => e.card.note_id))];
+    const byNote = await this.cardsOfNotes(noteIds);
+    const known = new Set([...byNote.values()].flat().map((c) => c.id));
+    for (const [id, noteId, direction] of w.cards) {
+      if (known.has(id) || !noteIds.includes(noteId)) continue;
+      const planned = {
+        ...emptyState(now),
+        id,
+        note_id: noteId,
+        direction: direction as D,
+        suspended: 0,
+        created_at: now,
+      };
+      byNote.set(noteId, [...(byNote.get(noteId) ?? []), planned]);
+    }
+    const sibIds = [...byNote.values()].flat().map((c) => c.id);
+    // The teacher's own later/sooner of the last 24 h wins (earlier sibling pushes don't block).
+    const { results: recent } = await this.db
+      .prepare(
+        `SELECT DISTINCT card_id FROM card_nudges WHERE user_id = ? AND language = ? AND action IN ('later', 'sooner')
+           AND review_id IS NULL AND created_at > ? AND card_id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(this.userId, this.schema.language, now - DAY, JSON.stringify(sibIds))
+      .all<{ card_id: string }>();
+    const nudged = new Set(recent.map((r) => r.card_id));
+    for (const e of easy) {
+      const [dayStart] = localDayBounds(e.at, opts.tz);
+      const implied = SIBLING_PUSH_WEIGHT * (final.get(e.card.id)?.state.stability ?? 0);
+      const sibs = [...(byNote.get(e.card.note_id) ?? [])].sort((a, b) => a.direction.localeCompare(b.direction));
+      let n = 0;
+      for (const c of sibs) {
+        if (c.id === e.card.id || opts.exclude.has(c.id) || c.suspended || out.cards.has(c.id) || nudged.has(c.id))
+          continue;
+        if (c.last_review != null && c.last_review >= dayStart) continue;
+        const before = pickState(c);
+        let after: SchedState;
+        if (c.state === 0) after = newSiblingState(before, SIBLING_PUSH_WEIGHT, e.at);
+        else if (c.stability < implied) after = laterState(before, SIBLING_PUSH_WEIGHT, e.at);
+        else continue;
+        w.imported.push({ id: c.id, ...after });
+        w.states.push({ id: c.id, ...after });
+        const undo: PushUndo = { before, initial_state: c.initial_state ?? null, after };
+        this.logNudge(w, now, {
+          card_id: c.id,
+          action: "later",
+          weight: SIBLING_PUSH_WEIGHT,
+          reason: `${SIBLING_PUSH_REASON} (${e.card.direction})`,
+          before: nudgeView(before, 0),
+          after: nudgeView(after, 0),
+          review_id: e.logId,
+          undo,
+        });
+        out.cards.add(c.id);
+        n++;
+      }
+      if (n) {
+        out.byLog.set(e.logId, n);
+        out.pushed += n;
+      }
+    }
+    return out;
+  }
+
+  /** Add one card_nudges row to the batch (review_id / undo: sibling pushes only). */
+  private logNudge(
+    w: Writes<NI, NU>,
+    now: number,
+    n: {
+      card_id: string;
+      action: string;
+      weight: number | null;
+      reason: string | null;
+      before: unknown;
+      after: unknown;
+      review_id?: string;
+      undo?: PushUndo;
+    },
+  ) {
+    w.post.push(
+      this.db
+        .prepare(
+          `INSERT INTO card_nudges (id, user_id, language, card_id, action, weight, reason, before, after, created_at, review_id, undo)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          this.id(),
+          this.userId,
+          this.schema.language,
+          n.card_id,
+          n.action,
+          n.weight,
+          n.reason,
+          JSON.stringify(n.before),
+          JSON.stringify(n.after),
+          now,
+          n.review_id ?? null,
+          n.undo ? JSON.stringify(n.undo) : null,
+        ),
+    );
   }
 
   /** Review history and answers waiting for grading of one note's cards (note_history). */
@@ -867,7 +1091,7 @@ export class StoreCore<
       .all<{ card_id: string; direction: D; answer: string | null; answered_at: number }>();
     const { results: nudges } = await this.db
       .prepare(
-        `SELECT c.direction, g.action, g.weight, g.reason, g.after, g.created_at FROM card_nudges g
+        `SELECT c.direction, g.action, g.weight, g.reason, g.after, g.created_at, g.review_id FROM card_nudges g
          JOIN ${t.cards} c ON c.id = g.card_id
          WHERE c.note_id = ? AND g.user_id = ? AND g.language = ? ORDER BY g.created_at`,
       )
@@ -879,6 +1103,7 @@ export class StoreCore<
         reason: string | null;
         after: string | null;
         created_at: number;
+        review_id: string | null;
       }>();
     return {
       ...(waiting.length
@@ -886,10 +1111,12 @@ export class StoreCore<
         : {}),
       ...(nudges.length
         ? {
-            nudges: nudges.map(({ after, created_at, weight, reason, ...n }) => ({
+            nudges: nudges.map(({ after, created_at, weight, reason, review_id, ...n }) => ({
               ...n,
               ...(weight != null ? { weight } : {}),
               ...(reason ? { reason } : {}),
+              // Sibling push (or its undo): the Easy review behind it.
+              ...(review_id ? { review_id } : {}),
               at: iso(created_at),
               after: parseJson(after, null),
             })),
@@ -1168,6 +1395,7 @@ export class StoreCore<
     now: number,
     tz: string,
     skip: ReadonlySet<string> = new Set(),
+    pushed: ReadonlySet<string> = new Set(),
   ) {
     if (items.length > 200) throw new UserError("At most 200 nudges per call");
     const actions = ["later", "sooner", "due", "reset", "suspend", "unsuspend"];
@@ -1187,17 +1415,13 @@ export class StoreCore<
       .bind(this.userId, this.schema.language, now - DAY, JSON.stringify(ids))
       .all<{ card_id: string }>();
     const nudgedToday = new Set(recent.map((r) => r.card_id));
-    const view = (s: SchedState, suspended: number) => ({
-      state: STATE_NAMES[s.state],
-      due: iso(s.due),
-      stability_days: Math.round(s.stability * 10) / 10,
-      suspended: !!suspended,
-    });
+    const view = nudgeView;
     const nudges = targets.map(({ index, item: it, card, flags }) => {
       const before = pickState(card);
       const base = { index, card_id: card.id, direction: card.direction, action: it.action, ...flags };
       const skipped = (why: string) => ({ ...base, skipped: why });
       if (skip.has(card.id)) return skipped("rated in this session_end: the review counts, not the nudge");
+      if (pushed.has(card.id)) return skipped("moved forward by a sibling's Easy review in this session_end");
       let after: SchedState | null = null;
       let suspended = card.suspended;
       let weight: number | null = null;
@@ -1206,19 +1430,7 @@ export class StoreCore<
           if (card.state === 0) return skipped("new card: nothing to push back (rate it, or use set_schedule)");
           if (nudgedToday.has(card.id)) return skipped("already nudged later/sooner in the last 24 h");
           weight = Math.min(1, Math.max(0, it.weight ?? 0.5));
-          // Part of what a "good" review now would give: stability and interval scale by weight,
-          // difficulty stays; never earlier than the current due date.
-          const good = applyReview(before, RATINGS.good, now);
-          const stability = before.stability + weight * (good.stability - before.stability);
-          const due = Math.max(before.due, Math.round(now + weight * (good.due - now)));
-          after = {
-            ...before,
-            stability,
-            due,
-            last_review: now,
-            elapsed_days: 0,
-            scheduled_days: Math.round((due - now) / DAY),
-          };
+          after = laterState(before, weight, now);
           break;
         }
         case "sooner":
@@ -1251,25 +1463,14 @@ export class StoreCore<
         w.states.push({ id: card.id, ...after });
       }
       const res = { before: view(before, card.suspended), after: view(after ?? before, suspended) };
-      w.post.push(
-        this.db
-          .prepare(
-            `INSERT INTO card_nudges (id, user_id, language, card_id, action, weight, reason, before, after, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            this.id(),
-            this.userId,
-            this.schema.language,
-            card.id,
-            it.action,
-            weight,
-            clean(it.reason),
-            JSON.stringify(res.before),
-            JSON.stringify(res.after),
-            now,
-          ),
-      );
+      this.logNudge(w, now, {
+        card_id: card.id,
+        action: it.action,
+        weight,
+        reason: clean(it.reason),
+        before: res.before,
+        after: res.after,
+      });
       return { ...base, ...res, ...(weight != null ? { weight } : {}) };
     });
     return { nudges, problems };
@@ -1281,7 +1482,11 @@ export class StoreCore<
    * rating takes its place (same time, answer, source, session) and the card's schedule is
    * replayed. `reason` becomes the new review's feedback (shown to the learner) unless omitted.
    */
-  async regradeReviews(items: { review_id: string; rating: RatingName; reason?: string | null }[]) {
+  async regradeReviews(
+    items: { review_id: string; rating: RatingName; reason?: string | null }[],
+    opts: { tz?: string } = {},
+  ) {
+    const tz = this.tz(opts.tz);
     if (!items.length || items.length > 100) throw new UserError("Give 1 to 100 reviews");
     const t = this.t;
     const ids = items.map((i) => i.review_id);
@@ -1347,20 +1552,102 @@ export class StoreCore<
       );
       return { review_id: newId, replaces: o.id, card_id: o.card_id, rating: it.rating, was: RATING_NAMES[o.rating] };
     });
-    const after = new Map<string, SchedState>();
+    const after = new Map<string, { state: SchedState }>();
     for (const card of cards) {
       const hist = log
         .filter((l) => l.card_id === card.id)
         .map((l) => ({ rating: replaced.get(l.id) ?? l.rating, reviewed_at: l.reviewed_at }));
       const state = replay(card.created_at, hist, parseJson<SchedState | null>(card.initial_state ?? null, null));
-      after.set(card.id, state);
+      after.set(card.id, { state });
       w.states.push({ id: card.id, ...pickState(state) });
     }
+    // Sibling pushes follow the Easy: a review regraded TO easy pushes now (as of its own time);
+    // one regraded AWAY from easy undoes its pushes on cards unchanged since.
+    const cardById = new Map(cards.map((c) => [c.id, c]));
+    const toEasy = out.filter((r) => r.rating === "easy" && r.was !== "easy");
+    const pushes = await this.planSiblingPushes(
+      w,
+      toEasy.map((r) => {
+        const o = byId.get(r.replaces)!;
+        return {
+          card: cardById.get(r.card_id)!,
+          rating: RATINGS.easy,
+          at: o.reviewed_at,
+          verified: o.verified !== 0,
+          logId: r.review_id,
+        };
+      }),
+      after,
+      { exclude: new Set(cardIds), tz },
+    );
+    const restored = await this.planUndoPushes(
+      w,
+      out.filter((r) => r.was === "easy" && r.rating !== "easy"),
+      new Set([...cardIds, ...pushes.cards]),
+    );
     await this.commit(w);
     return out.map((r) => {
-      const s = after.get(r.card_id)!;
-      return { ...r, state: STATE_NAMES[s.state], next_due: iso(s.due), lapses: s.lapses };
+      const s = after.get(r.card_id)!.state;
+      const p = pushes.byLog.get(r.review_id);
+      const u = restored.get(r.replaces);
+      return {
+        ...r,
+        state: STATE_NAMES[s.state],
+        next_due: iso(s.due),
+        lapses: s.lapses,
+        ...(p ? { siblings_pushed: p } : {}),
+        ...(u ? { siblings_restored: u } : {}),
+      };
     });
+  }
+
+  /**
+   * Undo the sibling pushes of Easy reviews that were regraded to another rating: each pushed card
+   * whose schedule is still exactly what the push set (no review or nudge since) gets its previous
+   * state and replay starting point back, logged as an "undo" nudge linked to the new review.
+   * Cards changed since keep their schedule. Returns old review id → cards restored.
+   */
+  private async planUndoPushes(
+    w: Writes<NI, NU>,
+    regraded: readonly { review_id: string; replaces: string }[],
+    exclude: ReadonlySet<string>,
+  ) {
+    const restored = new Map<string, number>();
+    if (!regraded.length) return restored;
+    const now = this.clock();
+    const { results } = await this.db
+      .prepare(
+        `SELECT card_id, review_id, undo FROM card_nudges WHERE user_id = ? AND language = ? AND undo IS NOT NULL
+           AND review_id IN (SELECT value FROM json_each(?)) ORDER BY created_at`,
+      )
+      .bind(this.userId, this.schema.language, JSON.stringify(regraded.map((r) => r.replaces)))
+      .all<{ card_id: string; review_id: string; undo: string }>();
+    const cards = new Map((await this.cardsByIds(results.map((r) => r.card_id))).map((c) => [c.id, c]));
+    const newId = new Map(regraded.map((r) => [r.replaces, r.review_id]));
+    for (const row of results) {
+      const card = cards.get(row.card_id);
+      const undo = parseJson<PushUndo | null>(row.undo, null);
+      if (!card || !undo || exclude.has(card.id)) continue;
+      const a = undo.after;
+      if (card.due !== a.due || card.last_review !== a.last_review || card.stability !== a.stability) continue;
+      w.states.push({ id: card.id, ...undo.before });
+      w.post.push(
+        this.db
+          .prepare(`UPDATE ${this.t.cards} SET initial_state = ? WHERE id = ? AND user_id = ?`)
+          .bind(undo.initial_state, card.id, this.userId),
+      );
+      this.logNudge(w, now, {
+        card_id: card.id,
+        action: "undo",
+        weight: null,
+        reason: "sibling push undone: the Easy review was regraded",
+        before: nudgeView(a, card.suspended),
+        after: nudgeView(undo.before, card.suspended),
+        review_id: newId.get(row.review_id)!,
+      });
+      restored.set(row.review_id, (restored.get(row.review_id) ?? 0) + 1);
+    }
+    return restored;
   }
 
   // ---------- due cards ----------
@@ -1413,6 +1700,7 @@ export class StoreCore<
     const { results: rows } = await this.db
       .prepare(
         `SELECT c.id AS card_id, c.direction, c.state, c.due, c.note_id, ${heldSince} AS held_since,
+                CASE WHEN c.state != 0 THEN 1 ELSE EXISTS (SELECT 1 FROM ${t.cards} s2 WHERE s2.note_id = c.note_id AND s2.state != 0) END AS note_started,
                 n.type, ${faces}, n.notes, n.trap, n.extra, d.name AS deck_name
          FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
          WHERE ${where.join(" AND ")}
@@ -1472,7 +1760,12 @@ export class StoreCore<
    * The count block of get_due. Counts use the same filters; new cards are "available", not "due".
    * due_review_cards (askable now) + held_back.due_review_cards = all due reviews (session_start's due_reviews).
    */
-  protected dueCounts(due: { gap: number; ahead: boolean; results: DueRow<D>[]; held: DueRow<D>[] }, now: number) {
+  protected dueCounts(
+    due: { gap: number; ahead: boolean; results: DueRow<D>[]; held: DueRow<D>[] },
+    now: number,
+    /** From pickDueNotes (the budget applied); default: every askable new card. */
+    newCardsAvailable = due.results.filter((r) => r.state === 0).length,
+  ) {
     const { results, held, gap, ahead } = due;
     return {
       due_review_cards: results.filter((r) => r.state !== 0 && r.due <= now).length,
@@ -1492,8 +1785,173 @@ export class StoreCore<
           })),
       },
       ...(ahead ? { not_due_cards: results.filter((r) => r.state !== 0 && r.due > now).length } : {}),
-      new_cards_available: results.filter((r) => r.state === 0).length,
+      // New cards askable today: those of the notes still within today's budget, plus new cards of
+      // notes already started (a sibling direction was reviewed; they don't use the budget).
+      new_cards_available: newCardsAvailable,
     };
+  }
+
+  // ---------- daily new-note budget ----------
+
+  /** The user_settings JSON object (shared by every language). */
+  protected async userSettings(): Promise<Record<string, unknown>> {
+    const row = await this.db
+      .prepare(`SELECT settings FROM user_settings WHERE user_id = ?`)
+      .bind(this.userId)
+      .first<{ settings: string }>();
+    return parseJson<Record<string, unknown>>(row?.settings ?? null, {});
+  }
+
+  /** Merge `patch` into the user_settings JSON (RFC 7396: nested objects merge, null removes). */
+  protected async patchUserSettings(patch: Record<string, unknown>) {
+    await this.db
+      .prepare(
+        `INSERT INTO user_settings (user_id, settings, updated_at) VALUES (?1, json_patch('{}', ?2), ?3)
+         ON CONFLICT(user_id) DO UPDATE SET settings = json_patch(settings, ?2), updated_at = ?3`,
+      )
+      .bind(this.userId, JSON.stringify(patch), this.clock())
+      .run();
+  }
+
+  /** This language's daily new-note budget settings (defaults: 8 per day, floor 3). */
+  async getNewCardSettings(all?: Record<string, unknown>): Promise<NewCardSettings> {
+    const s = all ?? (await this.userSettings());
+    const mine = ((s.new_cards as Record<string, unknown> | undefined)?.[this.schema.language] ?? {}) as Partial<
+      Record<keyof NewCardSettings, unknown>
+    >;
+    const num = (v: unknown, d: number) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : d);
+    return {
+      new_per_day: num(mine.new_per_day, DEFAULT_NEW_CARDS.new_per_day),
+      new_min: num(mine.new_min, DEFAULT_NEW_CARDS.new_min),
+    };
+  }
+
+  /** Change new_per_day / new_min for this language; 0 <= new_min <= new_per_day <= 200, whole numbers. */
+  async updateNewCardSettings(patch: Partial<NewCardSettings>) {
+    const next = { ...(await this.getNewCardSettings()) };
+    for (const k of ["new_per_day", "new_min"] as const) {
+      if (patch[k] === undefined) continue;
+      const v = Number(patch[k]);
+      if (!Number.isInteger(v) || v < 0 || v > 200) throw new UserError(`${k} must be a whole number from 0 to 200`);
+      next[k] = v;
+    }
+    if (next.new_min > next.new_per_day)
+      throw new UserError(`new_min (${next.new_min}) must not exceed new_per_day (${next.new_per_day})`);
+    await this.patchUserSettings({ new_cards: { [this.schema.language]: next } });
+    return next;
+  }
+
+  /**
+   * Today's new-note budget in `tz` (see NewToday):
+   * - introduced = notes whose FIRST scheduling review (review_log row with affects_schedule = 1,
+   *   or a regraded one; any source: ui, lesson, chat, self) falls on today's local date. Early
+   *   answers, nudges, seen marks and bulk imports don't write such rows, so they don't count;
+   *   a word added in a lesson and quizzed does.
+   * - backlog: due reviews now (all decks, held-back siblings included) above BACKLOG_FACTOR x the
+   *   typical daily load (scheduling reviews per studied local day over the previous 14 days, at
+   *   least MIN_DAILY_LOAD; DEFAULT_DAILY_LOAD without history) → budget = new_min (at least 1
+   *   unless new_per_day is 0) instead of new_per_day.
+   */
+  protected async newToday(now: number, tz: string): Promise<NewToday> {
+    const t = this.t;
+    const cfg = await this.getNewCardSettings();
+    const [start, end] = localDayBounds(now, tz);
+    const sched = (a: string) => `(${a}.affects_schedule = 1 OR ${a}.superseded_by IS NOT NULL)`;
+    // Day number of a time, counted from local midnights (the offset of today's midnight; DST shifts ignored).
+    const offset = (DAY - (start % DAY)) % DAY;
+    const [intro, dueNow, load] = await this.db.batch<{ n: number; days?: number }>([
+      this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT c.note_id) AS n FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
+           WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.reviewed_at < ?3 AND ${sched("r")}
+             AND NOT EXISTS (SELECT 1 FROM ${t.cards} c2 JOIN ${t.reviewLog} r2 ON r2.card_id = c2.id
+                             WHERE c2.note_id = c.note_id AND r2.reviewed_at < ?2 AND ${sched("r2")})`,
+        )
+        .bind(this.userId, start, end),
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM ${t.cards} c
+           WHERE c.user_id = ? AND c.suspended = 0 AND c.state != 0 AND c.due <= ? AND ${this.notPending}`,
+        )
+        .bind(this.userId, now),
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n, COUNT(DISTINCT CAST((r.reviewed_at + ?4) / ${DAY} AS INTEGER)) AS days FROM ${t.reviewLog} r
+           WHERE r.user_id = ?1 AND r.affects_schedule = 1 AND r.reviewed_at >= ?2 AND r.reviewed_at < ?3`,
+        )
+        .bind(this.userId, start - LOAD_WINDOW_DAYS * DAY, start, offset),
+    ]);
+    const first = (x: D1Result<{ n: number; days?: number }> | undefined) => x?.results[0];
+    const introduced = first(intro)?.n ?? 0;
+    const reviews = first(load)?.n ?? 0;
+    const days = first(load)?.days ?? 0;
+    const typical = days ? Math.max(MIN_DAILY_LOAD, reviews / days) : DEFAULT_DAILY_LOAD;
+    const floor = cfg.new_per_day ? Math.min(cfg.new_per_day, Math.max(1, cfg.new_min)) : 0;
+    const reduced = floor < cfg.new_per_day && (first(dueNow)?.n ?? 0) > BACKLOG_FACTOR * typical;
+    const budget = reduced ? floor : cfg.new_per_day;
+    const remaining = Math.max(0, budget - introduced);
+    return {
+      introduced,
+      budget,
+      remaining,
+      ...(reduced ? { reduced_by_backlog: true as const } : {}),
+      reserve: Math.min(remaining, cfg.new_min),
+    };
+  }
+
+  /** new_today as reported by get_due / session_start (without the internal reserve). */
+  protected newTodayView(n: NewToday) {
+    const { reserve: _, ...view } = n;
+    return view;
+  }
+
+  /**
+   * Pick the notes of one get_due batch from dueRows results (see dueRows for the order).
+   * New notes (no started card) are limited to today's remaining budget (newToday), further capped
+   * by new_limit; none with include_new false. Notes of every other kind (reviews, and new cards of
+   * notes already started) keep their order. When they would fill `limit`, up to `reserve` slots
+   * still go to new notes, and the new notes are spread evenly among the reviews, so a lesson that
+   * stops early still meets some. Returns the picked notes in ask order and the new cards
+   * available today (dueCounts' new_cards_available).
+   */
+  protected pickDueNotes<R extends DueRow<D>>(
+    results: readonly R[],
+    opts: { limit: number; new_limit?: number; include_new?: boolean },
+    budget: NewToday,
+    now: number,
+  ) {
+    const groups = [...groupBy(results, (r) => r.note_id)].map(([noteId, rows]) => ({
+      noteId,
+      rows,
+      isNew: rows.every((r) => r.state === 0),
+      budgetNew: rows.every((r) => r.state === 0 && !r.note_started),
+      // Practice ahead: reviews not due yet stay after everything due (and new).
+      ahead: rows.every((r) => r.state !== 0 && r.due > now),
+    }));
+    const today = opts.include_new === false ? 0 : budget.remaining;
+    const news = groups.filter((g) => g.budgetNew).slice(0, today);
+    const others = groups.filter((g) => !g.budgetNew && !g.ahead);
+    const ahead = groups.filter((g) => g.ahead);
+    const newCardsAvailable =
+      news.reduce((a, g) => a + g.rows.length, 0) +
+      others.reduce((a, g) => a + g.rows.filter((r) => r.state === 0).length, 0);
+    const limit = Math.max(0, opts.limit);
+    const allowed = news.slice(0, Math.min(news.length, opts.new_limit ?? Infinity));
+    // The reserve takes at most half the batch, so a small batch still starts with reviews.
+    const reserve = Math.min(budget.reserve, allowed.length, Math.floor(limit / 2));
+    const nNew = Math.min(allowed.length, Math.max(reserve, limit - others.length));
+    const nRev = Math.min(others.length, limit - nNew);
+    const picked: typeof groups = [];
+    let r = 0;
+    for (let i = 0; i < nNew; i++) {
+      // New note i goes after ceil((i + 1) * nRev / (nNew + 1)) reviews: evenly spread, a review first.
+      const upTo = Math.ceil(((i + 1) * nRev) / (nNew + 1));
+      while (r < upTo) picked.push(others[r++]!);
+      picked.push(allowed[i]!);
+    }
+    while (r < nRev) picked.push(others[r++]!);
+    picked.push(...ahead.slice(0, limit - picked.length));
+    return { notes: picked, newCardsAvailable };
   }
 
   // ---------- study sessions ----------
@@ -1715,7 +2173,8 @@ export class StoreCore<
     }
     const { results: nudges } = await this.db
       .prepare(
-        `SELECT action, COUNT(*) AS n FROM card_nudges WHERE user_id = ? AND language = ? AND created_at >= ? GROUP BY action`,
+        `SELECT CASE WHEN review_id IS NULL THEN action ELSE 'sibling_' || action END AS action, COUNT(*) AS n
+         FROM card_nudges WHERE user_id = ? AND language = ? AND created_at >= ? GROUP BY 1`,
       )
       .bind(this.userId, this.schema.language, from)
       .all<{ action: string; n: number }>();
@@ -1748,6 +2207,8 @@ export class StoreCore<
     includeHeldCards?: boolean;
     /** From openSession: empty_sessions_skipped, stale_words (only when non-empty). */
     extras?: Record<string, unknown>;
+    /** Today's new-note budget (newToday). */
+    newToday: NewToday;
   }) {
     // Compact decks drop the per-direction counts, hardest_notes and reviews by source; typed as the
     // full deck overview so callers keep one shape (the dropped fields are simply absent).
@@ -1765,6 +2226,11 @@ export class StoreCore<
       const { cards: _, ...counts } = held as Record<string, unknown>;
       due = { ...due, held_back: counts };
     }
+    // new_today is reported once, at the top level.
+    if (due && "new_today" in due) {
+      const { new_today: _, ...rest } = due as Record<string, unknown>;
+      due = rest as Due;
+    }
     return {
       session_id: o.sessionId,
       now: iso(o.now),
@@ -1777,6 +2243,7 @@ export class StoreCore<
       ...o.extras,
       patterns: o.patterns,
       pending_grading: o.perDeck.reduce((a, d) => a + d.pending_grading, 0),
+      new_today: this.newTodayView(o.newToday),
       decks,
       ...(due ? { due } : {}),
     };

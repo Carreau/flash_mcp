@@ -67,6 +67,8 @@ import {
   activeCardDirections,
   type NudgeInput,
   type NudgeNoteMatch,
+  type NewToday,
+  type NewCardSettings,
   dryRunSessionEnd,
   nudgeOutcome,
 } from "./core";
@@ -283,31 +285,27 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   // ---------- settings ----------
 
-  async getSettings(): Promise<Settings> {
-    const row = await this.db
-      .prepare(`SELECT settings FROM user_settings WHERE user_id = ?`)
-      .bind(this.userId)
-      .first<{ settings: string }>();
-    return { ...DEFAULT_SETTINGS, ...parseJson<Partial<Settings>>(row?.settings ?? null, {}) };
+  async getSettings(): Promise<Settings & NewCardSettings> {
+    const all = await this.userSettings();
+    const d = all.furigana_known_days;
+    return {
+      furigana_known_days: typeof d === "number" ? d : DEFAULT_SETTINGS.furigana_known_days,
+      ...(await this.getNewCardSettings(all)),
+    };
   }
 
-  async updateSettings(patch: Partial<Settings>) {
-    const cur = await this.getSettings();
-    const next: Settings = { ...cur };
+  /** Change furigana_known_days and/or the daily new-note budget (new_per_day, new_min; see updateNewCardSettings). */
+  async updateSettings(patch: Partial<Settings & NewCardSettings>) {
     if (patch.furigana_known_days !== undefined) {
       const d = Number(patch.furigana_known_days);
       if (!Number.isFinite(d) || d < 0 || d > 3650)
         throw new UserError("furigana_known_days must be between 0 and 3650");
-      next.furigana_known_days = d;
     }
-    await this.db
-      .prepare(
-        `INSERT INTO user_settings (user_id, settings, updated_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT(user_id) DO UPDATE SET settings = ?2, updated_at = ?3`,
-      )
-      .bind(this.userId, JSON.stringify(next), this.clock())
-      .run();
-    return next;
+    if (patch.new_per_day !== undefined || patch.new_min !== undefined)
+      await this.updateNewCardSettings({ new_per_day: patch.new_per_day, new_min: patch.new_min });
+    if (patch.furigana_known_days !== undefined)
+      await this.patchUserSettings({ furigana_known_days: Number(patch.furigana_known_days) });
+    return this.getSettings();
   }
 
   // ---------- furigana ----------
@@ -1569,9 +1567,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     ask_mode?: AskMode;
     /** Practice ahead: also return cards not due yet (after the due ones), ignoring the sibling gap. */
     include_not_due?: boolean;
+    /** Learner's zone for "today" in the new-note budget. */
+    tz?: string;
+    /** Precomputed budget (session_start). */
+    new_today?: NewToday;
   }) {
     const now = this.clock();
     const mode = opts.ask_mode ?? "grouped";
+    const budget = opts.new_today ?? (await this.newToday(now, this.tz(opts.tz)));
     const due = await this.dueRows<{
       kanji: string | null;
       kana: string | null;
@@ -1581,9 +1584,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }>(opts, now);
     const { ahead, results } = due;
     const unknownDecks = await this.unknownDecks(opts.decks);
-    const limit = opts.limit ?? 20;
-    const newLimit = opts.new_limit ?? 10;
-    const byNote = groupBy(results, (r) => r.note_id);
+    const picked = this.pickDueNotes(
+      results,
+      { limit: opts.limit ?? 20, new_limit: opts.new_limit, include_new: opts.include_new },
+      budget,
+      now,
+    );
     const items: {
       note_id: string;
       type: NoteType;
@@ -1608,13 +1614,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       ahead_of_schedule?: boolean;
       prompts: Prompt[];
     }[] = [];
-    let newCount = 0;
-    for (const [noteId, rows] of byNote) {
-      if (items.length >= limit) break;
+    for (const { noteId, rows, isNew } of picked.notes) {
       const first = rows[0]!;
-      const isNew = rows.every((r) => r.state === 0);
-      if (isNew && newCount >= newLimit) continue;
-      if (isNew) newCount++;
       const extra = parseJson<Record<string, unknown> | null>(first.extra, null);
       const prompts = groupPrompts(
         { ...first, extra },
@@ -1671,7 +1672,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     // Counts use the same filters; new cards are "available", not "due".
     // due_review_cards (askable now) + held_back.due_review_cards = all due reviews (session_start's due_reviews).
     const returnedCards = items.reduce((a, i) => a + i.prompts.reduce((b, p) => b + p.ask.length, 0), 0);
-    const { due_review_cards, ...counts } = this.dueCounts(due, now);
+    const { due_review_cards, ...counts } = this.dueCounts(due, now, picked.newCardsAvailable);
     return {
       now: iso(now),
       ask_mode: mode,
@@ -1679,6 +1680,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       due_review_cards,
       returned_cards: returnedCards,
       ...counts,
+      new_today: this.newTodayView(budget),
       notes_returned: items.length,
       items,
     };
@@ -1842,8 +1844,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     );
     const perDeck = await this.deckOverview(decks, since, now, DEFAULT_WORD_DIRECTIONS);
     const includeDue = !opts.compact && (opts.include_due ?? true);
+    const newToday = await this.newToday(now, tz);
     const due = includeDue
-      ? await this.getDue({ decks: decks.map((d) => d.name), limit: opts.due_limit ?? 20, ask_mode: opts.ask_mode })
+      ? await this.getDue({
+          decks: decks.map((d) => d.name),
+          limit: opts.due_limit ?? 20,
+          ask_mode: opts.ask_mode,
+          new_today: newToday,
+        })
       : null;
     return this.sessionBrief({
       sessionId,
@@ -1860,6 +1868,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       compact: opts.compact,
       includeHeldCards: opts.include_held_cards,
       extras,
+      newToday,
     });
   }
 
@@ -2335,7 +2344,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       problems.sort((a, b) => a.index - b.index);
     }
 
-    const { final, entries } = await this.planRatings(
+    const { final, entries, siblings } = await this.planRatings(
       w,
       resolved.map(({ p, card }) => ({
         card,
@@ -2350,6 +2359,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         early: p.r.early,
         feedback: p.r.feedback,
       })),
+      { tz },
     );
     const furiganaProblems = [
       ...furiW.problems.flatMap((ps, i) => ps.map((x) => ({ where: `add_words[${i}]`, ...x }))),
@@ -2366,13 +2376,21 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       problems: problems.length,
       deck_mismatch: resolved.filter((x) => x.deckMismatch).length,
       graded_pending: entries.filter((e) => e.graded).length,
+      ...(siblings.pushed ? { siblings_pushed: siblings.pushed } : {}),
       ...(seenOut.seen.length ? { seen: seenOut.seen.length } : {}),
       ...(appending ? { appended: true, previous: parseJson(session.summary, null) } : {}),
     };
     const progress = await this.lessonProgress(sessionId, entries, final);
     if (progress) (summary as Record<string, unknown>).recalled = progress.recalled;
     // Nudges go in the same batch; a card rated above keeps its review instead.
-    const nudged = await this.planNudges(w, input.nudges ?? [], now, tz, new Set(entries.map((e) => e.card.id)));
+    const nudged = await this.planNudges(
+      w,
+      input.nudges ?? [],
+      now,
+      tz,
+      new Set(entries.map((e) => e.card.id)),
+      siblings.cards,
+    );
     const nudgeSum = nudgeOutcome(nudged);
     if (input.nudges?.length) {
       (summary as Record<string, unknown>).nudges = nudgeSum.applied;
