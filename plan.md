@@ -157,6 +157,28 @@ The main client is Claude acting as a Japanese teacher: one call opens a session
 
 Review web UI, audio/sound directions, kanji-component (single-character) tracking, soft coupling between sibling directions.
 
+### TBD: listening ("audio") face (idea, 2026-11-29, owner)
+
+Can the learner understand a word **by ear**? None of today's faces measures that: kana>meaning measures reading kana, not hearing it.
+
+- **What it would be.** A fourth face, `audio`: the word's reading spoken by the teaching agent's text-to-speech (voice lessons) or by the browser's `speechSynthesis` in the UI. No audio files are stored: the reading (kana / German lemma with article / English word) is the source.
+- **Candidate directions.**
+  - `audio>meaning`: listening comprehension, the main one.
+  - Maybe `audio>kana` / `audio>de`: dictation, i.e. spelling what you heard.
+  - Production stays `meaning>kana`. In voice lessons it is already spoken production, so no new direction is needed there.
+- **Where it can be asked.**
+  - Only where sound is available: `get_due` with `kind: voice`, or the UI with audio on. Text sessions must skip these cards, not hold them back as due.
+  - Off by default; enabled per deck through `default_directions`, like the other optional directions.
+- **Today's voice reviews are partly this already.** When the teacher says a word aloud and the learner gives its meaning, it is logged as kana>meaning but is really audio>meaning. Decide whether voice-session reviews of kana>meaning should be logged as audio>meaning once the face exists. That would make kana>meaning purely about reading.
+- **Japanese pitfalls.**
+  - Homophones (かみ: 紙 / 髪 / 神). Any meaning of a homophone counts as correct, or the teacher says the word inside a short phrase. The prompt needs an "accept any homophone" list built from notes sharing the kana.
+  - Pitch accent and TTS quality vary, so ratings stay coarse.
+- **German / English.** German: the article is heard, so it can be a part, as in meaning>de. English: homophones (their / there) as in Japanese; IPA is already stored.
+- **Open.**
+  - Is it a separate card, or a "heard" flag on reviews, used only in stats?
+  - A separate card is more honest: reading and hearing really are separate skills that drift apart. But it adds about 25% more cards per word, so it should be opt-in.
+  - How it interacts with the daily new-card budget.
+
 ### Teacher feedback round 3
 
 - `held_back.cards` (get_due, session_start's due) lists only held-back due reviews; held-back new cards are only counted in `held_back.new_cards`. Counts still reconcile (due_reviews = available_now + held_back).
