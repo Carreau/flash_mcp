@@ -568,16 +568,22 @@ const plain = (s) => String(s ?? "").replace(/\{([^{}|｜\n]+?)(?:[|｜][^{}|｜
 const askAccept = (a) => a.accept || [a.answer, ...(a.variants || [])].filter((x) => x != null).map(plain);
 /**
  * Render a field: ruby spans from the API when it has furigana markup, else plain text.
- * showAll: show every reading (the per-card furigana toggle), not only the ones still needed.
+ * mode (the per-card ふりがな toggle): "auto" = only the readings still needed, "all", or "none".
  */
-function rich(item, field, text, showAll) {
+function rich(item, field, text, mode) {
   const spans = item && item.ruby && item.ruby[field];
   if (!spans) return plain(text);
-  return spans.map((sp) => (sp.reading && (sp.show || showAll))
+  return spans.map((sp) => (sp.reading && mode !== "none" && (sp.show || mode === "all"))
     ? h("ruby", null, sp.text, h("rp", null, "("), h("rt", null, sp.reading), h("rp", null, ")"))
     : sp.text);
 }
-const hasRuby = (item) => !!(item && item.ruby && Object.values(item.ruby).some((sp) => sp.some((x) => x.reading)));
+const rubySpansOf = (item) => (item && item.ruby ? Object.values(item.ruby).flat() : []);
+const hasRuby = (item) => rubySpansOf(item).some((x) => x.reading);
+/** Some reading is hidden because the learner knows the word ("all" would change something). */
+const hasHiddenRuby = (item) => rubySpansOf(item).some((x) => x.reading && !x.show);
+/** ふりがな button: auto → all (only if something is hidden) → none → auto. */
+const nextFuri = (item, mode) => (mode === "auto" ? (hasHiddenRuby(item) ? "all" : "none") : mode === "all" ? "none" : "auto");
+const FURI_TITLE = { auto: "Readings you still need", all: "All readings", none: "No readings" };
 
 // ---------- router ----------
 // #/ → languages; #/<lang>/<tab>[/<id>] → that language (review, cards, cards/<id>, stats, feedback, settings);
@@ -672,7 +678,7 @@ async function viewHome(tok) {
 
 // ---------- Review ----------
 const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
-  phase: "ask", results: null, ratings: {}, answers: {}, overrides: {}, busy: false, gen: 0, furiAll: false,
+  phase: "ask", results: null, ratings: {}, answers: {}, overrides: {}, busy: false, gen: 0, furi: "auto",
   // Practice: review cards that aren't due yet. Ratings are only saved if `record` is on.
   practice: store.get("practice") === "1",
   record: store.get("practiceRecord") === "1",
@@ -863,7 +869,7 @@ function syncHeader() {
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.answers = {}; R.overrides = {}; R.busy = false; R.furiAll = false; }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.answers = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
@@ -894,10 +900,12 @@ function drawReview() {
     p.ask.length > 1 ? h("span", null, askLabel(p.ask.map((a) => a.face))) : null,
     item.is_new ? h("span", { class: "badge" }, "new") : null,
     h("span", { class: "push" }, curDeck() ? "" : item.deck || ""),
-    hasRuby(item) ? h("button", { type: "button", class: "furi-toggle hit" + (R.furiAll ? " on" : ""), "aria-pressed": R.furiAll ? "true" : "false",
-      title: "Show all readings on this card", onclick: () => { R.furiAll = !R.furiAll; drawReview(); } }, "ふりがな") : null);
+    hasRuby(item) ? h("button", { type: "button", class: "furi-toggle hit" + (R.furi !== "auto" ? " on" : ""),
+      title: `${FURI_TITLE[R.furi]} (click: ${FURI_TITLE[nextFuri(item, R.furi)].toLowerCase()})`,
+      onclick: () => { R.furi = nextFuri(item, R.furi); drawReview(); } },
+      R.furi === "all" ? "ふりがな: all" : R.furi === "none" ? "ふりがな: off" : "ふりがな") : null);
   const card = h("div", { class: "panel" }, meta,
-    h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furiAll)),
+    h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furi)),
     R.phase === "ask" ? askForm(p) : resultView(item, p));
   main.replaceChildren(...topInfo(), card);
   if (R.phase === "ask") card.querySelector("input")?.focus();
@@ -993,7 +1001,7 @@ function resultView(item, p) {
       title: "The check got it wrong: rate this Good (recorded as your own call)",
       onclick: () => { R.overrides[a.card_id] = true; R.ratings[a.card_id] = "good"; drawReview(); } }, "I was right") : null;
     // Model answer: with furigana when the field has markup; other accepted answers below.
-    const model = item.ruby && item.ruby[a.face] ? rich(item, a.face, item.faces[a.face], R.furiAll) : null;
+    const model = item.ruby && item.ruby[a.face] ? rich(item, a.face, item.faces[a.face], R.furi) : null;
     // Sentences: the model answer's real variants (no kana-only / mixed spellings of the same text).
     const others = !model ? [] : a.answer != null ? (a.variants || []).map(plain)
       : expected.filter((x) => x !== plain(item.faces[a.face]) && !/^[ぁ-ゖー\s、。！？]+$/.test(x));
@@ -1017,7 +1025,7 @@ function resultView(item, p) {
   const aa = item.after_answer || {};
   const fb = (aa.feedback || []).filter((f) => p.ask.some((a) => a.direction === f.direction));
   return h("div", null, rows,
-    aa.trap ? h("div", { class: "trap", lang: isJaText(aa.trap) ? "ja" : null }, "⚠ ", rich(item, "trap", aa.trap, R.furiAll)) : null,
+    aa.trap ? h("div", { class: "trap", lang: isJaText(aa.trap) ? "ja" : null }, "⚠ ", rich(item, "trap", aa.trap, R.furi)) : null,
     fb.map((f) => h("div", { class: "teacher" }, h("div", { class: "who" }, "Teacher, last time" + (f.answer ? ` (you: ${f.answer})` : "")),
       h("div", { class: "pre", lang: isJaText(f.feedback) ? "ja" : null }, f.feedback))),
     fullNote(item, p),
@@ -1031,14 +1039,14 @@ function fullNote(item, p) {
   const onScreen = new Set([p.show, ...p.ask.map((a) => a.face)]);
   const keys = (item.type === "basic" ? ["front", "back"] : L().faces).filter((k) => !onScreen.has(k));
   const dl = h("dl", null, keys.filter((k) => f[k]).map((k) =>
-    [h("dt", { "data-face": k }, faceLabel(k)), h("dd", { lang: langFor(k, plain(f[k])), class: "pre" }, rich(item, k, f[k], R.furiAll))]));
+    [h("dt", { "data-face": k }, faceLabel(k)), h("dd", { lang: langFor(k, plain(f[k])), class: "pre" }, rich(item, k, f[k], R.furi))]));
   const aa = item.after_answer || {};
   // German/English: the full form (plural, verb forms) unless it is just the word already on screen.
   const tf = L().faces[0];
   if (aa.full && aa.full !== f[tf] && !p.ask.some((a) => a.face === tf)) dl.append(h("dt", null, "full form"), h("dd", { lang: LANG, class: "pre" }, aa.full));
   if (aa.ipa) dl.append(h("dt", null, "IPA"), h("dd", null, aa.ipa));
-  if (item.notes) dl.append(h("dt", null, "notes"), h("dd", { class: "pre" }, rich(item, "notes", item.notes, R.furiAll)));
-  if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: LANG }, rich(item, "example", aa.example, R.furiAll)));
+  if (item.notes) dl.append(h("dt", null, "notes"), h("dd", { class: "pre" }, rich(item, "notes", item.notes, R.furi)));
+  if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: LANG }, rich(item, "example", aa.example, R.furi)));
   return [dl.children.length ? h("div", { class: "fullnote" }, dl) : null,
     h("div", { class: "editlink" }, h("a", { class: "hit", href: href("cards/") + encodeURIComponent(item.note_id) }, "Edit note"))];
 }
