@@ -159,6 +159,8 @@ Review web UI, audio/sound directions, kanji-component (single-character) tracki
 
 ### TBD: listening ("audio") face (idea, 2026-11-29, owner)
 
+Scope (owner): mainly **graded by the teaching agent** in voice lessons. The point is to let the agent track listening, not to build an audio player. The UI may skip these cards, so no TTS in the UI is required.
+
 Can the learner understand a word **by ear**? None of today's faces measures that: kana>meaning measures reading kana, not hearing it.
 
 - **What it would be.** A fourth face, `audio`: the word's reading spoken by the teaching agent's text-to-speech (voice lessons) or by the browser's `speechSynthesis` in the UI. No audio files are stored: the reading (kana / German lemma with article / English word) is the source.
@@ -167,7 +169,7 @@ Can the learner understand a word **by ear**? None of today's faces measures tha
   - Maybe `audio>kana` / `audio>de`: dictation, i.e. spelling what you heard.
   - Production stays `meaning>kana`. In voice lessons it is already spoken production, so no new direction is needed there.
 - **Where it can be asked.**
-  - Only where sound is available: `get_due` with `kind: voice`, or the UI with audio on. Text sessions must skip these cards, not hold them back as due.
+  - Only where sound is available: `get_due` with `kind: voice` (the agent speaks; UI playback is optional and can come later). Text sessions and the UI must skip these cards, not hold them back as due.
   - Off by default; enabled per deck through `default_directions`, like the other optional directions.
 - **Today's voice reviews are partly this already.** When the teacher says a word aloud and the learner gives its meaning, it is logged as kana>meaning but is really audio>meaning. Decide whether voice-session reviews of kana>meaning should be logged as audio>meaning once the face exists. That would make kana>meaning purely about reading.
 - **Japanese pitfalls.**
