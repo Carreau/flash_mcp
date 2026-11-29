@@ -21,7 +21,7 @@
  * - decks: id, user_id, name, description, default_directions, created_at; UNIQUE (user_id, name).
  * - noteTags: note_id, tag; PRIMARY KEY (note_id, tag).
  * - studySessions: id, user_id, kind, decks, since, started_at, ended_at, summary,
- *   closed_by, end_request_hash, lesson_note, next_steps (+ `language` when {@link LanguageSchema.sessionLanguage} is set).
+ *   closed_by, end_request_hash, lesson_note, next_steps, language (= {@link LanguageSchema.sessionLanguage}).
  */
 export interface LanguageTables {
   decks: string;
@@ -65,11 +65,10 @@ export interface LanguageSchema {
   tables: LanguageTables;
   notes: NoteAdapter;
   /**
-   * When study_sessions is shared between languages and has a `language` column:
-   * this language's value (sessions are then filtered and inserted with it).
-   * null: no filter (a language with its own sessions table).
+   * This language's value in the shared study_sessions.language column (sessions are
+   * filtered and inserted with it).
    */
-  sessionLanguage: string | null;
+  sessionLanguage: string;
   /** The review log has a `parts` JSON column (per-part results of an answer, e.g. a German noun's article). */
   reviewParts?: boolean;
 }
@@ -102,7 +101,7 @@ export const JA_SCHEMA: LanguageSchema = {
 const deFaces = (n: { type: string } & Record<string, unknown>) =>
   n.type === "word" ? { lemma: n.lemma, article: n.article ?? null, meaning: n.meaning } : { front: n.front };
 
-/** German: de_* tables (migrations/0007_german.sql), sessions shared with language 'de'. */
+/** German: de_* tables (migrations/0001_init.sql), sessions shared with language 'de'. */
 export const DE_SCHEMA: LanguageSchema = {
   language: "de",
   tables: {
@@ -143,7 +142,7 @@ export const DE_SCHEMA: LanguageSchema = {
 const enFaces = (n: { type: string } & Record<string, unknown>) =>
   n.type === "word" ? { word: n.word, pos: n.pos ?? null, meaning: n.meaning } : { front: n.front };
 
-/** English (French glosses): en_* tables (migrations/0008_english.sql), sessions shared with language 'en'. */
+/** English (French glosses): en_* tables (migrations/0001_init.sql), sessions shared with language 'en'. */
 export const EN_SCHEMA: LanguageSchema = {
   language: "en",
   tables: {

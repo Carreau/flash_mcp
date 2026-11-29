@@ -114,7 +114,7 @@ would match unrelated short words.
 
 ## Adding a language
 
-For a word language, write a migration copying `0008_english.sql`, a `LanguageSchema`, and a
+For a word language, write a migration copying the `en_*` tables of `migrations/0001_init.sql`, a `LanguageSchema`, and a
 `WordLang` adapter + `WordStore` subclass (`src/db/store-en.ts` is the shortest example).
 The steps below describe the lower-level route (a store directly on `StoreCore`).
 

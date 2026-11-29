@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 
 // test/setup.ts already applies every migration to a fresh in-memory D1 before
 // each test file, so a broken migration fails the whole suite. This file adds
-// a guard against destructive statements in migrations added after 0006.
+// a guard against destructive statements in every migration after 0001_init.sql
+// (the consolidated schema of the old 0001–0014; new migrations start at 0015).
 
-const FIRST_GUARDED = 7;
+const FIRST_GUARDED = 2;
 const DESTRUCTIVE = /DROP\s+TABLE|DROP\s+COLUMN|DELETE\s+FROM|\bUPDATE\s/i;
 const ALLOW = /--\s*allow-destructive:\s*\S/;
 
@@ -19,7 +20,7 @@ describe("migrations", () => {
     expect(tables?.n).toBeGreaterThan(1);
   });
 
-  it("migrations after 0006 are additive unless marked allow-destructive", () => {
+  it("migrations after 0001 are additive unless marked allow-destructive", () => {
     const offenders: string[] = [];
     for (const m of env.TEST_MIGRATIONS) {
       const num = Number(/^(\d+)/.exec(m.name)?.[1]);

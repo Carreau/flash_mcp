@@ -15,12 +15,12 @@ Needs `wrangler.jsonc` (copy `wrangler.example.jsonc`) and `npm run cf-typegen` 
   and `scripts` (Node, `tsconfig.scripts.json`).
 - **knip** (`knip.jsonc`): unused files, exports, types and dependencies.
 - **`test/migrations.test.ts`**: migrations apply to a fresh D1 (also done by `test/setup.ts`),
-  and every migration after 0006 must be additive. `DROP TABLE|DROP COLUMN|DELETE FROM|UPDATE`
+  and every migration after `0001_init.sql` must be additive. `DROP TABLE|DROP COLUMN|DELETE FROM|UPDATE`
   fails the test unless the statement carries `-- allow-destructive: <reason>`. The marker must be
   inside the statement, before its `;` (the migration reader drops comments between statements):
 
   ```sql
-  DROP TABLE old_thing -- allow-destructive: replaced by new_thing in 0012
+  DROP TABLE old_thing -- allow-destructive: replaced by new_thing in 0016
   ;
   ```
 

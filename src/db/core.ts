@@ -400,12 +400,9 @@ export class StoreCore<
     return [this.schema.notes.summaryFaces(row as { type: string } & Record<string, unknown>), rest];
   }
 
-  /** `AND <alias>language = ?` when sessions are shared between languages, with its binding. */
+  /** `AND <alias>language = ?` (study_sessions is shared between languages), with its binding. */
   private sessLang(alias = "") {
-    const l = this.schema.sessionLanguage;
-    return l == null
-      ? { sql: "", vals: [] as unknown[] }
-      : { sql: ` AND ${alias}language = ?`, vals: [l] as unknown[] };
+    return { sql: ` AND ${alias}language = ?`, vals: [this.schema.sessionLanguage] as unknown[] };
   }
 
   // ---------- decks ----------
@@ -1430,10 +1427,9 @@ export class StoreCore<
     }
 
     const sessionId = this.id();
-    const l = this.schema.sessionLanguage;
     await this.db
       .prepare(
-        `INSERT INTO ${t.studySessions} (id, user_id, kind, decks, since, started_at${l != null ? ", language" : ""}) VALUES (?, ?, ?, ?, ?, ?${l != null ? ", ?" : ""})`,
+        `INSERT INTO ${t.studySessions} (id, user_id, kind, decks, since, started_at, language) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         sessionId,
@@ -1442,7 +1438,7 @@ export class StoreCore<
         opts.decks ? JSON.stringify(opts.decks) : null,
         since,
         now,
-        ...(l != null ? [l] : []),
+        this.schema.sessionLanguage,
       )
       .run();
     // The last 3 lessons, plus any other closed in the last 24 h (up to 10); empty sessions are only counted.
@@ -2138,11 +2134,9 @@ export class StoreCore<
         ),
       this.db
         .prepare(
-          l != null
-            ? `INSERT INTO ${t.studySessions} (id, user_id, since, started_at, language) SELECT ?, ?, 0, 0, ? WHERE changes() = 0`
-            : `INSERT INTO ${t.studySessions} (id, user_id, since, started_at) SELECT ?, ?, 0, 0 WHERE changes() = 0`,
+          `INSERT INTO ${t.studySessions} (id, user_id, since, started_at, language) SELECT ?, ?, 0, 0, ? WHERE changes() = 0`,
         )
-        .bind(session.id, this.userId, ...(l != null ? [l] : [])),
+        .bind(session.id, this.userId, l),
     );
   }
 

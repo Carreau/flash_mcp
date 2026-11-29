@@ -35,6 +35,10 @@ Decisions so far:
 
 ## Data model (D1, `migrations/0001_init.sql`)
 
+On 2026-11-29 migrations 0001–0014 were folded into a single `0001_init.sql` holding the final
+schema (deployed databases had applied all of them). The migration file names below are historical;
+new migrations start at `0015`.
+
 - `users(id, email UNIQUE, name, created_at)`
 - `decks(id, user_id, name, description, default_directions JSON, created_at)`, UNIQUE(user_id, name)
 - `notes(id, user_id, deck_id, type 'word'|'basic', kanji NULL, kana NULL, meaning NULL, front NULL, back NULL, reversible, notes, extra JSON (alt readings/meanings, part of speech, example), external_id (kuliko id), created_at, updated_at)`
