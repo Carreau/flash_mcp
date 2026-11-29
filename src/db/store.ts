@@ -45,12 +45,14 @@ import {
 } from "../model/scheduler";
 import { FALLBACK_TZ } from "../model/time";
 import {
+  type BrowseOptions,
   type CoreCardRow,
   type DeckInfo as CoreDeckInfo,
   FIELD_MAX,
   type ReviewSource,
   type ScheduleArg,
   type SeenResolution,
+  type SqlPart,
   StoreCore,
   UserError,
   clean,
@@ -1114,6 +1116,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         reps: c.reps,
         lapses: c.lapses,
         stability_days: Math.round(c.stability * 10) / 10,
+        difficulty: c.state === 0 ? null : Math.round(c.difficulty * 10) / 10,
+        last_review: c.last_review == null ? null : iso(c.last_review),
         recall_now: round2(retrievability(c, now)),
       })),
     };
@@ -1240,6 +1244,20 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     };
   }
 
+  /** Text search on kanji, kana, meaning, front, back and notes (a LIKE per column). */
+  private searchWhere(query?: string): SqlPart | null {
+    if (!query) return null;
+    const pat = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const cols = ["kanji", "kana", "meaning", "front", "back", "notes"];
+    return { sql: `(${cols.map((c) => `n.${c} LIKE ? ESCAPE '\\'`).join(" OR ")})`, vals: cols.map(() => pat) };
+  }
+
+  /** Cards browser page: filtered, sorted notes (alphabetical = by kana, sentences by front). */
+  async browseNotes(opts: BrowseOptions) {
+    const { ids, ...page } = await this.browseIds(opts, this.searchWhere(opts.query), "COALESCE(n.kana, n.front)");
+    return { ...page, notes: await this.presentNotes(ids) };
+  }
+
   async searchNotes(opts: {
     query?: string;
     deck?: string;
@@ -1250,10 +1268,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   }) {
     const where = ["n.user_id = ?"];
     const vals: unknown[] = [this.userId];
-    if (opts.query) {
-      where.push(
-        `(n.kanji LIKE ?1x ESCAPE '\\' OR n.kana LIKE ?1x ESCAPE '\\' OR n.meaning LIKE ?1x ESCAPE '\\' OR n.front LIKE ?1x ESCAPE '\\' OR n.back LIKE ?1x ESCAPE '\\' OR n.notes LIKE ?1x ESCAPE '\\')`,
-      );
+    const search = this.searchWhere(opts.query);
+    if (search) {
+      where.push(search.sql);
+      vals.push(...search.vals);
     }
     if (opts.deck) {
       where.push(`d.name = ?`);
@@ -1267,15 +1285,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       where.push(`n.type = ?`);
       vals.push(opts.type);
     }
-    let sql = `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+    const sql = `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
                WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`;
-    // Bind the LIKE pattern once per column without positional-parameter juggling.
-    if (opts.query) {
-      const pat = `%${opts.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      const n = (sql.match(/\?1x/g) ?? []).length;
-      sql = sql.replace(/\?1x/g, "?");
-      vals.splice(1, 0, ...Array(n).fill(pat));
-    }
     vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
     const { results } = await this.db
       .prepare(sql)
