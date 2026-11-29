@@ -24,6 +24,11 @@ Needs `wrangler.jsonc` (copy `wrangler.example.jsonc`) and `npm run cf-typegen` 
   ;
   ```
 
+- **`test/perf.test.ts`**: counts D1 round trips per web API request (wraps the D1 prototypes)
+  and fails when the review path grows: `/due` ≤ 3, `/rate` 3, `/grade-later` 2,
+  `/api/languages` 2 (see "D1 round trips" in `docs/store-core.md`). It also covers the
+  `review_id` retry contract.
+
 - **CI** (`.github/workflows/ci.yml`): read-only permissions, Node 22, npm cache. `npm audit
 --omit=dev --audit-level=high` runs as a non-blocking step.
 

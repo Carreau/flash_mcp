@@ -88,6 +88,60 @@ export interface CoreCardRow<D extends string = string> extends SchedState {
   initial_state?: string | null;
 }
 
+/** An answer waiting for grading, as planRatings reads it. */
+interface PendingRow {
+  id: string;
+  card_id: string;
+  answer: string | null;
+  answered_at: number;
+  source: string;
+}
+
+/** What a rating batch reads up front (ratingReadQuery), shared by rate, planRatings and planSiblingPushes. */
+interface RatingContext<D extends string> {
+  cards: CoreCardRow<D>[];
+  /** Every card of the rated cards' notes (null when siblings weren't read: no Easy review). */
+  byNote: Map<string, CoreCardRow<D>[]> | null;
+  /** Siblings the teacher nudged later/sooner in the last 24 h. */
+  nudged: Set<string>;
+  /** First waiting answer per card. */
+  pending: Map<string, PendingRow>;
+  /** review_ids that already exist in this user's review log. */
+  duplicates: Set<string>;
+}
+
+/** One review's outcome in rate(). A duplicate (retried review_id) only has the identifying fields and the card's current schedule. */
+interface RateResult<D extends string = string> {
+  card_id: string;
+  direction?: D;
+  rating: RatingName;
+  reviewed_at?: string | null;
+  replayed_history?: boolean;
+  state?: string;
+  next_due?: string | null;
+  interval_days?: number | null;
+  graded_pending_answer?: { answer: string | null; answered_at: string | null };
+  feedback?: string | null;
+  verified?: false;
+  early?: true;
+  schedule_changed?: false;
+  parts?: Record<string, boolean>;
+  siblings_pushed?: number;
+  review_id?: string;
+  duplicate?: true;
+}
+
+/** Client-generated review / answer ids (idempotent retries): a UUID. */
+const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A valid client id, lowercased; undefined when not given; UserError otherwise. */
+function clientId(v: unknown, field = "review_id"): string | undefined {
+  if (v == null || v === "") return undefined;
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  if (s.length !== 36 || !CLIENT_ID.test(s)) throw new UserError(`${field} must be a UUID (got ${JSON.stringify(v)})`);
+  return s;
+}
+
 /** Sort orders of the cards browser (browseNotes). */
 export const BROWSE_SORTS = ["due", "last_reviewed", "weakest", "strongest", "lapses", "added", "alpha"] as const;
 type BrowseSort = (typeof BROWSE_SORTS)[number];
@@ -164,6 +218,11 @@ export interface ReviewInput {
   feedback?: string | null;
   /** Per-part result (e.g. {article: false}); stored only when the language logs parts (LanguageSchema.reviewParts). */
   parts?: Record<string, boolean> | null;
+  /**
+   * Client-generated UUID (web UI retries): becomes the review_log id; a review whose id is
+   * already logged for this user is skipped and reported as duplicate.
+   */
+  review_id?: string | null;
 }
 
 /**
@@ -235,6 +294,8 @@ export interface RatingEntry<D extends string = string> {
   feedback?: string | null;
   /** Per-part result, logged when LanguageSchema.reviewParts. */
   parts?: Record<string, boolean> | null;
+  /** The review_log id to use (a client's review_id); default a new UUID. */
+  logId?: string;
 }
 
 /** A study_sessions row. */
@@ -775,11 +836,109 @@ export class StoreCore<
   // ---------- reviews ----------
 
   protected async cardsByIds(ids: readonly string[]) {
-    const { results } = await this.db
-      .prepare(`SELECT * FROM ${this.t.cards} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(ids))
-      .all<CoreCardRow<D>>();
+    const { results } = await this.cardsByIdsStatement(ids).all<CoreCardRow<D>>();
     return results;
+  }
+
+  // Id lookups are driven by the json_each list (CROSS JOIN keeps it the outer loop), so they
+  // use the primary key / note_id index instead of scanning the user's cards.
+  private cardsByIdsStatement(ids: readonly string[]) {
+    return this.db
+      .prepare(
+        `SELECT c.* FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${this.t.cards} c ON c.id = j.value
+         WHERE c.user_id = ?1 ORDER BY c.suspended, c.due, c.rowid`,
+      )
+      .bind(this.userId, JSON.stringify(ids));
+  }
+
+  /**
+   * The reads of a rating batch as statements for ONE db.batch: the cards (`cardIds`, or with
+   * `siblings` every card of their notes, or of `noteIds`), the teacher's later/sooner nudges of
+   * the last 24 h on those siblings (planSiblingPushes), the answers waiting for grading of
+   * `cardIds` (with `pending`), and which `reviewIds` already exist (idempotent retries).
+   */
+  private ratingReadQuery(o: {
+    cardIds: readonly string[];
+    noteIds?: readonly string[];
+    siblings: boolean;
+    pending: boolean;
+    reviewIds?: readonly string[];
+  }) {
+    const t = this.t;
+    const ids = JSON.stringify(o.cardIds);
+    const notes = o.noteIds
+      ? `(SELECT DISTINCT value AS note_id FROM json_each(?2))`
+      : `(SELECT DISTINCT c.note_id FROM json_each(?2) j CROSS JOIN ${t.cards} c ON c.id = j.value WHERE c.user_id = ?1)`;
+    const noteArg = o.noteIds ? JSON.stringify(o.noteIds) : ids;
+    const stmts: D1PreparedStatement[] = [];
+    const at = { cards: -1, nudges: -1, pending: -1, dupes: -1 };
+    if (o.siblings) {
+      at.cards = stmts.length;
+      stmts.push(
+        this.db
+          .prepare(
+            `SELECT s.* FROM ${notes} k CROSS JOIN ${t.cards} s ON s.note_id = k.note_id
+             WHERE +s.user_id = ?1 ORDER BY s.suspended, s.due, s.rowid`,
+          )
+          .bind(this.userId, noteArg),
+      );
+      // The teacher's own later/sooner of the last 24 h wins (earlier sibling pushes don't block).
+      at.nudges = stmts.length;
+      stmts.push(
+        this.db
+          .prepare(
+            `SELECT DISTINCT cn.card_id FROM card_nudges cn
+             WHERE cn.user_id = ?1 AND cn.language = ?3 AND cn.action IN ('later', 'sooner') AND cn.review_id IS NULL
+               AND cn.created_at > ?4 AND cn.card_id IN (SELECT s.id FROM ${notes} k CROSS JOIN ${t.cards} s ON s.note_id = k.note_id)`,
+          )
+          .bind(this.userId, noteArg, this.schema.language, this.clock() - DAY),
+      );
+    } else if (!o.noteIds && o.cardIds.length) {
+      at.cards = stmts.length;
+      stmts.push(this.cardsByIdsStatement(o.cardIds));
+    }
+    if (o.pending && o.cardIds.length) {
+      at.pending = stmts.length;
+      stmts.push(
+        this.db
+          .prepare(
+            `SELECT p.id, p.card_id, p.answer, p.answered_at, p.source
+             FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${t.pendingAnswers} p ON p.card_id = j.value
+             WHERE +p.user_id = ?1 AND +p.graded_at IS NULL ORDER BY p.answered_at`,
+          )
+          .bind(this.userId, ids),
+      );
+    }
+    if (o.reviewIds?.length) {
+      at.dupes = stmts.length;
+      stmts.push(
+        this.db
+          .prepare(
+            `SELECT r.id FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${t.reviewLog} r ON r.id = j.value
+             WHERE r.user_id = ?1`,
+          )
+          .bind(this.userId, JSON.stringify(o.reviewIds)),
+      );
+    }
+    const finish = (rs: readonly (D1Result | undefined)[]): RatingContext<D> => {
+      const rows = <T>(i: number) => (i < 0 ? [] : ((rs[i]?.results ?? []) as T[]));
+      const cards = rows<CoreCardRow<D>>(at.cards);
+      const pending: RatingContext<D>["pending"] = new Map();
+      for (const p of rows<PendingRow>(at.pending)) if (!pending.has(p.card_id)) pending.set(p.card_id, p);
+      return {
+        cards,
+        byNote: o.siblings ? groupBy(cards, (c) => c.note_id) : null,
+        nudged: new Set(rows<{ card_id: string }>(at.nudges).map((r) => r.card_id)),
+        pending,
+        duplicates: new Set(rows<{ id: string }>(at.dupes).map((r) => r.id)),
+      };
+    };
+    return { stmts, finish };
+  }
+
+  private async ratingRead(o: Parameters<StoreCore<D, NI, NU>["ratingReadQuery"]>[0]) {
+    const q = this.ratingReadQuery(o);
+    return q.finish(q.stmts.length ? await this.db.batch(q.stmts) : []);
   }
 
   protected async cardsOf(noteId: string) {
@@ -793,7 +952,10 @@ export class StoreCore<
   protected async cardsOfNotes(ids: readonly string[]) {
     if (!ids.length) return new Map<string, CoreCardRow<D>[]>();
     const { results } = await this.db
-      .prepare(`SELECT * FROM ${this.t.cards} WHERE user_id = ? AND note_id IN (SELECT value FROM json_each(?))`)
+      .prepare(
+        `SELECT c.* FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${this.t.cards} c ON c.note_id = j.value
+         WHERE c.user_id = ?1 ORDER BY c.suspended, c.due, c.rowid`,
+      )
       .bind(this.userId, JSON.stringify(ids))
       .all<CoreCardRow<D>>();
     return groupBy(results, (c) => c.note_id);
@@ -817,19 +979,37 @@ export class StoreCore<
         rating,
         at: this.parseReviewTime(r.reviewed_at, now, tz),
         timeGiven: r.reviewed_at != null && r.reviewed_at !== "",
+        reviewId: clientId(r.review_id),
       };
     });
 
+    // One read batch: the cards (with every sibling when an Easy may push them), waiting answers,
+    // recent nudges and which review_ids are already logged.
     const ids = [...new Set(parsed.map((p) => p.r.card_id))];
-    const cards = await this.cardsByIds(ids);
-    const byId = new Map(cards.map((c) => [c.id, c]));
-    const missing = ids.filter((id) => !byId.has(id));
+    const reviewIds = parsed.map((p) => p.reviewId).filter((x) => x != null);
+    const ctx = await this.ratingRead({
+      cardIds: ids,
+      siblings: parsed.some((p) => this.mayPush(p.rating, p.r)),
+      pending: true,
+      reviewIds,
+    });
+    const byId = new Map(ctx.cards.map((c) => [c.id, c]));
+    // A retried review (its review_id is logged, or repeated in this call) is skipped.
+    const seen = new Set<string>();
+    const isDuplicate = parsed.map(({ reviewId }) => {
+      if (reviewId == null) return false;
+      const dup = ctx.duplicates.has(reviewId) || seen.has(reviewId);
+      seen.add(reviewId);
+      return dup;
+    });
+    const fresh = parsed.filter((_, i) => !isDuplicate[i]);
+    const missing = [...new Set(fresh.map((p) => p.r.card_id))].filter((id) => !byId.has(id));
     if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
 
     const w = this.writes(now);
     const { final, entries, siblings } = await this.planRatings(
       w,
-      parsed.map((p) => ({
+      fresh.map((p) => ({
         card: byId.get(p.r.card_id)!,
         rating: p.rating,
         at: p.at,
@@ -842,13 +1022,28 @@ export class StoreCore<
         early: p.r.early,
         feedback: p.r.feedback,
         parts: p.r.parts,
+        logId: p.reviewId,
       })),
-      { tz },
+      { tz, context: ctx },
     );
     await this.commit(w);
 
-    return parsed.map(({ r }, i) => {
-      const e = entries[i]!;
+    let k = 0;
+    return parsed.map(({ r, reviewId }, i): RateResult<D> => {
+      if (isDuplicate[i]) {
+        // Already recorded by an earlier attempt: nothing changed; report the card as it is.
+        const card = byId.get(r.card_id);
+        return {
+          card_id: r.card_id,
+          ...(card ? { direction: card.direction } : {}),
+          rating: r.rating,
+          review_id: reviewId,
+          duplicate: true,
+          schedule_changed: false,
+          ...(card ? { state: STATE_NAMES[card.state], next_due: iso(card.due) } : {}),
+        };
+      }
+      const e = entries[k++]!;
       const pushed = siblings.byLog.get(e.logId);
       const { state, replayed } = final.get(r.card_id)!;
       return {
@@ -868,8 +1063,15 @@ export class StoreCore<
         ...(r.early ? { early: true, schedule_changed: false } : {}),
         ...(r.parts && this.schema.reviewParts ? { parts: r.parts } : {}),
         ...(pushed ? { siblings_pushed: pushed } : {}),
+        ...(reviewId ? { review_id: reviewId } : {}),
       };
     });
+  }
+
+  /** Whether a review may push its siblings (planSiblingPushes): a verified, scheduling Easy. */
+  private mayPush(rating: number, r: { early?: boolean; verified?: boolean }) {
+    const EASY: number = RATINGS.easy;
+    return rating === EASY && !r.early && r.verified !== false;
   }
 
   /**
@@ -884,19 +1086,21 @@ export class StoreCore<
    * in the UI) grades it. Without reviewed_at/answer/source, the waiting answer's time,
    * text and source are used.
    */
-  protected async planRatings(w: Writes<NI, NU>, input: RatingEntry<D>[], opts: { tz?: string } = {}) {
-    const pending = new Map<string, { id: string; answer: string | null; answered_at: number; source: string }>();
-    const cardIds = [...new Set(input.map((e) => e.card.id))];
-    if (cardIds.length) {
-      const { results } = await this.db
-        .prepare(
-          `SELECT id, card_id, answer, answered_at, source FROM ${this.t.pendingAnswers}
-           WHERE user_id = ? AND graded_at IS NULL AND card_id IN (SELECT value FROM json_each(?)) ORDER BY answered_at`,
-        )
-        .bind(this.userId, JSON.stringify(cardIds))
-        .all<{ id: string; card_id: string; answer: string | null; answered_at: number; source: string }>();
-      for (const p of results) if (!pending.has(p.card_id)) pending.set(p.card_id, p);
-    }
+  protected async planRatings(
+    w: Writes<NI, NU>,
+    input: RatingEntry<D>[],
+    /** context: the reads already done by the caller (rate); else one read batch here. */
+    opts: { tz?: string; context?: RatingContext<D> } = {},
+  ) {
+    const ctx =
+      opts.context ??
+      (await this.ratingRead({
+        cardIds: [...new Set(input.map((e) => e.card.id))],
+        noteIds: [...new Set(input.map((e) => e.card.note_id))],
+        siblings: input.some((e) => this.mayPush(e.rating, e)),
+        pending: true,
+      }));
+    const pending = ctx.pending;
     const entries = input.map((e) => {
       const p = !e.early ? pending.get(e.card.id) : undefined;
       return {
@@ -905,7 +1109,7 @@ export class StoreCore<
         answer: e.answer ?? (p ? p.answer : null),
         source: e.source ?? (p?.source as ReviewSource | undefined) ?? e.defaultSource,
         graded: undefined as undefined | { id: string; answer: string | null; answered_at: number },
-        logId: this.id(),
+        logId: e.logId ?? this.id(),
       };
     });
     // The latest scheduling review of each card grades its waiting answer.
@@ -935,8 +1139,9 @@ export class StoreCore<
     if (needReplay.length) {
       const { results: log } = await this.db
         .prepare(
-          `SELECT card_id, rating, reviewed_at FROM ${this.t.reviewLog}
-           WHERE user_id = ? AND affects_schedule = 1 AND card_id IN (SELECT value FROM json_each(?)) ORDER BY reviewed_at, rowid`,
+          `SELECT r.card_id, r.rating, r.reviewed_at
+           FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${this.t.reviewLog} r ON r.card_id = j.value
+           WHERE +r.user_id = ?1 AND r.affects_schedule = 1 ORDER BY r.reviewed_at, r.rowid`,
         )
         .bind(this.userId, JSON.stringify(needReplay))
         .all<{ card_id: string; rating: number; reviewed_at: number }>();
@@ -983,6 +1188,7 @@ export class StoreCore<
     const siblings = await this.planSiblingPushes(w, entries, final, {
       exclude: new Set(entries.map((e) => e.card.id)),
       tz: this.tz(opts.tz),
+      context: ctx,
     });
     return { final, entries, siblings };
   }
@@ -1011,7 +1217,11 @@ export class StoreCore<
       logId: string;
     }[],
     final: ReadonlyMap<string, { state: SchedState }>,
-    opts: { exclude: ReadonlySet<string>; tz: string },
+    opts: {
+      exclude: ReadonlySet<string>;
+      tz: string;
+      context?: Pick<RatingContext<D>, "byNote" | "nudged">;
+    },
   ) {
     const out = { pushed: 0, byLog: new Map<string, number>(), cards: new Set<string>() };
     const latest = new Map<string, (typeof entries)[number]>();
@@ -1021,7 +1231,15 @@ export class StoreCore<
     if (!easy.length) return out;
     const now = this.clock();
     const noteIds = [...new Set(easy.map((e) => e.card.note_id))];
-    const byNote = await this.cardsOfNotes(noteIds);
+    // The caller's read batch has the siblings and recent nudges; else read them in one batch.
+    const ctx = opts.context?.byNote
+      ? opts.context
+      : await this.ratingRead({ cardIds: [], noteIds, siblings: true, pending: false });
+    const byNote = new Map<string, CoreCardRow<D>[]>();
+    for (const id of noteIds) {
+      const cards = ctx.byNote!.get(id);
+      if (cards) byNote.set(id, [...cards]);
+    }
     const known = new Set([...byNote.values()].flat().map((c) => c.id));
     for (const [id, noteId, direction] of w.cards) {
       if (known.has(id) || !noteIds.includes(noteId)) continue;
@@ -1035,16 +1253,8 @@ export class StoreCore<
       };
       byNote.set(noteId, [...(byNote.get(noteId) ?? []), planned]);
     }
-    const sibIds = [...byNote.values()].flat().map((c) => c.id);
     // The teacher's own later/sooner of the last 24 h wins (earlier sibling pushes don't block).
-    const { results: recent } = await this.db
-      .prepare(
-        `SELECT DISTINCT card_id FROM card_nudges WHERE user_id = ? AND language = ? AND action IN ('later', 'sooner')
-           AND review_id IS NULL AND created_at > ? AND card_id IN (SELECT value FROM json_each(?))`,
-      )
-      .bind(this.userId, this.schema.language, now - DAY, JSON.stringify(sibIds))
-      .all<{ card_id: string }>();
-    const nudged = new Set(recent.map((r) => r.card_id));
+    const nudged = ctx.nudged;
     for (const e of easy) {
       const [dayStart] = localDayBounds(e.at, opts.tz);
       const implied = SIBLING_PUSH_WEIGHT * (final.get(e.card.id)?.state.stability ?? 0);
@@ -1245,42 +1455,93 @@ export class StoreCore<
    * replaces the first.
    */
   async gradeLater(
-    items: { card_id: string; answer?: string | null; answered_at?: string | number }[],
+    items: {
+      card_id: string;
+      answer?: string | null;
+      answered_at?: string | number;
+      /** Client-generated UUID (retries): the pending answer's id; an id already stored is a duplicate. */
+      review_id?: string | null;
+    }[],
     opts: { tz?: string; source?: ReviewSource } = {},
   ) {
     if (!items.length) throw new UserError("Nothing to store");
     if (items.length > 50) throw new UserError("At most 50 answers per call");
     const now = this.clock();
     const tz = this.tz(opts.tz);
+    const t = this.t;
     const ids = [...new Set(items.map((i) => i.card_id))];
-    const { results } = await this.db
-      .prepare(`SELECT id FROM ${this.t.cards} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(ids))
-      .all<{ id: string }>();
-    const missing = ids.filter((id) => !results.some((r) => r.id === id));
-    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
-    const rows = items.map((i) => ({
-      id: this.id(),
-      card_id: i.card_id,
-      answer: clean(i.answer)?.slice(0, FIELD_MAX) ?? null,
-      answered_at: this.parseReviewTime(i.answered_at, now, tz),
-    }));
-    await this.db.batch([
+    const rows = items.map((i) => {
+      const given = clientId(i.review_id);
+      return {
+        id: given ?? this.id(),
+        given: given != null,
+        card_id: i.card_id,
+        answer: clean(i.answer)?.slice(0, FIELD_MAX) ?? null,
+        answered_at: this.parseReviewTime(i.answered_at, now, tz),
+      };
+    });
+    // A repeated id within the call: only its first answer is stored.
+    const firstOf = new Map<string, number>();
+    rows.forEach((r, i) => firstOf.has(r.id) || firstOf.set(r.id, i));
+    const json = JSON.stringify(rows.filter((r, i) => firstOf.get(r.id) === i));
+    // ONE batch: the checks read the state before the writes, and the writes only happen when
+    // every card is the user's (else nothing changes and the call fails). Answers whose id is
+    // already stored (a retry) are neither deleted nor inserted again.
+    const allCards = `(SELECT COUNT(*) FROM (SELECT DISTINCT value FROM json_each(?3)) j CROSS JOIN ${t.cards} c ON c.id = j.value WHERE c.user_id = ?2) = ?4`;
+    const fresh = `SELECT value FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM ${t.pendingAnswers} x WHERE x.id = json_extract(value, '$.id'))`;
+    const [found, dupes] = await this.db.batch([
       this.db
         .prepare(
-          `DELETE FROM ${this.t.pendingAnswers} WHERE user_id = ? AND graded_at IS NULL AND card_id IN (SELECT json_extract(value, '$.card_id') FROM json_each(?))`,
+          `SELECT c.id FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${t.cards} c ON c.id = j.value WHERE c.user_id = ?1`,
         )
-        .bind(this.userId, JSON.stringify(rows)),
+        .bind(this.userId, JSON.stringify(ids)),
       this.db
         .prepare(
-          `INSERT INTO ${this.t.pendingAnswers} (id, user_id, card_id, answer, answered_at, source, created_at)
+          `SELECT p.id, p.answer, p.answered_at FROM (SELECT DISTINCT json_extract(value, '$.id') AS id FROM json_each(?2)) j
+           CROSS JOIN ${t.pendingAnswers} p ON p.id = j.id WHERE p.user_id = ?1`,
+        )
+        .bind(this.userId, json),
+      this.db
+        .prepare(
+          `DELETE FROM ${t.pendingAnswers} WHERE user_id = ?2 AND graded_at IS NULL
+             AND card_id IN (SELECT json_extract(value, '$.card_id') FROM (${fresh}))
+             AND id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?1)) AND ${allCards}`,
+        )
+        .bind(json, this.userId, JSON.stringify(ids), ids.length),
+      this.db
+        .prepare(
+          `INSERT INTO ${t.pendingAnswers} (id, user_id, card_id, answer, answered_at, source, created_at)
            SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.answer'),
-                  json_extract(value, '$.answered_at'), ?3, ?4
-           FROM json_each(?1)`,
+                  json_extract(value, '$.answered_at'), ?5, ?6
+           FROM (${fresh}) WHERE ${allCards}`,
         )
-        .bind(JSON.stringify(rows), this.userId, opts.source ?? "ui", now),
+        .bind(json, this.userId, JSON.stringify(ids), ids.length, opts.source ?? "ui", now),
     ]);
-    return { stored: rows.map((r) => ({ card_id: r.card_id, answer: r.answer, answered_at: iso(r.answered_at) })) };
+    const have = new Set(((found?.results ?? []) as { id: string }[]).map((r) => r.id));
+    const missing = ids.filter((id) => !have.has(id));
+    if (missing.length) throw new UserError(`No card ${missing.join(", ")}`);
+    const stored = new Map(
+      ((dupes?.results ?? []) as { id: string; answer: string | null; answered_at: number }[]).map((d) => [d.id, d]),
+    );
+    return {
+      stored: rows.map((r, i) => {
+        const dup = stored.get(r.id) ?? (firstOf.get(r.id) !== i ? rows[firstOf.get(r.id)!] : undefined);
+        if (r.given && dup)
+          return {
+            card_id: r.card_id,
+            answer: dup.answer,
+            answered_at: iso(dup.answered_at),
+            review_id: r.id,
+            duplicate: true,
+          };
+        return {
+          card_id: r.card_id,
+          answer: r.answer,
+          answered_at: iso(r.answered_at),
+          ...(r.given ? { review_id: r.id } : {}),
+        };
+      }),
+    };
   }
 
   async markFeedbackSeen(reviewIds: string[]) {
@@ -1721,7 +1982,12 @@ export class StoreCore<
    * Order: overdue reviews (most overdue first), new cards in creation order, then
    * (practice ahead only) not-yet-due cards by due date.
    */
-  protected async dueRows<F extends object = Record<string, string | null>>(opts: DueQuery<D>, now: number) {
+  protected dueRowsQuery<F extends object = Record<string, string | null>>(
+    opts: DueQuery<D>,
+    now: number,
+    /** Counts only: card and note ids, state and due, no note text. */
+    slim = false,
+  ) {
     const t = this.t;
     const gap = opts.sibling_gap_hours != null ? opts.sibling_gap_hours * HOUR : DEFAULT_SIBLING_GAP;
     const ahead = !!opts.include_not_due;
@@ -1749,64 +2015,181 @@ export class StoreCore<
       vals.push(JSON.stringify(opts.directions));
     }
     if (opts.include_new === false) where.push("c.state != 0");
-    // held_since: latest sibling review that holds this card back (computed, not filtered,
-    // so held-back cards can be reported and the counts reconcile). The bound is our own
-    // integer, inlined to keep positional parameters in WHERE order.
-    const heldSince = ahead
-      ? "NULL"
-      : `(SELECT MAX(r.reviewed_at) FROM ${t.cards} s JOIN ${t.reviewLog} r ON r.card_id = s.id
-          WHERE s.note_id = c.note_id AND s.id != c.id AND r.reviewed_at > ${Math.floor(now - gap)}
-            AND r.reviewed_at > COALESCE(c.last_review, -1))`;
     const faces = this.schema.notes.faceColumns.map((f) => `n.${f}`).join(", ");
-    const { results: rows } = await this.db
-      .prepare(
-        `SELECT c.id AS card_id, c.direction, c.state, c.due, c.note_id, ${heldSince} AS held_since,
-                CASE WHEN c.state != 0 THEN 1 ELSE EXISTS (SELECT 1 FROM ${t.cards} s2 WHERE s2.note_id = c.note_id AND s2.state != 0) END AS note_started,
-                n.type, ${faces}, n.notes, n.trap, n.extra, d.name AS deck_name
+    const noteCols = slim ? "" : `, n.type, ${faces}, n.notes, n.trap, n.extra, d.name AS deck_name`;
+    const stmts = [
+      this.db
+        .prepare(
+          `SELECT c.id AS card_id, c.direction, c.state, c.due, c.note_id, NULL AS held_since,
+                CASE WHEN c.state != 0 THEN 1 ELSE EXISTS (SELECT 1 FROM ${t.cards} s2 WHERE s2.note_id = c.note_id AND s2.state != 0) END AS note_started
+                ${noteCols}, c.last_review AS held_after
          FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
          WHERE ${where.join(" AND ")}
          ORDER BY (c.state != 0 AND c.due > ?), (c.state = 0), c.due, n.created_at, c.direction
          LIMIT 2000`,
-      )
-      .bind(...vals, now)
-      .all<DueRow<D> & F>();
+        )
+        .bind(...vals, now),
+    ];
+    // held_since: latest sibling review within the gap that holds a card back (computed, not
+    // filtered, so held-back cards can be reported and the counts reconcile). The gap's reviews
+    // are few, so they are read once (review_log_user_time) instead of per due card.
+    if (!ahead)
+      stmts.push(
+        this.db
+          .prepare(
+            `SELECT s.note_id, r.card_id, r.reviewed_at FROM ${t.reviewLog} r JOIN ${t.cards} s ON s.id = r.card_id
+             WHERE r.user_id = ? AND r.reviewed_at > ?`,
+          )
+          .bind(this.userId, Math.floor(now - gap)),
+      );
+    const finish = (rs: readonly (D1Result | undefined)[]) => {
+      const rows = (rs[0]?.results ?? []) as (DueRow<D> & F & { held_after?: number | null })[];
+      const recent = groupBy(
+        (rs[1]?.results ?? []) as { note_id: string; card_id: string; reviewed_at: number }[],
+        (x) => x.note_id,
+      );
+      for (const row of rows) {
+        // Siblings rated after this card's own last review (same prompt: not after it).
+        const after = row.held_after ?? -1;
+        let held: number | null = null;
+        for (const x of recent.get(row.note_id) ?? [])
+          if (x.card_id !== row.card_id && x.reviewed_at > after && (held == null || x.reviewed_at > held))
+            held = x.reviewed_at;
+        row.held_since = held;
+        delete row.held_after;
+      }
+      return {
+        gap,
+        ahead,
+        results: rows.filter((x) => x.held_since == null),
+        held: rows.filter((x) => x.held_since != null),
+      };
+    };
+    return { stmts, finish };
+  }
+
+  /** dueRowsQuery run on its own. */
+  protected async dueRows<F extends object = Record<string, string | null>>(opts: DueQuery<D>, now: number) {
+    const q = this.dueRowsQuery<F>(opts, now);
+    return q.finish(await this.db.batch(q.stmts));
+  }
+
+  /**
+   * Everything get_due reads before picking, in ONE batch: user settings, today's new-note budget
+   * (unless precomputed), the due rows, unknown deck names and, with inbox_counts (web UI), the
+   * pending-answer count (same scope as pendingGrading) and the unseen feedback count.
+   */
+  protected async loadDue<F extends object = Record<string, string | null>>(
+    opts: DueQuery<D> & { tz?: string; new_today?: NewToday; inbox_counts?: boolean },
+    now: number,
+  ) {
+    const nt = opts.new_today ? null : this.newTodayQuery(now, this.tz(opts.tz));
+    const dq = this.dueRowsQuery<F>(opts, now);
+    const decks = opts.decks?.length ? opts.decks : null;
+    const pend = opts.inbox_counts ? this.pendingScope(opts.deck) : null;
+    const stmts = [this.settingsStatement(), ...(nt?.stmts ?? []), ...dq.stmts];
+    if (decks)
+      stmts.push(
+        this.db
+          .prepare(`SELECT name FROM ${this.t.decks} WHERE user_id = ? AND name IN (SELECT value FROM json_each(?))`)
+          .bind(this.userId, JSON.stringify(decks)),
+      );
+    if (pend)
+      stmts.push(
+        this.db.prepare(`SELECT COUNT(*) AS n ${pend.sql}`).bind(...pend.vals),
+        this.unseenFeedbackStatement(),
+      );
+    const rs = await this.db.batch(stmts);
+    let i = 0;
+    const settings = this.parseSettings(rs[i++]);
+    const budget = opts.new_today ?? nt!.finish(rs.slice(i, (i += nt!.stmts.length)), settings);
+    const due = dq.finish(rs.slice(i, (i += dq.stmts.length)));
+    const known = decks ? ((rs[i++]?.results ?? []) as { name: string }[]) : [];
+    const unknownDecks = decks ? decks.filter((d) => !known.some((k) => k.name === d)) : [];
+    const count = (r: D1Result | undefined) => (r?.results[0] as { n?: number } | undefined)?.n ?? 0;
+    const inbox = pend ? { pending: count(rs[i]), unseen: count(rs[i + 1]) } : null;
+    return { settings, budget, due, unknownDecks, inbox };
+  }
+
+  /**
+   * Due reviews askable now and new cards available within today's budget (the numbers get_due
+   * reports as due_review_cards / new_cards_available), as statements for a caller's batch (the
+   * home page batches every language) and the post-processor of their results.
+   */
+  dueSummaryQuery(now = this.clock()) {
+    const nt = this.newTodayQuery(now, this.tz());
+    const dq = this.dueRowsQuery({}, now, true);
     return {
-      gap,
-      ahead,
-      results: rows.filter((r) => r.held_since == null),
-      held: rows.filter((r) => r.held_since != null),
+      stmts: [this.settingsStatement(), ...nt.stmts, ...dq.stmts],
+      finish: (rs: readonly (D1Result | undefined)[]) => {
+        const budget = nt.finish(rs.slice(1, 1 + nt.stmts.length), this.parseSettings(rs[0]));
+        const due = dq.finish(rs.slice(1 + nt.stmts.length));
+        const picked = this.pickDueNotes(due.results, { limit: 1 }, budget, now);
+        return {
+          due_reviews: due.results.filter((r) => r.state !== 0 && r.due <= now).length,
+          new_cards: picked.newCardsAvailable,
+        };
+      },
     };
   }
 
-  /** Named decks that don't exist (an all-unknown list returns nothing, not everything). */
-  protected async unknownDecks(names: readonly string[] | undefined) {
-    if (!names?.length) return [];
-    const { results: known } = await this.db
-      .prepare(`SELECT name FROM ${this.t.decks} WHERE user_id = ? AND name IN (SELECT value FROM json_each(?))`)
-      .bind(this.userId, JSON.stringify(names))
-      .all<{ name: string }>();
-    return names.filter((d) => !known.some((k) => k.name === d));
+  /** FROM/WHERE (with values) of the answers waiting for grading, optionally in one deck. */
+  protected pendingScope(deck?: string) {
+    const t = this.t;
+    const where = ["p.user_id = ?", "p.graded_at IS NULL"];
+    const vals: unknown[] = [this.userId];
+    if (deck) {
+      where.push("d.name = ?");
+      vals.push(deck);
+    }
+    const sql = `FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
+                 WHERE ${where.join(" AND ")}`;
+    return { sql, vals };
+  }
+
+  /** Count of reviews with teacher feedback the learner hasn't seen (`n`). */
+  protected unseenFeedbackStatement() {
+    return this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM ${this.t.reviewLog} WHERE user_id = ? AND feedback IS NOT NULL AND feedback_seen_at IS NULL`,
+      )
+      .bind(this.userId);
   }
 
   /** Teacher feedback from the latest scheduling review of each card (shown after the answer). */
   protected async latestFeedback(cardIds: readonly string[]) {
-    if (!cardIds.length) return [];
+    const q = this.latestFeedbackQuery(cardIds);
+    return q.stmt ? q.finish(await q.stmt.all()) : [];
+  }
+
+  /** latestFeedback as a statement for a caller's batch (null when there are no cards). */
+  protected latestFeedbackQuery(cardIds: readonly string[]) {
     const t = this.t;
-    const { results } = await this.db
-      .prepare(
-        `SELECT r.card_id, c.direction, r.feedback, r.rating, r.answer, r.reviewed_at FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
-         WHERE r.user_id = ? AND r.card_id IN (SELECT value FROM json_each(?)) AND r.feedback IS NOT NULL
-           AND r.reviewed_at = (SELECT MAX(x.reviewed_at) FROM ${t.reviewLog} x WHERE x.card_id = r.card_id AND x.affects_schedule = 1)`,
-      )
-      .bind(this.userId, JSON.stringify(cardIds))
-      .all<{
-        card_id: string;
-        direction: D;
-        feedback: string;
-        rating: number;
-        answer: string | null;
-        reviewed_at: number;
-      }>();
+    // Driven by the ids (review_log_card), not by the user's whole log.
+    const stmt = cardIds.length
+      ? this.db
+          .prepare(
+            `SELECT r.card_id, c.direction, r.feedback, r.rating, r.answer, r.reviewed_at
+             FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${t.reviewLog} r ON r.card_id = j.value
+             JOIN ${t.cards} c ON c.id = r.card_id
+             WHERE +r.user_id = ?1 AND r.feedback IS NOT NULL
+               AND r.reviewed_at = (SELECT MAX(x.reviewed_at) FROM ${t.reviewLog} x WHERE x.card_id = r.card_id AND x.affects_schedule = 1)
+             ORDER BY r.reviewed_at, r.rowid`,
+          )
+          .bind(this.userId, JSON.stringify(cardIds))
+      : null;
+    return { stmt, finish: (r: D1Result | undefined) => this.mapFeedback(r) };
+  }
+
+  private mapFeedback(r: D1Result | undefined) {
+    const results = (r?.results ?? []) as {
+      card_id: string;
+      direction: D;
+      feedback: string;
+      rating: number;
+      answer: string | null;
+      reviewed_at: number;
+    }[];
     return results.map((f) => ({
       card_id: f.card_id,
       direction: f.direction,
@@ -1856,10 +2239,16 @@ export class StoreCore<
 
   /** The user_settings JSON object (shared by every language). */
   protected async userSettings(): Promise<Record<string, unknown>> {
-    const row = await this.db
-      .prepare(`SELECT settings FROM user_settings WHERE user_id = ?`)
-      .bind(this.userId)
-      .first<{ settings: string }>();
+    return this.parseSettings(await this.settingsStatement().all());
+  }
+
+  /** The statement behind userSettings, to run inside a batch (parse with parseSettings). */
+  protected settingsStatement() {
+    return this.db.prepare(`SELECT settings FROM user_settings WHERE user_id = ?`).bind(this.userId);
+  }
+
+  protected parseSettings(r: D1Result | undefined): Record<string, unknown> {
+    const row = r?.results[0] as { settings?: string } | undefined;
     return parseJson<Record<string, unknown>>(row?.settings ?? null, {});
   }
 
@@ -1876,7 +2265,11 @@ export class StoreCore<
 
   /** This language's daily new-note budget settings (defaults: 8 per day, floor 3). */
   async getNewCardSettings(all?: Record<string, unknown>): Promise<NewCardSettings> {
-    const s = all ?? (await this.userSettings());
+    return this.newCardSettingsFrom(all ?? (await this.userSettings()));
+  }
+
+  /** getNewCardSettings from an already loaded user_settings object. */
+  protected newCardSettingsFrom(s: Record<string, unknown>): NewCardSettings {
     const mine = ((s.new_cards as Record<string, unknown> | undefined)?.[this.schema.language] ?? {}) as Partial<
       Record<keyof NewCardSettings, unknown>
     >;
@@ -1914,13 +2307,22 @@ export class StoreCore<
    *   unless new_per_day is 0) instead of new_per_day.
    */
   protected async newToday(now: number, tz: string): Promise<NewToday> {
+    const q = this.newTodayQuery(now, tz);
+    const [settings, ...rs] = await this.db.batch([this.settingsStatement(), ...q.stmts]);
+    return q.finish(rs, this.parseSettings(settings));
+  }
+
+  /**
+   * newToday as statements for a caller's batch, plus the post-processor that takes their results
+   * (in order) and the user_settings object (settingsStatement, run in the same batch).
+   */
+  protected newTodayQuery(now: number, tz: string) {
     const t = this.t;
-    const cfg = await this.getNewCardSettings();
     const [start, end] = localDayBounds(now, tz);
     const sched = (a: string) => `(${a}.affects_schedule = 1 OR ${a}.superseded_by IS NOT NULL)`;
     // Day number of a time, counted from local midnights (the offset of today's midnight; DST shifts ignored).
     const offset = (DAY - (start % DAY)) % DAY;
-    const [intro, dueNow, load] = await this.db.batch<{ n: number; days?: number }>([
+    const stmts = [
       this.db
         .prepare(
           `SELECT COUNT(DISTINCT c.note_id) AS n FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
@@ -1941,23 +2343,28 @@ export class StoreCore<
            WHERE r.user_id = ?1 AND r.affects_schedule = 1 AND r.reviewed_at >= ?2 AND r.reviewed_at < ?3`,
         )
         .bind(this.userId, start - LOAD_WINDOW_DAYS * DAY, start, offset),
-    ]);
-    const first = (x: D1Result<{ n: number; days?: number }> | undefined) => x?.results[0];
-    const introduced = first(intro)?.n ?? 0;
-    const reviews = first(load)?.n ?? 0;
-    const days = first(load)?.days ?? 0;
-    const typical = days ? Math.max(MIN_DAILY_LOAD, reviews / days) : DEFAULT_DAILY_LOAD;
-    const floor = cfg.new_per_day ? Math.min(cfg.new_per_day, Math.max(1, cfg.new_min)) : 0;
-    const reduced = floor < cfg.new_per_day && (first(dueNow)?.n ?? 0) > BACKLOG_FACTOR * typical;
-    const budget = reduced ? floor : cfg.new_per_day;
-    const remaining = Math.max(0, budget - introduced);
-    return {
-      introduced,
-      budget,
-      remaining,
-      ...(reduced ? { reduced_by_backlog: true as const } : {}),
-      reserve: Math.min(remaining, cfg.new_min),
+    ];
+    const finish = (rs: readonly (D1Result | undefined)[], settings: Record<string, unknown>): NewToday => {
+      const cfg = this.newCardSettingsFrom(settings);
+      const [intro, dueNow, load] = rs;
+      const first = (x: D1Result | undefined) => x?.results[0] as { n: number; days?: number } | undefined;
+      const introduced = first(intro)?.n ?? 0;
+      const reviews = first(load)?.n ?? 0;
+      const days = first(load)?.days ?? 0;
+      const typical = days ? Math.max(MIN_DAILY_LOAD, reviews / days) : DEFAULT_DAILY_LOAD;
+      const floor = cfg.new_per_day ? Math.min(cfg.new_per_day, Math.max(1, cfg.new_min)) : 0;
+      const reduced = floor < cfg.new_per_day && (first(dueNow)?.n ?? 0) > BACKLOG_FACTOR * typical;
+      const budget = reduced ? floor : cfg.new_per_day;
+      const remaining = Math.max(0, budget - introduced);
+      return {
+        introduced,
+        budget,
+        remaining,
+        ...(reduced ? { reduced_by_backlog: true as const } : {}),
+        reserve: Math.min(remaining, cfg.new_min),
+      };
     };
+    return { stmts, finish };
   }
 
   /** new_today as reported by get_due / session_start (without the internal reserve). */

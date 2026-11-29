@@ -25,7 +25,7 @@ example of a second language.
 | FSRS planning and replay (`planRatings`), `rate`, `setSchedule`                                                                                         | note columns, parsing (`parseWord`), validation of directions                            |
 | grade later (`gradeLater`, grading inside `planRatings`), `markFeedbackSeen`                                                                            | identity keys (`wordKey`, `basicKey`), `existingWords`, merge rules                      |
 | decks: `listDecks`, `getDeck`, `loadDecks`, `deckResolver`                                                                                              | `createDeck` / `updateDeck` (direction validation, apply_to_existing)                    |
-| due rows, sibling-gap hold-back, due counts (`dueRows`, `dueCounts`, `unknownDecks`, `latestFeedback`)                                                  | prompts and grouping (`groupPrompts`), `acceptedAnswers`, furigana                       |
+| due rows, sibling-gap hold-back, due counts (`loadDue`, `dueRowsQuery`, `dueCounts`, `dueSummaryQuery`, `latestFeedback`)                               | prompts and grouping (`groupPrompts`), `acceptedAnswers`, furigana                       |
 | sessions: `openSession` (auto-close, open/recent, since, insert), `beginSessionEnd` (idempotent hash, append, guard), `savedReviewKeys`, `closeSession` | session_end content matching (`NoteIndex`), creating notes from reviews, `problems`      |
 | `deckOverview` (session_start per-deck counts, struggled_since, hardest_notes, sources, pending)                                                        | `getDue`, `sessionStart`, `sessionEnd`, `lookup`, `noteHistory` composed from core parts |
 | `stats`                                                                                                                                                 | notes CRUD, search, `pendingGrading`, `feedbackInbox`, settings                          |
@@ -61,11 +61,14 @@ class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNote
   // protected building blocks
   writes(now?): Writes<NI, NU>; commit(w); id(); tz(tz?);
   parseReviewTime(v, now, tz); parseSchedule(s, tz, what?);
-  planRatings(w, entries: RatingEntry<D>[], {tz}) → { final, entries, siblings };  // siblings: Easy pushes
-  dueRows<F>(q: DueQuery<D>, now) → { gap, ahead, results, held };  // rows carry F (face columns) + note_started
-  newToday(now, tz) → NewToday;                          // daily new-note budget
+  planRatings(w, entries: RatingEntry<D>[], {tz, context?}) → { final, entries, siblings };  // siblings: Easy pushes
+  loadDue<F>(q: DueQuery<D> & {tz, new_today?, inbox_counts?}, now) → { settings, budget, due, unknownDecks, inbox };  // ONE batch
+  dueRowsQuery<F>(q, now, slim?) → { stmts, finish(rs) → { gap, ahead, results, held } };  // rows carry F (face columns) + note_started
+  newToday(now, tz) → NewToday; newTodayQuery(now, tz) → { stmts, finish(rs, settings) };  // daily new-note budget
+  dueSummaryQuery(now?) → { stmts, finish(rs) → { due_reviews, new_cards } };  // home page counts, no note text
   pickDueNotes(results, {limit, new_limit, include_new}, budget, now) → { notes, newCardsAvailable };
-  dueCounts(due, now, newCardsAvailable?); unknownDecks(names); latestFeedback(cardIds);
+  dueCounts(due, now, newCardsAvailable?); latestFeedback(cardIds); latestFeedbackQuery(cardIds);
+  settingsStatement() / parseSettings(r); pendingScope(deck?); unseenFeedbackStatement();
   openSession({since, tz, kind, decks}, now) → { sessionId, since, sinceSource, openSessions, recentlyClosed };
   deckOverview(decks, since, now, defaultDirections);
   beginSessionEnd(sessionId, request, append) → { session, requestHash, appending, duplicate };
@@ -129,6 +132,48 @@ initial_state, after}` (migration `0016_sibling_push.sql`). Like any nudge the n
   `siblings_pushed` / `siblings_restored`). Patterns count them as `sibling_later` /
   `sibling_undo`.
 
+## D1 round trips and rows read (2026-11-29)
+
+Every `.first/.all/.run` outside `db.batch` is one round trip to D1; a `db.batch([...])` is one.
+The Worker runs with smart placement (`"placement": { "mode": "smart" }` in `wrangler.jsonc`) so
+it sits near D1 (WEUR) instead of near the caller (claude.ai's MCP servers, likely in the US).
+Targets, guarded by `test/perf.test.ts` (auth is the first trip of every web request):
+
+| Web request                       | Trips | How                                                                                                                                                                                                                                                        |
+| --------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /due`                        | 3     | `loadDue`: settings + the 3 `newTodayQuery` counts + `dueRowsQuery` (+ recent sibling reviews) + unknown decks + `pending` / `unseen` (web only, `inbox_counts`) in one batch; then furigana + `latestFeedback` in one batch                               |
+| `POST /rate`                      | 3     | `ratingReadQuery`: cards (all siblings when an Easy may push), waiting answers, 24 h nudges, existing `review_id`s in one batch → `planRatings({context})` → one write batch. A past `reviewed_at` older than the card's last review adds the history read |
+| `POST /grade-later`               | 2     | one batch: card check, existing ids, DELETE + INSERT guarded by "all cards are the user's" (nothing is written when one is missing)                                                                                                                        |
+| `GET /api/languages`              | 2     | one batch: note counts + `dueSummaryQuery` per language (slim due rows, no note text)                                                                                                                                                                      |
+| `/pending`, `/feedback`, `/check` | 2     | list + count (+ settings) in one batch                                                                                                                                                                                                                     |
+
+Rows read: id lookups are driven by the id list, `FROM (SELECT DISTINCT value FROM json_each(?)) j
+CROSS JOIN <table> c ON c.id = j.value WHERE c.user_id = ?`, so they use the primary key /
+`note_id` / `card_id` index instead of scanning the user's rows through `cards_user_due`. Where the
+inner table also has a `user_id` index, the user check is written `+c.user_id = ?` (the unary `+`
+keeps the planner off that index; same in `Writes`' `UPDATE … FROM json_each`). `held_since` is
+computed in JS from one read of the reviews inside the sibling gap (`review_log_user_time`)
+instead of a correlated subquery per due card. The furigana lookup matches
+`COALESCE(n.kanji, '')` so it uses `notes_word_unique`. Migration `0017_perf_indexes.sql` adds
+partial indexes `<lang>review_log(user_id, feedback_seen_at, created_at) WHERE feedback IS NOT NULL`
+for the feedback inbox and unseen count.
+
+**Idempotent retries** (web UI): each `/rate` review and each `/grade-later` answer may carry
+`review_id`, a client-generated UUID (36 chars, any case; stored lowercased). `/rate`: it becomes the
+`review_log` id; a review whose id is already logged for the user (or repeated in the call) is
+skipped and returned as `{card_id, direction, rating, review_id, duplicate: true,
+schedule_changed: false, state, next_due}` (the card's current schedule); other entries echo
+`review_id`. `/grade-later`: it becomes the `pending_answers` id; an id already stored is neither
+deleted nor inserted again and is returned as `{card_id, answer, answered_at, review_id,
+duplicate: true}` with the stored answer. HTTP 200 in both cases; a malformed id is a 400. An answer
+replaced by a later grade-later (its row deleted) is no longer known, so a very late retry of it
+would be stored again.
+
+Follow-ups: `dueRows` still returns up to 2000 rows with note text; selecting slim rows and
+fetching text only for the picked notes would add a round trip for ja (furigana needs the text),
+so it is not done. `listDecks` (~25k rows read for 1.6k cards) and `due_forecast` (~11k) still
+scan; the backlog count in `newToday` reads every due card.
+
 `Writes` builds its note INSERT and UPDATE from `BaseNoteInsert` (id, deck_id, type,
 enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.
 `patchNote` may set any of those columns, plus `extra_merge`.
@@ -191,7 +236,7 @@ The steps below describe the lower-level route (a store directly on `StoreCore`)
 4. **`class GermanStore extends StoreCore<DeDirection, DeNoteInsert, DeNoteUpdate>`** with:
    - input parsing and validation, identity/match keys, the existing-note lookup and the
      add/merge rules (ja: `parseWord`, `existingWords`, `planWords`, `planNewNote`, `planReconcile`);
-   - `getDue`: `dueRows<DeFaces>` → group rows per note into prompts → `latestFeedback` →
+   - `getDue`: `loadDue<DeFaces>` (one batch) → group rows per note into prompts → `latestFeedback` →
      `dueCounts`;
    - `sessionStart`: `openSession` + `deckOverview` (+ the language's `getDue`);
    - `sessionEnd`: `beginSessionEnd` → validation and matching of reviews (by card_id or

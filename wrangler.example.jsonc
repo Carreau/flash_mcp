@@ -24,6 +24,9 @@
     // Exact URL clients connect to; tokens are bound to it.
     "MCP_RESOURCE": "https://flash-mcp.<your-subdomain>.workers.dev/mcp",
   },
+  // Run the Worker near D1 (WEUR) rather than near the caller: MCP requests come from claude.ai's
+  // servers (likely US), and every D1 round trip would otherwise cross the Atlantic.
+  "placement": { "mode": "smart" },
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
