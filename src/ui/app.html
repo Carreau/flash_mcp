@@ -208,7 +208,10 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
   margin: 14px calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 10px var(--pad) max(10px, env(safe-area-inset-bottom));
   border-radius: 0 0 var(--radius) var(--radius);
 }
-.nextbar .primary { width: 100%; min-height: 50px; }
+.nextbar { display: flex; gap: 8px; }
+.nextbar .primary { flex: 1; min-height: 50px; }
+.nextbar .skip { flex: none; min-height: 50px; padding: 0 16px; color: var(--muted); }
+.ask-actions .skip { color: var(--muted); }
 @media (hover: none) { .key-hint { display: none; } }
 .pre { white-space: pre-wrap; }
 .done { text-align: center; padding: 40px 14px; }
@@ -858,7 +861,8 @@ const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   practice: store.get("practice") === "1",
   record: store.get("practiceRecord") === "1",
   pending: 0, unseen: 0,
-  seen: new Set() };
+  // Notes skipped this session: left due on the server, not shown again until the next session.
+  seen: new Set(), skipped: new Set() };
 const askMode = () => store.get("askMode", "grouped");
 const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record].join("|");
 const saving = () => !R.practice || R.record;
@@ -866,7 +870,7 @@ const saving = () => !R.practice || R.record;
 const SIZES = [10, 20, 50];
 const pickedSize = () => store.get("sessionSize", "20"); // "10" | "20" | "50" | "all"
 const totalDue = () => (R.counts?.due_review_cards ?? 0) + (R.counts?.new_cards_available ?? 0);
-const newCounts = () => ({ again: 0, hard: 0, good: 0, easy: 0, later: 0 });
+const newCounts = () => ({ again: 0, hard: 0, good: 0, easy: 0, later: 0, skipped: 0 });
 /** " · 3 of 8 new today" from get_due's new_today (the daily new-note budget). */
 const newTodayText = (c) => c.new_today ? ` · ${c.new_today.introduced} of ${c.new_today.budget} new today` : "";
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
@@ -876,9 +880,11 @@ R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = nul
 /** Fetch up to `n` items (the API caps at the limit we send; never unbounded). */
 async function loadDue(n = 1) {
   const lim = Math.max(1, Math.min(n, 100));
+  // Skipped notes are still due on the server: ask for enough to replace them.
+  const ask = Math.min(lim + R.skipped.size, 100);
   const params = R.practice
-    ? { deck: curDeck(), limit: lim, new_limit: lim, include_not_due: "true", ask_mode: askMode(), tz: localTz() }
-    : { deck: curDeck(), limit: lim, ask_mode: askMode(), tz: localTz() };
+    ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz() }
+    : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz() };
   const [d, pend, fb] = await Promise.all([
     api("/api/due" + qs(params)),
     api("/api/pending" + qs({ deck: curDeck(), limit: 1 })).catch(() => null),
@@ -887,6 +893,7 @@ async function loadDue(n = 1) {
   let items = (d && d.items) || [];
   // Unrecorded practice doesn't change schedules, so skip notes already practiced.
   if (R.practice && !R.record) items = items.filter((it) => !R.seen.has(it.note_id));
+  items = items.filter((it) => !R.skipped.has(it.note_id));
   R.queue = items.slice(0, lim);
   R.counts = d || {};
   R.pending = pend ? pend.pending : 0;
@@ -969,7 +976,7 @@ async function startSession(n) {
   if (R.busy) return;
   R.busy = true;
   try {
-    R.seen.clear();
+    R.seen.clear(); R.skipped.clear();
     await loadDue(n);
   } catch { R.busy = false; return; }
   R.busy = false;
@@ -1030,6 +1037,7 @@ function drawSummary() {
   main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
     h("div", { class: "big" }, R.done ? "Session complete" : "Nothing reviewed"),
     h("p", { class: "muted" }, `${R.done} card${R.done === 1 ? "" : "s"} done`),
+    R.sum.skipped ? h("p", { class: "muted" }, `${R.sum.skipped} skipped (still due)`) : null,
     R.done ? h("div", { class: "sumgrid" }, cell("again", "Again"), cell("hard", "Hard"), cell("good", "Good"), cell("easy", "Easy"), cell("later", "Later")) : null,
     R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
     more ? h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new still waiting`) : null,
@@ -1112,7 +1120,8 @@ function askForm(p) {
   });
   return h("div", null, inputs, h("div", { class: "actions ask-actions" },
     h("button", { class: "primary", id: "check", onclick: doCheck }, "Check"),
-    h("button", { class: "flip", onclick: doFlip }, "Show answer")));
+    h("button", { class: "flip", onclick: doFlip }, "Show answer"),
+    h("button", { class: "flip skip", title: "Skip this card for now: no rating, it stays due", onclick: doSkip }, "Skip")));
 }
 
 /** Free answers (basic notes: sentences, "Say in Japanese") can't be judged by exact match. */
@@ -1208,6 +1217,7 @@ function resultView(item, p) {
       h("div", { class: "pre", lang: isJaText(f.feedback) ? "ja" : null }, f.feedback))),
     fullNote(item, p),
     h("div", { class: "nextbar" },
+      h("button", { class: "skip", title: "Skip this card for now: no rating, it stays due", disabled: R.busy, onclick: doSkip }, "Skip"),
       h("button", { class: "primary", id: "next", disabled: !ready || R.busy, onclick: doNext }, "Next", h("span", { class: "key-hint" }, " ⏎"))));
 }
 
@@ -1262,6 +1272,23 @@ async function submitCurrent() {
   R.done++;
   R.busy = false;
   return true;
+}
+
+/** Skip: no rating, the card stays due; its note isn't shown again this session. */
+async function doSkip() {
+  const item = curItem();
+  if (R.busy || !item) return;
+  R.skipped.add(item.note_id);
+  R.queue.shift();
+  R.sum.skipped = (R.sum.skipped || 0) + 1;
+  if (!R.queue.length && R.done < R.target) {
+    R.busy = true;
+    try { await loadDue(R.target - R.done); } catch {}
+    R.busy = false;
+  }
+  if (!R.queue.length) return endSession();
+  resetItem();
+  drawReview();
 }
 
 async function doNext() {
