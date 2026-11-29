@@ -31,6 +31,15 @@ const HOUR = 3_600_000;
 const DEFAULT_SIBLING_GAP = 6 * HOUR;
 /** A card whose stability reaches this many days counts as stable in progress reports. */
 const STABLE_DAYS = 21;
+/** Stats page: log-scale stability bins between 1 day and 1 year (plus one below, one above). */
+const STAB_BINS = 10;
+/** Stats page: how far back the run of study days is counted. */
+const STREAK_LOOKBACK_DAYS = 366;
+/** Stats page: review times are grouped in 15-minute slots before being mapped to local days. */
+const SLOT_MS = 900_000;
+const HARDEST_MAX = 10;
+/** ts-fsrs default request_retention (the scheduler doesn't override it). */
+const TARGET_RETENTION = 0.9;
 /** Sessions without session_end older than this are auto-closed by session_start. */
 const OPEN_SESSION_MAX = 12 * HOUR;
 
@@ -292,6 +301,24 @@ function endedBy(closedBy: string | null) {
           ended_reason: "closed by a session_end call",
         }
       : { ended_by: "unknown", ended_reason: "closed before the close reason was recorded" };
+}
+
+const zeros = (n: number) => Array.from({ length: n }, () => 0);
+
+/** Reviews of one local day on the Stats page (scheduled, of which "again", and early). */
+interface DayActivity {
+  reviews: number;
+  again: number;
+  early: number;
+}
+
+/** Scheduled reviews and how many passed (not "again"), all and verified only; early answers apart. */
+interface RetentionCounts {
+  reviews: number;
+  passed: number;
+  reviews_verified: number;
+  passed_verified: number;
+  early: number;
 }
 
 export function round2(v: number | null | undefined) {
@@ -2350,6 +2377,184 @@ export class StoreCore<
       })),
       reviews_by_source: bySource.results,
       hardest_notes: hardest.results,
+    };
+  }
+
+  /** Notes in the given order, presented like getNote; each language store implements it. */
+  protected presentNotes(_ids: readonly string[]): Promise<unknown[]> {
+    return Promise.reject(new Error("presentNotes is implemented by the language stores"));
+  }
+
+  /**
+   * The learner UI's Stats page (GET /api/<lang>/stats). Richer than `stats` (the MCP tool,
+   * kept compact for agents): reviews per local day over the window with the current run of
+   * study days, per-direction card counts, a stability histogram (log bins, 1 d … 1 y, the Cards
+   * meter's scale) and retention counts split verified / unverified, plus the struggling notes
+   * presented like the cards browser. The window is whole local days in `tz`, today included.
+   * Regraded (superseded) reviews are left out everywhere; early answers are counted apart.
+   */
+  async statsView(opts: { deck?: string; days?: number; tz?: string }) {
+    const now = this.clock();
+    const t = this.t;
+    const tz = this.tz(opts.tz);
+    const days = Math.max(7, Math.min(365, Math.floor(opts.days ?? 30) || 30));
+    const today = formatLocal(now, tz).slice(0, 10);
+    const [y, m, d] = today.split("-").map(Number) as [number, number, number];
+    const dateAt = (offset: number) => new Date(Date.UTC(y, m - 1, d + offset)).toISOString().slice(0, 10);
+    const since = parseTime(dateAt(1 - days), tz);
+    // The run of study days may reach back further than the window.
+    const lookback = Math.min(since, parseTime(dateAt(-STREAK_LOOKBACK_DAYS), tz));
+    const deckJoin = `JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id`;
+    const deckWhere = opts.deck ? `AND d.name = ?` : "";
+    const deckVal = opts.deck ? [opts.deck] : [];
+    const edges = Array.from({ length: STAB_BINS + 1 }, (_, k) => Math.round(Math.pow(365, k / STAB_BINS) * 100) / 100);
+    const emptyBins = () => ({ review: zeros(STAB_BINS + 2), learning: zeros(STAB_BINS + 2) });
+
+    const [cards, bins, retention, slots, sources, hardest] = await this.db.batch([
+      this.db
+        .prepare(
+          `SELECT c.direction,
+             SUM(c.suspended = 0) AS cards,
+             SUM(c.suspended = 0 AND c.state = 0) AS new,
+             SUM(c.suspended = 0 AND c.state IN (1, 3)) AS learning,
+             SUM(c.suspended = 0 AND c.state = 2) AS review,
+             SUM(c.suspended = 1) AS suspended,
+             SUM(c.suspended = 0 AND c.state != 0 AND c.stability >= ?) AS stable,
+             SUM(CASE WHEN c.suspended = 0 THEN c.lapses ELSE 0 END) AS lapses
+           FROM ${t.cards} c ${deckJoin}
+           WHERE c.user_id = ? ${deckWhere}
+           GROUP BY c.direction`,
+        )
+        .bind(STABLE_DAYS, this.userId, ...deckVal),
+      // Bin k counts stabilities in [edges[k-1], edges[k]): 0 is below 1 day, STAB_BINS + 1 a year or more.
+      this.db
+        .prepare(
+          `SELECT c.direction, c.state = 2 AS rev,
+             (SELECT COUNT(*) FROM json_each(?) WHERE value <= c.stability) AS bin, COUNT(*) AS n
+           FROM ${t.cards} c ${deckJoin}
+           WHERE c.user_id = ? AND c.suspended = 0 AND c.state != 0 ${deckWhere}
+           GROUP BY c.direction, rev, bin`,
+        )
+        .bind(JSON.stringify(edges), this.userId, ...deckVal),
+      this.db
+        .prepare(
+          `SELECT c.direction,
+             SUM(r.affects_schedule = 1) AS reviews,
+             SUM(r.affects_schedule = 1 AND r.rating > 1) AS passed,
+             SUM(r.affects_schedule = 1 AND r.verified = 1) AS reviews_verified,
+             SUM(r.affects_schedule = 1 AND r.verified = 1 AND r.rating > 1) AS passed_verified,
+             SUM(r.affects_schedule = 0) AS early
+           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id ${deckJoin}
+           WHERE r.user_id = ? AND r.reviewed_at >= ? AND r.superseded_by IS NULL ${deckWhere}
+           GROUP BY c.direction`,
+        )
+        .bind(this.userId, since, ...deckVal),
+      // 15-minute slots (every time zone offset is a multiple of 15 min), mapped to local days below.
+      this.db
+        .prepare(
+          `SELECT r.reviewed_at / ${SLOT_MS} AS slot,
+             SUM(r.affects_schedule = 1) AS reviews,
+             SUM(r.affects_schedule = 1 AND r.rating = 1) AS again,
+             SUM(r.affects_schedule = 0) AS early
+           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id ${deckJoin}
+           WHERE r.user_id = ? AND r.reviewed_at >= ? AND r.superseded_by IS NULL ${deckWhere}
+           GROUP BY slot`,
+        )
+        .bind(this.userId, lookback, ...deckVal),
+      this.db
+        .prepare(
+          `SELECT r.source, COUNT(*) AS reviews
+           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id ${deckJoin}
+           WHERE r.user_id = ? AND r.reviewed_at >= ? AND r.superseded_by IS NULL ${deckWhere}
+           GROUP BY r.source ORDER BY reviews DESC, r.source`,
+        )
+        .bind(this.userId, since, ...deckVal),
+      this.db
+        .prepare(
+          `SELECT n.id FROM ${t.cards} c ${deckJoin}
+           WHERE c.user_id = ? AND c.suspended = 0 ${deckWhere}
+           GROUP BY n.id HAVING ${this.struggling}
+           ORDER BY SUM(c.lapses) DESC, MIN(CASE WHEN c.state != 0 THEN c.stability END), n.id LIMIT ?`,
+        )
+        .bind(this.userId, ...deckVal, since, HARDEST_MAX),
+    ]);
+    const rows = <T>(r: { results?: unknown[] } | undefined) => (r?.results ?? []) as T[];
+
+    // Activity per local day.
+    const byDate = new Map<string, DayActivity>();
+    for (const s of rows<DayActivity & { slot: number }>(slots)) {
+      const date = formatLocal(s.slot * SLOT_MS, tz).slice(0, 10);
+      const a = byDate.get(date) ?? { reviews: 0, again: 0, early: 0 };
+      a.reviews += s.reviews;
+      a.again += s.again;
+      a.early += s.early;
+      byDate.set(date, a);
+    }
+    const studied = (date: string) => {
+      const a = byDate.get(date);
+      return !!a && a.reviews + a.early > 0;
+    };
+    const window = Array.from({ length: days }, (_, i) => {
+      const date = dateAt(i + 1 - days);
+      return { date, ...(byDate.get(date) ?? { reviews: 0, again: 0, early: 0 }) };
+    });
+    // Current run: consecutive study days ending today, or yesterday when today has none yet.
+    let streak = 0;
+    for (let i = studied(today) ? 0 : 1; i <= STREAK_LOOKBACK_DAYS && studied(dateAt(-i)); i++) streak++;
+    const sum = (k: keyof DayActivity) => window.reduce((a, x) => a + x[k], 0);
+
+    const binsBy = new Map<string, ReturnType<typeof emptyBins>>();
+    for (const b of rows<{ direction: string; rev: number; bin: number; n: number }>(bins)) {
+      let e = binsBy.get(b.direction);
+      if (!e) binsBy.set(b.direction, (e = emptyBins()));
+      e[b.rev ? "review" : "learning"][b.bin] = b.n;
+    }
+    const noReviews: RetentionCounts = { reviews: 0, passed: 0, reviews_verified: 0, passed_verified: 0, early: 0 };
+    const ret = new Map(rows<RetentionCounts & { direction: string }>(retention).map((r) => [r.direction, r]));
+    type CardCounts = Record<"cards" | "new" | "learning" | "review" | "suspended" | "stable" | "lapses", number>;
+    const cardsBy = new Map(rows<CardCounts & { direction: string }>(cards).map((c) => [c.direction, c]));
+    const noCards: CardCounts = { cards: 0, new: 0, learning: 0, review: 0, suspended: 0, stable: 0, lapses: 0 };
+    const by_direction = [...new Set([...cardsBy.keys(), ...ret.keys()])].sort().map((direction) => ({
+      ...noCards,
+      ...cardsBy.get(direction),
+      ...noReviews,
+      ...ret.get(direction),
+      direction,
+      stability_bins: binsBy.get(direction) ?? emptyBins(),
+    }));
+    const total = (k: keyof RetentionCounts) => by_direction.reduce((a, x) => a + x[k], 0);
+    return {
+      deck: opts.deck ?? null,
+      tz,
+      today,
+      window_days: days,
+      since: new Date(since).toISOString(),
+      /** The chance of recall the schedule aims for at each review (ts-fsrs default). */
+      target_retention: TARGET_RETENTION,
+      stable_days: STABLE_DAYS,
+      /** Stability bin edges in days (log scale, 1 d … 1 y); see by_direction[].stability_bins. */
+      stability_edges: edges,
+      activity: {
+        days: window,
+        reviews: sum("reviews"),
+        again: sum("again"),
+        early: sum("early"),
+        studied_days: window.filter((x) => x.reviews + x.early > 0).length,
+        streak_days: streak,
+        studied_today: studied(today),
+        by_source: Object.fromEntries(
+          rows<{ source: string; reviews: number }>(sources).map((s) => [s.source, s.reviews]),
+        ),
+      },
+      retention: {
+        reviews: total("reviews"),
+        passed: total("passed"),
+        reviews_verified: total("reviews_verified"),
+        passed_verified: total("passed_verified"),
+        early: total("early"),
+      },
+      by_direction,
+      hardest: await this.presentNotes(rows<{ id: string }>(hardest).map((r) => r.id)),
     };
   }
 }

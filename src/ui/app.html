@@ -363,6 +363,44 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .hs.r-easy { background: var(--new-bg); color: var(--accent); }
 .hs.early { opacity: .45; }
 
+/* Stats: tiles, column charts (the forecast's style), per-direction stability histograms. */
+.st-top .seg { margin-left: auto; }
+.st-top .trunc { min-width: 0; }
+.st-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 640px) { .st-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.st-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; color: inherit; min-width: 0; }
+a.st-tile:hover { text-decoration: none; border-color: var(--accent); }
+.st-lbl { font-size: .78rem; color: var(--muted); }
+.st-val { font-size: 1.6rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.st-sub { font-size: .78rem; color: var(--muted); }
+.st-panel { padding: 12px 14px; }
+.st-panel .fc { margin: 0; }
+.st-chart .fc-bars { gap: 1px; }
+.st-chart.dense .fc-lbls { gap: 1px; overflow: visible; white-space: nowrap; }
+.st-chart.dense .fc-lbls span { overflow: visible; }
+.st-chart.dense .fc-lbls .today { border-bottom: 0; }
+.fc-col .ok { background: var(--ok); }
+.fc-col .ag { background: var(--bad); }
+.st-chart .stack-bar i { border-radius: 0; } .st-chart .stack-bar i:first-child { border-radius: 3px 3px 0 0; }
+.st-key { margin-left: 8px; }
+.st-key i { display: inline-block; width: .7em; height: .7em; border-radius: 2px; margin-right: 3px; }
+.st-key i.ag { background: var(--bad); }
+.st-line { margin: 8px 0 0; }
+.st-count { margin-left: auto; }
+.st-dirs { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.shist { margin: 10px 0 4px; }
+.sh-bars { position: relative; display: grid; grid-template-columns: repeat(var(--sh-n, 12), minmax(0, 1fr)); gap: 1px; align-items: end; height: 42px; border-bottom: 1px solid var(--line); }
+.sh-col { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.sh-col i { display: block; }
+.sh-col .rv { background: var(--ok); border-radius: 2px 2px 0 0; }
+.sh-col .ln { background: var(--warn); }
+.sh-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--fg) 30%, transparent); pointer-events: none; }
+.sh-scale { position: relative; height: 1.2em; font-size: .68rem; color: var(--muted); }
+.sh-scale span { position: absolute; top: 1px; transform: translateX(-50%); white-space: nowrap; }
+.sh-scale span:first-child { transform: none; left: 0 !important; }
+.sh-scale span:last-child { transform: none; left: auto !important; right: 0; }
+.st-h2 { display: flex; align-items: baseline; gap: 12px; }
+.st-h2 a { margin-left: auto; font-weight: 400; }
 /* Detail / tables */
 .detail-top { display: flex; justify-content: space-between; align-items: center; }
 .detail-top a { display: inline-flex; align-items: center; min-height: var(--tap); padding-right: 12px; }
@@ -1734,47 +1772,185 @@ function table(headers, rows, numCols = [], wideCols = []) {
 }
 
 // ---------- Stats ----------
+const STATS_WINDOWS = [[30, "30 d"], [90, "90 d"], [365, "1 y"]];
+const SOURCE_NAME = { ui: "app", lesson: "lessons", chat: "chat", self: "self-reported" };
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const niceDate = (date, opts = { weekday: "short", day: "numeric", month: "short" }) => {
+  const dt = new Date(date + "T12:00:00");
+  return isNaN(dt) ? date : dt.toLocaleDateString([], opts);
+};
+
+/**
+ * Column chart in the review home's forecast style: one tappable column per bucket, stacked
+ * parts ({n, cls}), sparse labels below, and a detail line that reads out the picked column.
+ */
+function colChart(title, cols, sel, key) {
+  const max = Math.max(1, ...cols.map((c) => c.parts.reduce((a, p) => a + p.n, 0)));
+  const dense = cols.length > 16;
+  const detail = h("div", { class: "fc-detail", "aria-live": "polite" }, cols[sel]?.text);
+  const btns = cols.map((c, i) => {
+    const n = c.parts.reduce((a, p) => a + p.n, 0);
+    const hpx = n ? Math.max(2, Math.round((n / max) * 48)) : 0;
+    return h("button", { type: "button", class: "fc-col" + (c.mark ? " today" : "") + (i === sel ? " sel" : ""), "aria-label": c.text,
+      onclick: () => { btns.forEach((x, j) => x.classList.toggle("sel", j === i)); detail.textContent = c.text; } },
+      dense ? null : h("span", { class: "n" }, n || ""),
+      h("span", { class: "stack-bar" }, c.parts.map((p) => h("i", { class: p.cls, style: `height:${n ? (p.n / n) * hpx : 0}px` }))));
+  });
+  return h("div", { class: "fc st-chart" + (dense ? " dense" : ""), style: `--fc-n:${cols.length}` },
+    h("p", { class: "fc-title" }, title, key),
+    h("div", { class: "fc-bars" }, btns),
+    h("div", { class: "fc-lbls", "aria-hidden": "true" }, cols.map((c) => h("span", { class: c.mark ? "today" : null }, c.label || ""))),
+    detail);
+}
+const chartKey = (cls, text) => h("span", { class: "st-key" }, h("i", { class: cls, "aria-hidden": "true" }), text);
+
+/** Next 30 days: "now" (overdue + due), then one column per local day. New cards are not drawn: they are not due, and a big batch would flatten the days. */
+function forecastChart(f) {
+  const cols = [
+    { label: "now", mark: true, parts: [{ n: f.now.reviews, cls: "rv" }],
+      text: `Now: ${plural(f.now.reviews, "review")} due` + (f.now.new ? ` + ${f.now.new} new` : "") },
+    ...f.days.map((d, i) => ({ label: i % 7 === 0 && i ? String(+d.date.slice(8)) : "", parts: [{ n: d.reviews, cls: "rv" }],
+      text: `${i === 0 ? "Later today" : niceDate(d.date)}: ${plural(d.reviews, "review")}` })),
+  ];
+  return colChart("Reviews per day, next 30 days", cols, 0, null);
+}
+
+/** Reviews per local day (per week for a year), "again" stacked under the passed ones. */
+function activityChart(a, days) {
+  let buckets = a.days.map((d) => ({ ...d, from: d.date }));
+  const weekly = days > 90;
+  if (weekly) { // weeks ending today
+    const out = [];
+    for (let end = buckets.length; end > 0; end -= 7) {
+      const chunk = buckets.slice(Math.max(0, end - 7), end);
+      out.unshift(chunk.reduce((w, d) => ({ ...w, reviews: w.reviews + d.reviews, again: w.again + d.again, early: w.early + d.early }),
+        { from: chunk[0].date, date: chunk[chunk.length - 1].date, reviews: 0, again: 0, early: 0 }));
+    }
+    buckets = out;
+  }
+  const last = buckets.length - 1;
+  const cols = buckets.map((b, i) => {
+    const when = weekly ? (i === last ? "This week" : "Week of " + niceDate(b.from, { day: "numeric", month: "short" })) : i === last ? "Today" : niceDate(b.date);
+    const label = weekly ? (b.from.slice(8) <= "07" ? niceDate(b.from, { month: "short" }) : "") : (last - i) % 7 === 0 ? (i === last ? "today" : String(+b.date.slice(8))) : "";
+    return { label, mark: i === last, parts: [{ n: b.again, cls: "ag" }, { n: b.reviews - b.again, cls: "ok" }],
+      text: `${when}: ` + (b.reviews || b.early
+        ? plural(b.reviews, "review") + (b.again ? `, ${b.again} again` : "") + (b.early ? ` (+${b.early} early)` : "")
+        : "no reviews") };
+  });
+  return colChart(weekly ? "Reviews per week" : "Reviews per day", cols, last, a.again ? chartKey("ag", "again") : null);
+}
+
+/** Stability histogram on the Cards meter's log axis: <1 d, ten bins up to 1 y, ≥1 y. */
+function stabHist(bins, max) {
+  const n = bins.review.length;
+  const cols = bins.review.map((rv, i) => {
+    const ln = bins.learning[i], tot = rv + ln;
+    const hpx = tot ? Math.max(2, Math.round((tot / max) * 40)) : 0;
+    return h("span", { class: "sh-col" },
+      h("i", { class: "rv", style: `height:${tot ? (rv / tot) * hpx : 0}px` }),
+      h("i", { class: "ln", style: `height:${tot ? (ln / tot) * hpx : 0}px` }));
+  });
+  // Tick positions: the middle n-2 columns span 1 d … 1 y.
+  const at = (p) => (((1 + p * (n - 2)) / n) * 100).toFixed(1) + "%";
+  return h("div", { class: "shist", "aria-hidden": "true" },
+    h("div", { class: "sh-bars", style: `--sh-n:${n}` }, cols,
+      meterTicks.map((p) => h("b", { class: "sh-tick", style: `left:${at(p)}` }))),
+    h("div", { class: "sh-scale" }, [["<1 d", 0.5 / n * 100 + "%"], ["1 w", at(meterTicks[0])], ["1 mo", at(meterTicks[1])],
+      ["3 mo", at(meterTicks[2])], ["1 y+", (n - 0.5) / n * 100 + "%"]].map(([t, x]) => h("span", { style: `left:${x}` }, t))));
+}
+
+/** Pass rate with its count; "–" without reviews. */
+const passRate = (passed, n) => (n ? `${fmtPct(passed / n)} of ${n}` : "–");
+
+function dirPanel(d, s, histMax) {
+  const started = d.learning + d.review;
+  const label = `${DIR_NAME[d.direction] || d.direction}: ${d.review} review, ${d.learning} learning, ${d.new} new cards; ` +
+    (started ? `${d.stable} of ${started} hold ${s.stable_days} days or more` : "nothing studied yet");
+  const unverified = d.reviews - d.reviews_verified;
+  return h("section", { class: "panel dcard st-dir" },
+    h("div", { class: "dc-head" }, dirLabel(d.direction), h("span", { class: "small muted dc-desc" }, DIR_NAME[d.direction] || ""),
+      h("span", { class: "st-count small muted" }, plural(d.cards, "card"))),
+    started ? h("div", { role: "img", "aria-label": label }, stabHist(d.stability_bins, histMax)) : h("p", { class: "small muted" }, "No card studied yet."),
+    h("dl", { class: "dc-kv" },
+      h("dt", null, "Cards"), h("dd", null,
+        [d.review && `${d.review} review`, d.learning && `${d.learning} learning`, d.new && `${d.new} new`, d.suspended && `${d.suspended} suspended`]
+          .filter(Boolean).join(" · ") || "–"),
+      started ? [h("dt", null, `≥ ${s.stable_days} d`), h("dd", null, `${fmtPct(d.stable / started)} (${d.stable} of ${started})`)] : null,
+      h("dt", null, "Retention"), h("dd", null, passRate(d.passed, d.reviews),
+        unverified ? h("span", { class: "muted" }, ` · verified ${passRate(d.passed_verified, d.reviews_verified)}`) : null),
+      d.early ? [h("dt", null, "Early"), h("dd", null, plural(d.early, "answer") + " (not scheduled)")] : null,
+      h("dt", null, "Lapses"), h("dd", null, String(d.lapses))));
+}
+
+function statsLegend(s) {
+  return h("div", { class: "legend", id: "stats-legend", hidden: true },
+    h("p", null, "Coming due: reviews that fall due on each day, \"now\" being what is already due. Tap a column for its numbers."),
+    h("p", null, `Reviews per day: scheduled reviews; the red part was rated "again". Early answers (volunteered, no schedule change) and regraded reviews are not in the bars.`),
+    h("p", null, "Days studied: days with at least one review in the window. The run counts consecutive days up to today (or yesterday, if you haven't studied yet today)."),
+    h("p", null, "Each direction's chart counts its studied cards by stability (how long the memory holds), on the same log scale as the Cards bars: below 1 day on the left, a year or more on the right. Green: review, amber: learning."),
+    h("p", null, `Retention: share of scheduled reviews in the window not rated "again". The scheduler aims for ${fmtPct(s.target_retention)}: well above means intervals could be longer, well below means cards come back too late.` +
+      (LANG === "ja" ? " Verified leaves out readings the teacher couldn't check (kanji typed by the IME)." : "")));
+}
+
 async function viewStats(tok) {
   main.append(h("p", { class: "muted" }, "Loading…"));
+  const days = Number(store.get("statsDays", "30")) || 30;
   let s;
-  try { s = await api("/api/stats" + qs({ deck: curDeck() })); }
+  try { s = await api("/api/stats" + qs({ deck: curDeck(), days, tz: tzName })); }
   catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load stats.")); return; }
   if (tok !== seq) return;
-  const by = s.by_direction || [];
-  const dirT = table(["Direction", "Cards", "New", "Learning", "Review", "Due", "Lapses", "Avg stab.", "Reviews", "Retention"],
-    by.map((d) => [h("span", null, dirShort(d.direction), " ", h("span", { class: "muted small" }, DIR_NAME[d.direction] || "")),
-      d.cards, d.new, d.learning, d.review, d.due_reviews, d.lapses,
-      d.avg_stability_days != null ? fmtNum(d.avg_stability_days) + "d" : "–", d.reviews_in_window ?? 0, fmtPct(d.retention_in_window)]),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const order = [...wordDirs(), ...BASIC_DIRS];
+  const dirs = [...s.by_direction].sort((a, b) => order.indexOf(a.direction) - order.indexOf(b.direction));
+  if (!dirs.some((d) => d.cards || d.suspended)) {
+    main.replaceChildren(h("p", { class: "muted" }, curDeck() ? `No cards in ${curDeck()} yet.` : "No cards yet."));
+    return;
+  }
+  const a = s.activity, f = s.forecast, r = s.retention;
+  const span = days >= 365 ? "year" : `${s.window_days} days`;
 
-  // reviews_by_source: accept either {source: count} or [{source, reviews|count}]
-  const src = s.reviews_by_source || {};
-  const srcRows = Array.isArray(src)
-    ? src.map((r) => [r.source ?? "", r.reviews ?? r.count ?? r.n ?? ""])
-    : Object.entries(src).map(([k, v]) => [k, typeof v === "object" && v ? (v.reviews ?? v.count ?? JSON.stringify(v)) : v]);
+  const seg = h("span", { class: "seg", role: "group", "aria-label": "Time window" }, STATS_WINDOWS.map(([n, t]) =>
+    h("button", { type: "button", "aria-pressed": String(n === s.window_days), onclick: () => { store.set("statsDays", n); route(); } }, t)));
+  const legendEl = statsLegend(s);
+  const legendBtn = h("button", { type: "button", class: "lg-btn", "aria-label": "How to read the stats", title: "How to read the stats",
+    "aria-expanded": "false", "aria-controls": "stats-legend",
+    onclick: () => { legendEl.hidden = !legendEl.hidden; legendBtn.setAttribute("aria-expanded", String(!legendEl.hidden)); } }, "?");
 
-  const hard = (s.hardest_notes || []).map((n) => {
-    const label = (n.front ? null : wordHead(n)) || n.front || n.note_id;
-    const per = n.by_direction;
-    const perList = typeof per === "string"
-      ? per.split(",").filter(Boolean).map((x) => { const i = x.lastIndexOf(":"); return [x.slice(0, i), Number(x.slice(i + 1))]; })
-      : Array.isArray(per)
-      ? per.map((x) => [x.direction, x.lapses])
-      : per && typeof per === "object" ? Object.entries(per).map(([d, v]) => [d, typeof v === "object" && v ? v.lapses : v]) : [];
-    return [h("a", { class: "hit", href: href("cards/") + encodeURIComponent(n.note_id), lang: LANG === "ja" ? langFor("kanji", label) : LANG }, label),
-      LANG === "ja" ? h("span", { lang: "ja" }, n.kanji ? n.kana || "" : "") : h("span", { class: "muted" }, n.pos || ""),
-      h("span", { class: "muted", lang: LANG === "ja" ? null : L().meaning }, n.meaning || ""),
-      n.lapses ?? 0, h("span", { class: "chips", style: "margin:0" }, perList.filter(([, v]) => v).map(([d, v]) =>
-        h("span", { class: "tag", title: DIR_NAME[d] || d }, dirShort(d), " " + v)))];
-  });
+  const week = f.days.slice(0, 7).reduce((n, d) => n + d.reviews, 0);
+  const tile = (label, value, sub, link) => h(link ? "a" : "div", { class: "panel st-tile", href: link || null },
+    h("span", { class: "st-lbl" }, label), h("span", { class: "st-val" }, value), h("span", { class: "st-sub" }, sub));
+  const tiles = h("div", { class: "st-tiles" },
+    tile("Due now", String(f.now.reviews), f.now.new ? `+ ${f.now.new} new` : "reviews", href("review")),
+    tile("Next 7 days", String(week), "reviews coming due"),
+    tile("Days studied", `${a.studied_days}/${s.window_days}`,
+      a.streak_days ? `run: ${plural(a.streak_days, "day")}${a.studied_today ? "" : ", not yet today"}` : "no current run"),
+    tile("Retention", r.reviews ? fmtPct(r.passed / r.reviews) : "–",
+      r.reviews ? `target ${fmtPct(s.target_retention)} · ${plural(r.reviews, "review")}` : `no reviews in ${span}`));
 
+  const studiedDays = a.days.filter((d) => d.reviews).length;
+  const sources = Object.entries(a.by_source || {}).map(([k, n]) => `${SOURCE_NAME[k] || k} ${n}`).join(" · ");
+  const actLine = a.reviews
+    ? [plural(a.reviews, "review") + (a.again ? ` (${a.again} again)` : ""),
+        studiedDays ? `${Math.round(a.reviews / studiedDays)} a day when studying` : null,
+        a.early ? plural(a.early, "early answer") : null, sources ? "by " + sources : null].filter(Boolean).join(" · ")
+    : `No reviews in the last ${span}.`;
+
+  const histMax = Math.max(1, ...dirs.flatMap((d) => d.stability_bins.review.map((v, i) => v + d.stability_bins.learning[i])));
+  const hard = s.hardest || [];
   main.replaceChildren(
-    h("h2", null, "By direction", curDeck() ? h("span", { class: "muted small" }, " · " + curDeck()) : null),
-    by.length ? dirT : h("p", { class: "muted" }, "No cards yet."),
-    h("h2", null, "Reviews by source"),
-    srcRows.length ? table(["Source", "Reviews"], srcRows, [1]) : h("p", { class: "muted small" }, "No reviews yet."),
-    h("h2", null, "Hardest notes"),
-    hard.length ? table(["Note", LANG === "ja" ? "Reading" : "Type", "Meaning", "Lapses", "By direction"], hard, [3], [4]) : h("p", { class: "muted small" }, "Nothing hard yet."));
+    h("div", { class: "cb-status st-top" },
+      h("span", { class: "muted small trunc" }, curDeck() ? curDeck() : "All decks"), seg, legendBtn),
+    legendEl,
+    tiles,
+    h("h2", null, "Coming due"),
+    h("div", { class: "panel st-panel" }, forecastChart(f),
+      h("p", { class: "small muted st-line" }, (f.now.new ? `${f.now.new} new cards available · ` : "") + `${plural(f.later.reviews, "review")} due after 30 days`)),
+    h("h2", null, "Activity"),
+    h("div", { class: "panel st-panel" }, activityChart(a, s.window_days), h("p", { class: "small muted st-line" }, actLine)),
+    h("h2", null, "Memory by direction"),
+    h("div", { class: "dcards st-dirs" }, dirs.map((d) => dirPanel(d, s, histMax))),
+    h("h2", { class: "st-h2" }, "Struggling notes", h("a", { class: "small hit", href: href("cards") + "?sort=weakest&weak=1" }, "All weak cards →")),
+    hard.length ? h("div", { class: "list" }, hard.map((n) => noteRow(n, false)))
+      : h("p", { class: "muted small" }, `Nothing struggling: no lapses or recent "again" / "hard" in the last ${span}.`));
 }
 
 // ---------- boot ----------
