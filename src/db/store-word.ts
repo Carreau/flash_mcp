@@ -1466,12 +1466,12 @@ export class WordStore<
     tz?: string;
     /** Precomputed budget (session_start). */
     new_today?: NewToday;
+    /** Web UI: also return `pending` (answers waiting for grading, in `deck`) and `unseen` (feedback). */
+    inbox_counts?: boolean;
   }) {
     const now = this.clock();
     const mode = opts.ask_mode ?? "grouped";
-    const budget = opts.new_today ?? (await this.newToday(now, this.tz(opts.tz)));
-    const due = await this.dueRows<Rec>(opts, now);
-    const unknownDecks = await this.unknownDecks(opts.decks);
+    const { budget, due, unknownDecks, inbox } = await this.loadDue<Rec>(opts, now);
     const picked = this.pickDueNotes(
       due.results,
       { limit: opts.limit ?? 20, new_limit: opts.new_limit, include_new: opts.include_new },
@@ -1525,6 +1525,7 @@ export class WordStore<
       returned_cards: asked.reduce((a, x) => a + x.length, 0),
       ...counts,
       new_today: this.newTodayView(budget),
+      ...(inbox ?? {}),
       notes_returned: items.length,
       items,
     };
@@ -1536,8 +1537,10 @@ export class WordStore<
     const t = this.t;
     const { results } = await this.db
       .prepare(
-        `SELECT n.*, c.id AS card_id, c.direction FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
-         WHERE c.user_id = ? AND c.id IN (SELECT value FROM json_each(?))`,
+        `SELECT n.*, c.id AS card_id, c.direction
+         FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN ${t.cards} c ON c.id = j.value
+         JOIN ${t.notes} n ON n.id = c.note_id
+         WHERE c.user_id = ?1`,
       )
       .bind(this.userId, JSON.stringify(answers.map((a) => a.card_id)))
       .all<WordRow & { card_id: string; direction: D }>();
@@ -1578,7 +1581,7 @@ export class WordStore<
   async feedbackInbox(opts: { unseen_only?: boolean; limit?: number } = {}) {
     const t = this.t;
     const unseenOnly = opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : "";
-    const [{ results }, unseen] = await Promise.all([
+    const [list, unseen] = await this.db.batch([
       this.db
         .prepare(
           `SELECT n.*, r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at
@@ -1586,28 +1589,21 @@ export class WordStore<
            WHERE r.user_id = ? AND r.feedback IS NOT NULL ${unseenOnly}
            ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
         )
-        .bind(this.userId, Math.min(opts.limit ?? 30, 100))
-        .all<
-          WordRow & {
-            review_id: string;
-            card_id: string;
-            direction: D;
-            rating: number;
-            answer: string | null;
-            feedback: string;
-            reviewed_at: number;
-            feedback_seen_at: number | null;
-          }
-        >(),
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM ${t.reviewLog} WHERE user_id = ? AND feedback IS NOT NULL AND feedback_seen_at IS NULL`,
-        )
-        .bind(this.userId)
-        .first<{ n: number }>(),
+        .bind(this.userId, Math.min(opts.limit ?? 30, 100)),
+      this.unseenFeedbackStatement(),
     ]);
+    const results = (list?.results ?? []) as (WordRow & {
+      review_id: string;
+      card_id: string;
+      direction: D;
+      rating: number;
+      answer: string | null;
+      feedback: string;
+      reviewed_at: number;
+      feedback_seen_at: number | null;
+    })[];
     return {
-      unseen: unseen?.n ?? 0,
+      unseen: (unseen?.results[0] as { n?: number } | undefined)?.n ?? 0,
       items: results.map((r) => ({
         review_id: r.review_id,
         card_id: r.card_id,
@@ -1625,39 +1621,26 @@ export class WordStore<
   }
 
   async pendingGrading(opts: { deck?: string; limit?: number } = {}) {
-    const where = ["p.user_id = ?", "p.graded_at IS NULL"];
-    const vals: unknown[] = [this.userId];
-    if (opts.deck) {
-      where.push("d.name = ?");
-      vals.push(opts.deck);
-    }
-    const t = this.t;
-    const sql = `FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
-                 WHERE ${where.join(" AND ")}`;
-    const [{ results }, total] = await Promise.all([
+    const { sql, vals } = this.pendingScope(opts.deck);
+    const [list, total] = await this.db.batch([
       this.db
         .prepare(
           `SELECT p.id AS pending_id, p.card_id, p.answer, p.answered_at, p.source, c.direction, c.state, n.*, d.name AS deck_name ${sql} ORDER BY p.answered_at LIMIT ?`,
         )
-        .bind(...vals, Math.min(opts.limit ?? 50, 200))
-        .all<
-          WordRowWithDeck & {
-            pending_id: string;
-            card_id: string;
-            answer: string | null;
-            answered_at: number;
-            source: string;
-            direction: D;
-            state: number;
-          }
-        >(),
-      this.db
-        .prepare(`SELECT COUNT(*) AS n ${sql}`)
-        .bind(...vals)
-        .first<{ n: number }>(),
+        .bind(...vals, Math.min(opts.limit ?? 50, 200)),
+      this.db.prepare(`SELECT COUNT(*) AS n ${sql}`).bind(...vals),
     ]);
+    const results = (list?.results ?? []) as (WordRowWithDeck & {
+      pending_id: string;
+      card_id: string;
+      answer: string | null;
+      answered_at: number;
+      source: string;
+      direction: D;
+      state: number;
+    })[];
     return {
-      pending: total?.n ?? 0,
+      pending: (total?.results[0] as { n?: number } | undefined)?.n ?? 0,
       items: results.map((r) => {
         const extra = parseJson<Rec | null>(r.extra, null);
         const [shown, asked] = r.direction.split(">") as [string, string];

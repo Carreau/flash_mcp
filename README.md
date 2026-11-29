@@ -46,7 +46,8 @@ Times are returned in UTC plus a `*_local` version in the `tz` parameter's zone 
 ```sh
 npm install
 npx wrangler login
-cp wrangler.example.jsonc wrangler.jsonc    # your config; git-ignored
+cp wrangler.example.jsonc wrangler.jsonc    # your config; git-ignored (an older copy: add
+                                            # "placement": { "mode": "smart" }, see docs/store-core.md)
 npm run cf-typegen                          # generates worker-configuration.d.ts
 
 # 1. Create the database and KV namespace, then paste their ids into wrangler.jsonc

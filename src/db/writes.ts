@@ -209,7 +209,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
           .prepare(
             `UPDATE ${t.notes} SET ${sets.join(", ")}, updated_at = ?3
              FROM json_each(?1) AS j
-             WHERE ${t.notes}.id = json_extract(j.value, '$.id') AND ${t.notes}.user_id = ?2`,
+             WHERE ${t.notes}.id = json_extract(j.value, '$.id') AND +${t.notes}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u, this.now),
       );
@@ -289,7 +289,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
             `UPDATE ${t.cards} SET ${cols.map((k) => `${k} = json_extract(j.value, '$.${k}')`).join(", ")},
                initial_state = json_remove(j.value, '$.id')
              FROM json_each(?1) AS j
-             WHERE ${t.cards}.id = json_extract(j.value, '$.id') AND ${t.cards}.user_id = ?2`,
+             WHERE ${t.cards}.id = json_extract(j.value, '$.id') AND +${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
       );
@@ -299,7 +299,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
         db
           .prepare(
             `UPDATE ${t.cards} SET suspended = json_extract(j.value, '$[1]') FROM json_each(?1) AS j
-             WHERE ${t.cards}.id = json_extract(j.value, '$[0]') AND ${t.cards}.user_id = ?2`,
+             WHERE ${t.cards}.id = json_extract(j.value, '$[0]') AND +${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
       );
@@ -335,7 +335,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
           .prepare(
             `UPDATE ${t.cards} SET ${cols.map((k) => `${k} = json_extract(j.value, '$.${k}')`).join(", ")}
              FROM json_each(?1) AS j
-             WHERE ${t.cards}.id = json_extract(j.value, '$.id') AND ${t.cards}.user_id = ?2`,
+             WHERE ${t.cards}.id = json_extract(j.value, '$.id') AND +${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
       );
@@ -345,7 +345,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
         db
           .prepare(
             `UPDATE ${t.pendingAnswers} SET graded_at = ?3, review_id = json_extract(j.value, '$[1]') FROM json_each(?1) AS j
-             WHERE ${t.pendingAnswers}.id = json_extract(j.value, '$[0]') AND ${t.pendingAnswers}.user_id = ?2 AND ${t.pendingAnswers}.graded_at IS NULL`,
+             WHERE ${t.pendingAnswers}.id = json_extract(j.value, '$[0]') AND +${t.pendingAnswers}.user_id = ?2 AND +${t.pendingAnswers}.graded_at IS NULL`,
           )
           .bind(JSON.stringify(c), u, this.now),
       );

@@ -289,11 +289,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   // ---------- settings ----------
 
   async getSettings(): Promise<Settings & NewCardSettings> {
-    const all = await this.userSettings();
+    return this.settingsFrom(await this.userSettings());
+  }
+
+  private settingsFrom(all: Record<string, unknown>): Settings & NewCardSettings {
     const d = all.furigana_known_days;
     return {
       furigana_known_days: typeof d === "number" ? d : DEFAULT_SETTINGS.furigana_known_days,
-      ...(await this.getNewCardSettings(all)),
+      ...this.newCardSettingsFrom(all),
     };
   }
 
@@ -476,23 +479,38 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
    * several such notes, those whose kana starts with the reading), else a word whose kanji is
    * the span's base.
    */
-  private async furiganaRenderer(texts: Iterable<string | null | undefined>) {
+  private async furiganaRenderer(texts: Iterable<string | null | undefined>, settings?: Record<string, unknown>) {
+    const q = this.furiganaQuery(texts, settings ?? (await this.userSettings()));
+    return q.finish(q.stmt ? await q.stmt.all() : undefined);
+  }
+
+  /**
+   * furiganaRenderer as a statement for a caller's batch (null when no text has markup) and the
+   * renderer built from its result. `settings`: the user_settings object (furigana_known_days).
+   */
+  private furiganaQuery(texts: Iterable<string | null | undefined>, settings: Record<string, unknown>) {
     const keys = new Set<string>();
     for (const t of texts)
       if (t && hasMarkup(t)) for (const x of parseMarkup(t)) if ("base" in x) keys.add(x.word ?? x.base);
+    // COALESCE(n.kanji, '') matches the notes_word_unique expression, so the lookup is by index per key.
+    const stmt = keys.size
+      ? this.db
+          .prepare(
+            `SELECT n.kanji, n.kana, MAX(CASE WHEN c.state = 2 AND c.stability >= ?1 THEN 1 ELSE 0 END) AS known
+             FROM (SELECT DISTINCT value FROM json_each(?3) WHERE value != '') j
+             CROSS JOIN notes n ON n.user_id = ?2 AND COALESCE(n.kanji, '') = j.value AND n.type = 'word'
+             LEFT JOIN cards c ON c.note_id = n.id AND c.direction = 'kanji>kana'
+             GROUP BY n.id`,
+          )
+          .bind(this.settingsFrom(settings).furigana_known_days, this.userId, JSON.stringify([...keys]))
+      : null;
+    return { stmt, finish: (r: D1Result | undefined) => this.furiganaFrom(r) };
+  }
+
+  private furiganaFrom(r: D1Result | undefined) {
     const notes = new Map<string, { kana: string | null; known: number }[]>();
-    if (keys.size) {
-      const settings = await this.getSettings();
-      const { results } = await this.db
-        .prepare(
-          `SELECT n.kanji, n.kana, MAX(CASE WHEN c.state = 2 AND c.stability >= ? THEN 1 ELSE 0 END) AS known
-           FROM notes n LEFT JOIN cards c ON c.note_id = n.id AND c.direction = 'kanji>kana'
-           WHERE n.user_id = ? AND n.type = 'word' AND n.kanji IN (SELECT value FROM json_each(?)) GROUP BY n.id`,
-        )
-        .bind(settings.furigana_known_days, this.userId, JSON.stringify([...keys]))
-        .all<{ kanji: string; kana: string | null; known: number }>();
-      for (const r of results) notes.set(r.kanji, [...(notes.get(r.kanji) ?? []), r]);
-    }
+    for (const row of (r?.results ?? []) as { kanji: string; kana: string | null; known: number }[])
+      notes.set(row.kanji, [...(notes.get(row.kanji) ?? []), row]);
     const known = (base: string, x: Span) => {
       const list = notes.get(x.word ?? base) ?? [];
       const reading = x.reading;
@@ -1590,11 +1608,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     tz?: string;
     /** Precomputed budget (session_start). */
     new_today?: NewToday;
+    /** Web UI: also return `pending` (answers waiting for grading, in `deck`) and `unseen` (feedback). */
+    inbox_counts?: boolean;
   }) {
     const now = this.clock();
     const mode = opts.ask_mode ?? "grouped";
-    const budget = opts.new_today ?? (await this.newToday(now, this.tz(opts.tz)));
-    const due = await this.dueRows<{
+    const { settings, budget, due, unknownDecks, inbox } = await this.loadDue<{
       kanji: string | null;
       kana: string | null;
       meaning: string | null;
@@ -1602,7 +1621,6 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       back: string | null;
     }>(opts, now);
     const { ahead, results } = due;
-    const unknownDecks = await this.unknownDecks(opts.decks);
     const picked = this.pickDueNotes(
       results,
       { limit: opts.limit ?? 20, new_limit: opts.new_limit, include_new: opts.include_new },
@@ -1662,18 +1680,23 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         prompts: opts.all_prompts ? prompts : prompts.filter((p) => p.show === prompts[0]!.show),
       });
     }
-    // Furigana: display text + ruby spans for every marked-up field.
-    const render = await this.furiganaRenderer(
+    // Furigana: display text + ruby spans for every marked-up field; and teacher feedback from the
+    // latest review of each asked card (show after the answer). One batch for both.
+    const fq = this.furiganaQuery(
       items.flatMap((i) => [
         ...Object.values(i.faces),
         i.after_answer.trap,
         i.after_answer.notes,
         i.after_answer.example,
       ]),
+      settings,
     );
-    // Teacher feedback from the latest review of each asked card (show after the answer).
     const askedIds = items.flatMap((i) => i.prompts.flatMap((p) => p.ask.map((a) => a.card_id)));
-    const fb = await this.latestFeedback(askedIds);
+    const lq = this.latestFeedbackQuery(askedIds);
+    const stmts = [fq.stmt, lq.stmt].filter((s) => s != null);
+    const rs = stmts.length ? await this.db.batch(stmts) : [];
+    const render = fq.finish(fq.stmt ? rs[0] : undefined);
+    const fb = lq.finish(lq.stmt ? rs[fq.stmt ? 1 : 0] : undefined);
     for (const it of items) {
       const r = render({
         ...it.faces,
@@ -1700,6 +1723,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       returned_cards: returnedCards,
       ...counts,
       new_today: this.newTodayView(budget),
+      ...(inbox ?? {}),
       notes_returned: items.length,
       items,
     };
@@ -1714,43 +1738,35 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /** Answers waiting for grading, oldest first, with everything needed to grade them. */
   async pendingGrading(opts: { deck?: string; limit?: number } = {}) {
-    const where = ["p.user_id = ?", "p.graded_at IS NULL"];
-    const vals: unknown[] = [this.userId];
-    if (opts.deck) {
-      where.push("d.name = ?");
-      vals.push(opts.deck);
-    }
-    const sql = `FROM pending_answers p JOIN cards c ON c.id = p.card_id JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = n.deck_id
-                 WHERE ${where.join(" AND ")}`;
-    const [{ results }, total] = await Promise.all([
+    const { sql, vals } = this.pendingScope(opts.deck);
+    const [list, total, settings] = await this.db.batch([
       this.db
         .prepare(
           `SELECT p.id AS pending_id, p.card_id, p.answer, p.answered_at, p.source, c.direction, c.state, n.id AS note_id, n.type,
                   n.kanji, n.kana, n.meaning, n.front, n.back, n.notes, n.trap, n.extra, d.name AS deck_name
            ${sql} ORDER BY p.answered_at LIMIT ?`,
         )
-        .bind(...vals, Math.min(opts.limit ?? 50, 200))
-        .all<
-          NoteRow & {
-            pending_id: string;
-            card_id: string;
-            answer: string | null;
-            answered_at: number;
-            source: string;
-            direction: Direction;
-            state: number;
-            note_id: string;
-            deck_name: string;
-          }
-        >(),
-      this.db
-        .prepare(`SELECT COUNT(*) AS n ${sql}`)
-        .bind(...vals)
-        .first<{ n: number }>(),
+        .bind(...vals, Math.min(opts.limit ?? 50, 200)),
+      this.db.prepare(`SELECT COUNT(*) AS n ${sql}`).bind(...vals),
+      this.settingsStatement(),
     ]);
-    const render = await this.furiganaRenderer(results.flatMap((r) => [r.front, r.back, r.notes, r.trap]));
+    const results = (list?.results ?? []) as (NoteRow & {
+      pending_id: string;
+      card_id: string;
+      answer: string | null;
+      answered_at: number;
+      source: string;
+      direction: Direction;
+      state: number;
+      note_id: string;
+      deck_name: string;
+    })[];
+    const render = await this.furiganaRenderer(
+      results.flatMap((r) => [r.front, r.back, r.notes, r.trap]),
+      this.parseSettings(settings),
+    );
     return {
-      pending: total?.n ?? 0,
+      pending: (total?.results[0] as { n?: number } | undefined)?.n ?? 0,
       items: results.map((r) => {
         const extra = parseJson<Record<string, unknown> | null>(r.extra, null);
         const [show, ask] = splitDirection(r.direction);
@@ -1783,40 +1799,37 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /** Teacher feedback on recent reviews (for the learner's inbox in the UI). */
   async feedbackInbox(opts: { unseen_only?: boolean; limit?: number } = {}) {
-    const { results } = await this.db
-      .prepare(
-        `SELECT r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at,
+    const [list, unseenRow] = await this.db.batch([
+      this.db
+        .prepare(
+          `SELECT r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at,
                 n.id AS note_id, n.type, n.kanji, n.kana, n.meaning, n.front, n.back
          FROM review_log r JOIN cards c ON c.id = r.card_id JOIN notes n ON n.id = c.note_id
          WHERE r.user_id = ? AND r.feedback IS NOT NULL ${opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : ""}
          ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
-      )
-      .bind(this.userId, Math.min(opts.limit ?? 30, 100))
-      .all<{
-        review_id: string;
-        card_id: string;
-        direction: Direction;
-        rating: number;
-        answer: string | null;
-        feedback: string;
-        reviewed_at: number;
-        feedback_seen_at: number | null;
-        note_id: string;
-        type: NoteType;
-        kanji: string | null;
-        kana: string | null;
-        meaning: string | null;
-        front: string | null;
-        back: string | null;
-      }>();
-    const unseen = await this.db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM review_log WHERE user_id = ? AND feedback IS NOT NULL AND feedback_seen_at IS NULL`,
-      )
-      .bind(this.userId)
-      .first<{ n: number }>();
+        )
+        .bind(this.userId, Math.min(opts.limit ?? 30, 100)),
+      this.unseenFeedbackStatement(),
+    ]);
+    const results = (list?.results ?? []) as {
+      review_id: string;
+      card_id: string;
+      direction: Direction;
+      rating: number;
+      answer: string | null;
+      feedback: string;
+      reviewed_at: number;
+      feedback_seen_at: number | null;
+      note_id: string;
+      type: NoteType;
+      kanji: string | null;
+      kana: string | null;
+      meaning: string | null;
+      front: string | null;
+      back: string | null;
+    }[];
     return {
-      unseen: unseen?.n ?? 0,
+      unseen: (unseenRow?.results[0] as { n?: number } | undefined)?.n ?? 0,
       items: results.map((r) => ({
         review_id: r.review_id,
         card_id: r.card_id,

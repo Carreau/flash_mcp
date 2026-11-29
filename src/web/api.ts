@@ -47,8 +47,9 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
   if (!Array.isArray(answers) || answers.length > 50) throw new UserError("answers must be a list of at most 50");
   const { results } = await env.DB.prepare(
     `SELECT c.id AS card_id, c.direction, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.extra
-     FROM cards c JOIN notes n ON n.id = c.note_id
-     WHERE c.user_id = ? AND c.id IN (SELECT value FROM json_each(?))`,
+     FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN cards c ON c.id = j.value
+     JOIN notes n ON n.id = c.note_id
+     WHERE c.user_id = ?1`,
   )
     .bind(userId, JSON.stringify(answers.map((a) => a.card_id)))
     .all<{
@@ -186,29 +187,29 @@ interface Api {
 }
 
 /**
- * Notes, due reviews and available new cards per language (the home page). The counts come
- * from each store's getDue, so they match the review screen (held-back siblings excluded).
+ * Notes, due reviews and available new cards per language (the home page), in one batch. The
+ * counts are get_due's due_review_cards / new_cards_available (dueSummaryQuery), so they match
+ * the review screen (held-back siblings excluded, new cards within today's budget).
  */
 async function languageCounts(env: Env, userId: string) {
-  const rows = await env.DB.batch(
-    UI_LANGUAGES.map((l) =>
+  const stores = UI_LANGUAGES.map((l) =>
+    l === "ja" ? new Store(env.DB, userId) : l === "de" ? new StoreDe(env.DB, userId) : new StoreEn(env.DB, userId),
+  );
+  const summaries = stores.map((s) => s.dueSummaryQuery());
+  const rs = await env.DB.batch([
+    ...UI_LANGUAGES.map((l) =>
       env.DB.prepare(`SELECT COUNT(*) AS n FROM ${TABLES[l].notes} WHERE user_id = ?`).bind(userId),
     ),
-  );
-  return Promise.all(
-    UI_LANGUAGES.map(async (language, i) => {
-      const notes = (rows[i]?.results[0] as { n?: number } | undefined)?.n ?? 0;
-      if (!notes) return { language, notes, due_reviews: 0, new_cards: 0 };
-      const store =
-        language === "ja"
-          ? new Store(env.DB, userId)
-          : language === "de"
-            ? new StoreDe(env.DB, userId)
-            : new StoreEn(env.DB, userId);
-      const due = await store.getDue({ limit: 1 });
-      return { language, notes, due_reviews: due.due_review_cards, new_cards: due.new_cards_available };
-    }),
-  );
+    ...summaries.flatMap((s) => s.stmts),
+  ]);
+  let i = UI_LANGUAGES.length;
+  return UI_LANGUAGES.map((language, k) => {
+    const notes = (rs[k]?.results[0] as { n?: number } | undefined)?.n ?? 0;
+    const s = summaries[k]!;
+    const counts = s.finish(rs.slice(i, (i += s.stmts.length)));
+    if (!notes) return { language, notes, due_reviews: 0, new_cards: 0 };
+    return { language, notes, ...counts };
+  });
 }
 
 /** Routes shared by every language; null when the path isn't one of them. */
@@ -231,12 +232,16 @@ async function shared(api: Api, store: Store | StoreDe | StoreEn, lang: UiLang):
     return json(await store.rate(b.reviews.map((r) => ({ ...r, source: "ui" as const }))));
   }
   if (m === "POST" && path === "/grade-later") {
-    const b = await body<{ answers: { card_id: string; answer?: string }[] }>(request);
+    const b = await body<{ answers: { card_id: string; answer?: string; review_id?: string }[] }>(request);
     if (!Array.isArray(b.answers)) throw new UserError("answers must be a list");
-    // Time is the server's: the learner answers now.
+    // Time is the server's: the learner answers now. review_id: client UUID, retries are duplicates.
     return json(
       await store.gradeLater(
-        b.answers.map((a) => ({ card_id: String(a.card_id), answer: a.answer == null ? null : String(a.answer) })),
+        b.answers.map((a) => ({
+          card_id: String(a.card_id),
+          answer: a.answer == null ? null : String(a.answer),
+          review_id: a.review_id,
+        })),
       ),
     );
   }
@@ -344,6 +349,8 @@ async function handleWord(api: Api, lang: "de" | "en", store: StoreDe | StoreEn)
         ask_mode: mode,
         include_not_due: bool(q.get("include_not_due")),
         tz: str(q.get("tz")),
+        // pending (in this deck) and unseen feedback, so the UI needs no extra requests.
+        inbox_counts: true,
       }),
     );
   }
@@ -390,6 +397,8 @@ async function handleJa(api: Api): Promise<Response> {
         // Practice ahead of schedule (cards not due yet).
         include_not_due: bool(q.get("include_not_due")),
         tz: str(q.get("tz")),
+        // pending (in this deck) and unseen feedback, so the UI needs no extra requests.
+        inbox_counts: true,
       } as Parameters<Store["getDue"]>[0]),
     );
   }
