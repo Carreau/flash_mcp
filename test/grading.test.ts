@@ -225,3 +225,19 @@ describe("grading", () => {
     });
   });
 });
+
+describe("parenthesised words are optional in meanings", () => {
+  const kaburu = { type: "word" as const, kanji: "被ります", kana: "かぶります", meaning: "to wear (a hat)" };
+  const acc = acceptedAnswers(kaburu, "meaning", "kana");
+
+  it("accepts the answer with or without the words in parentheses", () => {
+    expect(checkAnswer("meaning", "wear a hat", acc).correct).toBe(true);
+    expect(checkAnswer("meaning", "wear", acc).correct).toBe(true);
+    expect(checkAnswer("meaning", "wear (a hat)", acc).correct).toBe(true);
+  });
+
+  it("never turns a Japanese note in parentheses into an answer", () => {
+    const a = acceptedAnswers({ type: "word" as const, kana: "ぼうし", meaning: "hat (帽子)" }, "meaning", "kana");
+    expect(a.some((x) => x.includes("帽子") && !x.includes("("))).toBe(false);
+  });
+});

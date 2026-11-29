@@ -80,3 +80,20 @@ describe("basic note directions", () => {
     expect(await dirs("cards", s!.note_id)).toEqual(["back>front", "front>back"]);
   });
 });
+
+describe("words in parentheses are optional when checking meanings", () => {
+  it("en: 'porter un chapeau' and 'porter' both match 'porter (un chapeau)'; expected is unchanged", async () => {
+    const [w] = await en.addWords("Vocab", [{ word: "wear", pos: "verb", meaning: "porter (un chapeau)" }]);
+    const note: any = await en.getNote(w!.note_id!);
+    const card = note.cards.find((c: any) => c.direction === "en>meaning").card_id;
+    const [full, short, wrong] = await en.checkAnswers([
+      { card_id: card, answer: "porter un chapeau" },
+      { card_id: card, answer: "porter" },
+      { card_id: card, answer: "un chapeau" },
+    ]);
+    expect(full).toMatchObject({ correct: true });
+    expect(short).toMatchObject({ correct: true });
+    expect(wrong).toMatchObject({ correct: false });
+    expect(full!.expected).not.toContain("porter un chapeau");
+  });
+});

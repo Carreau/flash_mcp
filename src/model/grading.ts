@@ -3,6 +3,7 @@
 // actual reading. Keyboard slips count as correct but carry a `warning`.
 
 import { parseMarkup, toHiragana } from "./furigana";
+import { unwrapParens } from "./parens";
 import { isRomaji, kanaToRomaji, romajiToHiragana } from "./romaji";
 
 const PUNCT = /[\s、。・，．,.!?！？「」『』()（）［］[\]"'“”‘’…〜~]/g;
@@ -25,10 +26,14 @@ function normalizeMeaning(s: string): string {
 function meaningAlternatives(accept: string[]): string[] {
   const out = new Set<string>();
   for (const a of accept) {
-    out.add(normalizeMeaning(a));
-    for (const part of stripParens(a).split(/[,;/]|\bor\b/)) {
-      const n = normalizeMeaning(part);
-      if (n) out.add(n);
+    // Words in parentheses are optional: "wear (a hat)" also accepts "wear a hat".
+    for (const v of [a, unwrapParens(a)]) {
+      if (!v) continue;
+      out.add(normalizeMeaning(v));
+      for (const part of stripParens(v).split(/[,;/]|\bor\b/)) {
+        const n = normalizeMeaning(part);
+        if (n) out.add(n);
+      }
     }
   }
   out.delete("");

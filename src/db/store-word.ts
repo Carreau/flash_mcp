@@ -38,6 +38,7 @@ import {
   basicDirections,
   newBasicDirections,
 } from "./core";
+import { unwrapParens } from "../model/parens";
 import type { LanguageSchema } from "./schema";
 import type { BaseNoteFieldUpdate, BaseNoteInsert, Writes as CoreWrites } from "./writes";
 
@@ -1564,7 +1565,10 @@ export class WordStore<
         };
       }
       const parts = face === this.lang.targetFace ? this.lang.parts(r, extra) : [];
-      const v = this.lang.check(face, given, expected, parts);
+      // Words in parentheses are optional: "wear (a hat)" also accepts "wear a hat". Only for
+      // checking; `expected` (what the learner is shown) stays as it was.
+      const checkList = face === "meaning" ? [...expected, ...optionalParenMeanings(r.meaning, extra)] : expected;
+      const v = this.lang.check(face, given, checkList, parts);
       return {
         card_id,
         face,
@@ -2396,4 +2400,18 @@ export class WordStore<
       add_basic: basicsOut.map(({ planned: _, ...o }) => o),
     };
   }
+}
+
+/** Meanings with their parentheses unwrapped ("wear (a hat)" → "wear a hat"), whole and split on , ; / */
+function optionalParenMeanings(meaning: string | null, extra: Rec | null): string[] {
+  const alts = Array.isArray(extra?.alt_meanings) ? extra.alt_meanings : [];
+  const out = new Set<string>();
+  for (const m of [meaning, ...alts]) {
+    if (typeof m !== "string") continue;
+    const u = unwrapParens(m);
+    if (!u) continue;
+    out.add(u);
+    for (const p of u.split(/[,;/、；]/)) if (p.trim()) out.add(p.trim());
+  }
+  return [...out];
 }
