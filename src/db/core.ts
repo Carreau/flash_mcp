@@ -9,7 +9,7 @@ import {
   importedState,
   replay,
 } from "../model/scheduler";
-import { isValidTz, parseTime } from "../model/time";
+import { formatLocal, isValidTz, parseTime } from "../model/time";
 import type { LanguageSchema, LanguageTables } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
 
@@ -43,6 +43,40 @@ export interface CoreCardRow<D extends string = string> extends SchedState {
   created_at: number;
   /** JSON SchedState imported from another tool; replays start from it. */
   initial_state?: string | null;
+}
+
+/** Sort orders of the cards browser (browseNotes). */
+export const BROWSE_SORTS = ["due", "last_reviewed", "weakest", "strongest", "lapses", "added", "alpha"] as const;
+type BrowseSort = (typeof BROWSE_SORTS)[number];
+export const BROWSE_STATES = ["new", "learning", "review", "suspended"] as const;
+export const BROWSE_DUE = ["now", "today", "overdue"] as const;
+
+/** Filters, sort and page of the cards browser. */
+export interface BrowseOptions {
+  query?: string;
+  deck?: string;
+  type?: "word" | "basic";
+  /** Notes with these tags; tag_mode "all" (every tag) or "any" (default: at least one). */
+  tags?: string[];
+  tag_mode?: "any" | "all";
+  /** Only notes without any tag (ignores tags). */
+  untagged?: boolean;
+  /** Notes with at least one card in this state (learning includes relearning; the first three count active cards only). */
+  state?: (typeof BROWSE_STATES)[number];
+  /** now: a started card is due; today: due before local midnight; overdue: was due before today (local). */
+  due?: (typeof BROWSE_DUE)[number];
+  /** Notes with an active, started card whose stability is below this many days. */
+  weak_below_days?: number;
+  sort?: BrowseSort;
+  limit?: number;
+  offset?: number;
+  tz?: string;
+}
+
+/** A WHERE fragment with its positional bindings. */
+export interface SqlPart {
+  sql: string;
+  vals: unknown[];
 }
 
 export interface DeckInfo<D extends string = string> {
@@ -418,6 +452,96 @@ export class StoreCore<
       .bind(this.userId)
       .all<{ tag: string; notes: number }>();
     return results;
+  }
+
+  /**
+   * Cards browser: ids of the notes matching the filters, in the asked order, one page, and
+   * the total match count. Note-level keys come from the note's active cards (suspended ones
+   * only count for state "suspended" and lapses): next due = earliest due of a started card,
+   * stability = the weakest started card. Notes without such a card sort last.
+   * `search` is the language's text-search condition on n; `alpha` its sort key on n.
+   */
+  protected async browseIds(opts: BrowseOptions, search: SqlPart | null, alpha: string) {
+    const t = this.t;
+    const now = this.clock();
+    const where = ["n.user_id = ?"];
+    const vals: unknown[] = [this.userId];
+    const add = (sql: string, ...v: unknown[]) => {
+      where.push(sql);
+      vals.push(...v);
+    };
+    if (search) add(search.sql, ...search.vals);
+    if (opts.deck) add("d.name = ?", opts.deck);
+    if (opts.type) add("n.type = ?", opts.type);
+    if (opts.untagged) add(`NOT EXISTS (SELECT 1 FROM ${t.noteTags} g WHERE g.note_id = n.id)`);
+    else if (opts.tags?.length) {
+      const tags = [...new Set(opts.tags)];
+      if (opts.tag_mode === "all")
+        add(
+          `(SELECT COUNT(*) FROM ${t.noteTags} g WHERE g.note_id = n.id AND g.tag IN (SELECT value FROM json_each(?))) = ?`,
+          JSON.stringify(tags),
+          tags.length,
+        );
+      else
+        add(
+          `EXISTS (SELECT 1 FROM ${t.noteTags} g WHERE g.note_id = n.id AND g.tag IN (SELECT value FROM json_each(?)))`,
+          JSON.stringify(tags),
+        );
+    }
+    if (opts.state === "new") add("a.n_new > 0");
+    else if (opts.state === "learning") add("a.n_learning > 0");
+    else if (opts.state === "review") add("a.n_review > 0");
+    else if (opts.state === "suspended") add("a.n_susp > 0");
+    if (opts.due) {
+      const tz = this.tz(opts.tz);
+      const today = formatLocal(now, tz).slice(0, 10);
+      const [y, m, d] = today.split("-").map(Number) as [number, number, number];
+      const tomorrow = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+      if (opts.due === "now") add("a.next_due <= ?", now);
+      else if (opts.due === "today") add("a.next_due < ?", parseTime(tomorrow, tz));
+      else add("a.next_due < ?", parseTime(today, tz));
+    }
+    if (opts.weak_below_days != null && opts.weak_below_days > 0) add("a.min_stab < ?", opts.weak_below_days);
+
+    // NULL keys (no started card) last whatever the direction; n.id keeps pages stable.
+    const order: Record<BrowseSort, string> = {
+      due: "a.next_due IS NULL, a.next_due, n.created_at DESC",
+      last_reviewed: "a.last_review IS NULL, a.last_review DESC",
+      weakest: "a.min_stab IS NULL, a.min_stab, a.next_due",
+      strongest: "a.min_stab IS NULL, a.min_stab DESC",
+      lapses: "COALESCE(a.lapses, 0) DESC, a.min_stab IS NULL, a.min_stab",
+      added: "n.created_at DESC",
+      alpha: `${alpha} COLLATE NOCASE, n.created_at`,
+    };
+    const sort = opts.sort && order[opts.sort] ? opts.sort : "due";
+    const from = `WITH a AS (
+        SELECT c.note_id,
+               MIN(CASE WHEN c.suspended = 0 AND c.state != 0 THEN c.due END) AS next_due,
+               MIN(CASE WHEN c.suspended = 0 AND c.state != 0 THEN c.stability END) AS min_stab,
+               MAX(c.last_review) AS last_review,
+               SUM(c.lapses) AS lapses,
+               SUM(c.suspended = 0 AND c.state = 0) AS n_new,
+               SUM(c.suspended = 0 AND c.state IN (1, 3)) AS n_learning,
+               SUM(c.suspended = 0 AND c.state = 2) AS n_review,
+               SUM(c.suspended = 1) AS n_susp
+        FROM ${t.cards} c WHERE c.user_id = ? GROUP BY c.note_id)
+      SELECT %COLS% FROM ${t.notes} n JOIN ${t.decks} d ON d.id = n.deck_id LEFT JOIN a ON a.note_id = n.id
+      WHERE ${where.join(" AND ")}`;
+    const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 50) || 50, 100));
+    const offset = Math.max(0, Math.floor(opts.offset ?? 0) || 0);
+    const [page, count] = await this.db.batch<{ id: string } | { n: number }>([
+      this.db
+        .prepare(`${from.replace("%COLS%", "n.id")} ORDER BY ${order[sort]}, n.id LIMIT ? OFFSET ?`)
+        .bind(this.userId, ...vals, limit, offset),
+      this.db.prepare(from.replace("%COLS%", "COUNT(*) AS n")).bind(this.userId, ...vals),
+    ]);
+    return {
+      ids: (page!.results as { id: string }[]).map((r) => r.id),
+      total: (count!.results[0] as { n: number } | undefined)?.n ?? 0,
+      sort,
+      limit,
+      offset,
+    };
   }
 
   async listDecks() {

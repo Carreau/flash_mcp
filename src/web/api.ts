@@ -1,3 +1,4 @@
+import { type BrowseOptions, BROWSE_DUE, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
 import { type LanguageTables, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA } from "../db/schema";
 import { Store, UserError } from "../db/store";
 import { StoreDe } from "../db/store-de";
@@ -249,6 +250,7 @@ async function shared(api: Api, store: Store | StoreDe | StoreEn, lang: UiLang):
   }
   if (m === "GET" && path === "/stats")
     return json(await store.stats({ deck: str(q.get("deck")), days: num(q.get("days")) }));
+  if (m === "GET" && path === "/browse") return json(await store.browseNotes(browseOptions(q)));
   if (m === "GET" && path === "/notes") {
     const type = str(q.get("type"));
     return json(
@@ -263,6 +265,38 @@ async function shared(api: Api, store: Store | StoreDe | StoreEn, lang: UiLang):
     );
   }
   return null;
+}
+
+/** One of `allowed`, else undefined (unknown values are ignored like a missing parameter). */
+const oneOf = <T extends string>(v: string | null, allowed: readonly T[]) =>
+  allowed.includes(v as T) ? (v as T) : undefined;
+
+/**
+ * Query of GET /browse (the cards browser): query, deck, type, tag (repeatable), tag_mode
+ * (any|all), untagged, state, due, weak (days), sort, limit, offset, tz.
+ */
+function browseOptions(q: URLSearchParams): BrowseOptions {
+  const type = q.get("type");
+  const tags = q
+    .getAll("tag")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tags.length > 50) throw new UserError("At most 50 tags");
+  return {
+    query: str(q.get("query")),
+    deck: str(q.get("deck")),
+    type: type === "word" || type === "basic" ? type : undefined,
+    tags,
+    tag_mode: q.get("tag_mode") === "all" ? "all" : "any",
+    untagged: bool(q.get("untagged")),
+    state: oneOf(q.get("state"), BROWSE_STATES),
+    due: oneOf(q.get("due"), BROWSE_DUE),
+    weak_below_days: num(q.get("weak")),
+    sort: oneOf(q.get("sort"), BROWSE_SORTS),
+    limit: num(q.get("limit")),
+    offset: num(q.get("offset")),
+    tz: str(q.get("tz")),
+  };
 }
 
 const pickFields = (b: Record<string, unknown>, allowed: readonly string[]) =>

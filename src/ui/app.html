@@ -254,14 +254,97 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .row .line.col > div { overflow: hidden; text-overflow: ellipsis; }
 .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.chip, .tag { font-size: .75rem; padding: 2px 8px; border-radius: 99px; border: 1px solid transparent; white-space: nowrap; }
-.tag { background: var(--soft); color: var(--muted); }
-.chip.st-new { background: var(--new-bg); color: var(--accent); }
-.chip.st-learning, .chip.st-relearning { background: var(--warn-bg); color: var(--warn); }
-.chip.st-review { background: var(--ok-bg); color: var(--ok); }
-.chip.susp { background: var(--soft); color: var(--muted); text-decoration: line-through; }
-.chip.due { border-color: currentColor; font-weight: 700; }
+.tag { font-size: .75rem; padding: 2px 8px; border-radius: 99px; white-space: nowrap; background: var(--soft); color: var(--muted); }
 .more { margin: 14px auto; display: block; }
+/* Cards browser: sort + filters bar, filter sheet, active filters. */
+.cb-bar { display: flex; gap: 8px; margin-bottom: 8px; }
+.cb-bar select { flex: 1 1 auto; min-width: 0; }
+.fbtn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; }
+.fbtn.on { background: var(--new-bg); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.fcount { min-width: 1.4em; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-size: .78rem; text-align: center; font-variant-numeric: tabular-nums; }
+.sheet { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px var(--pad) 12px; margin-bottom: 10px; }
+.sheet h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 12px 0 6px; display: flex; align-items: center; gap: 8px; }
+.sheet h3 .push { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.sheet h3 .pill { min-height: 32px; font-size: .78rem; padding: 2px 10px; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill { min-height: 40px; padding: 4px 12px; border-radius: 99px; font-size: .88rem; }
+.pill[aria-pressed="true"] { background: var(--new-bg); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.pill[aria-pressed="true"]::before { content: "✓ "; }
+.pill .n { color: var(--muted); font-size: .78rem; margin-left: 6px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.taglist { max-height: 38vh; overflow-y: auto; padding: 2px; }
+.tagfind { width: 100%; margin-bottom: 8px; }
+.pills.mode { margin-top: 8px; }
+.selrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.selrow select { flex: 1 1 140px; }
+.sheet-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+.active-f { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; }
+.active-f button { min-height: 34px; padding: 2px 10px; border-radius: 99px; font-size: .8rem; background: var(--new-bg); color: var(--accent); border-color: transparent; }
+.active-f button::after { content: " ×"; font-weight: 700; }
+.active-f button.clear { background: none; color: var(--muted); }
+.active-f button.clear::after { content: ""; }
+.cb-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 2px 6px; min-height: 32px; }
+.cb-status .link { padding: 4px 0; min-height: 32px; }
+/* Note row: header (word + earliest due), then one stability line per direction. */
+.rowhead { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.rowhead .line { flex: 1; min-width: 0; }
+.ndue { flex: none; font-size: .8rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ndue.over, .when.over { color: var(--bad); font-weight: 600; }
+.ndue.due, .when.due { color: var(--fg); font-weight: 600; }
+.ndue.isnew { color: var(--accent); }
+.dlines { display: grid; grid-template-columns: 3.3em minmax(40px, 1fr) 3.6em 6.4em; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: .78rem; }
+.dl-dir { white-space: nowrap; font-weight: 600; }
+.dface { color: var(--fc); }
+.stab { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+.when { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.row .chips { margin-top: 6px; }
+/* Stability meter: log scale 1 d … 1 y, ticks at 1 w, 1 mo, 3 mo. */
+.meter { --mc: var(--ok); position: relative; display: block; height: 8px; border-radius: 99px; background: var(--soft); overflow: hidden; min-width: 0; }
+.meter.big { height: 12px; }
+.meter > i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--w, 0); background: var(--mc); opacity: var(--r, 1); border-radius: 99px; }
+.meter::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent calc(33.0% - 1px), var(--card) calc(33.0% - 1px), var(--card) 33.0%, transparent 33.0%,
+    transparent calc(57.7% - 1px), var(--card) calc(57.7% - 1px), var(--card) 57.7%, transparent 57.7%,
+    transparent calc(76.3% - 1px), var(--card) calc(76.3% - 1px), var(--card) 76.3%, transparent 76.3%); }
+.meter.st-review { --mc: var(--ok); }
+.meter.st-learning { --mc: var(--warn); }
+.meter.st-new { background: repeating-linear-gradient(90deg, var(--new-bg) 0 6px, transparent 6px 10px); }
+.meter.st-suspended { --mc: var(--muted); opacity: .55; }
+.meter.st-suspended > i { background: repeating-linear-gradient(135deg, var(--muted) 0 3px, transparent 3px 6px); }
+/* Legend */
+.legend { margin: 10px 2px 0; font-size: .85rem; color: var(--muted); }
+.legend summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
+.lg-body p { margin: 4px 0 8px; }
+.lg-row { display: grid; grid-template-columns: minmax(80px, 160px) minmax(0, 1fr); gap: 10px; align-items: center; margin: 6px 0; }
+.lg-meter { display: block; position: relative; padding-bottom: 16px; }
+.lg-scale span { position: absolute; top: 12px; transform: translateX(-50%); font-size: .68rem; white-space: nowrap; }
+.lg-scale span:first-child { transform: none; }
+.lg-scale span:last-child { transform: translateX(-100%); }
+/* Detail: one panel per direction. */
+.dt-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 2px 0; overflow-wrap: anywhere; }
+.dt-title .k { font-size: 1.8rem; font-weight: 600; }
+.dcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.dcard { padding: 12px 14px; }
+.dc-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.dc-head .dl-dir { font-size: 1rem; }
+.dc-head .trunc { flex: 1; min-width: 0; }
+.stchip { font-size: .72rem; padding: 1px 8px; border-radius: 99px; white-space: nowrap; margin-left: auto; }
+.stchip.st-new { background: var(--new-bg); color: var(--accent); }
+.stchip.st-learning { background: var(--warn-bg); color: var(--warn); }
+.stchip.st-review { background: var(--ok-bg); color: var(--ok); }
+.stchip.st-suspended { background: var(--soft); color: var(--muted); }
+.dc-meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; margin: 10px 0 4px; }
+.dc-stab { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dc-stab small { font-weight: 400; color: var(--muted); }
+.dc-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 8px 0 0; font-size: .85rem; }
+.dc-kv dt { color: var(--muted); }
+.dc-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.hstrip { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 10px; }
+.hs { width: 18px; height: 18px; border-radius: 4px; font-size: .62rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.hs.r-again { background: var(--bad-bg); color: var(--bad); }
+.hs.r-hard { background: var(--warn-bg); color: var(--warn); }
+.hs.r-good { background: var(--ok-bg); color: var(--ok); }
+.hs.r-easy { background: var(--new-bg); color: var(--accent); }
+.hs.early { opacity: .45; }
 
 /* Detail / tables */
 .detail-top { display: flex; justify-content: space-between; align-items: center; }
@@ -535,7 +618,7 @@ async function enterLang(l) {
   LANG = l;
   document.documentElement.dataset.lang = l;
   R.loaded = false; R.fc = null; R.fcKey = null; R.seen.clear(); R.screen = "home";
-  tagsCache = null; C.query = ""; C.tag = ""; C.type = "";
+  tagsCache = null; C = freshC();
   await loadTopBar();
 }
 
@@ -588,7 +671,7 @@ const FURI_TITLE = { auto: "Readings you still need", all: "All readings", none:
 // ---------- router ----------
 // #/ → languages; #/<lang>/<tab>[/<id>] → that language (review, cards, cards/<id>, stats, feedback, settings);
 // #/settings → account settings.
-const hashParts = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+const hashParts = () => location.hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
 /** Current tab inside a language, or "" on the language-neutral pages. */
 const curTab = () => { const p = hashParts(); return LANGS[p[0]] ? p[1] || "review" : ""; };
 
@@ -1215,21 +1298,122 @@ async function viewFeedback(tok) {
 }
 
 // ---------- Cards ----------
-const C = { query: "", type: "", tag: "" };
+// The browser's state: filters live in memory and in the hash (#/ja/cards?sort=…&tag=…); the sort
+// and the layout also in localStorage. Filtering, sorting and paging are done by GET /browse.
+const SORTS = [
+  ["due", "Due (soonest first)"], ["weakest", "Weakest first"], ["strongest", "Strongest first"],
+  ["lapses", "Most lapses"], ["last_reviewed", "Recently reviewed"], ["added", "Recently added"], ["alpha", "A–Z"],
+];
+const C_STATES = [["new", "New"], ["learning", "Learning"], ["review", "Review"], ["suspended", "Suspended"]];
+const C_DUE = [["now", "Due now"], ["today", "Due today"], ["overdue", "Overdue"]];
+const WEAK_DAYS = 7;
+const freshC = () => ({ query: "", type: "", tags: [], mode: "any", untagged: false, state: "", due: "", weak: false, deck: null,
+  sort: store.get("cardsSort", "due") });
+let C = freshC();
 let tagsCache = null;
 
-function chip(card) {
-  const due = card.is_due && !card.suspended;
-  const when = card.suspended ? "suspended" : due ? "due" : relTime(card.due).replace(/^in /, "");
-  const title = `${DIR_NAME[card.direction] || card.direction}\n${card.state}${card.suspended ? " (suspended)" : ""}` +
-    `\ndue ${fmtDate(card.due)}\nreps ${card.reps ?? 0} · lapses ${card.lapses ?? 0}` +
-    (card.stability_days != null ? `\nstability ${fmtNum(card.stability_days)}d` : "") +
-    (card.recall_now != null ? ` · recall ${fmtPct(card.recall_now)}` : "");
-  return h("span", { class: `chip st-${card.state}${card.suspended ? " susp" : ""}${due ? " due" : ""}`, title },
-    dirShort(card.direction), ` ${card.state} · ${when}`);
+/** C → URL parameters (defaults left out). */
+function cardsParams() {
+  const p = new URLSearchParams();
+  if (C.query) p.set("q", C.query);
+  if (C.sort && C.sort !== "due") p.set("sort", C.sort);
+  if (C.untagged) p.set("untagged", "1");
+  else { C.tags.forEach((t) => p.append("tag", t)); if (C.tags.length > 1 && C.mode === "all") p.set("mode", "all"); }
+  if (C.state) p.set("state", C.state);
+  if (C.due) p.set("due", C.due);
+  if (C.weak) p.set("weak", "1");
+  if (C.type) p.set("type", C.type);
+  if (C.deck) p.set("deck", C.deck);
+  return p;
+}
+const cardsHref = () => { const s = cardsParams().toString(); return href("cards") + (s ? "?" + s : ""); };
+function readCardsParams(p) {
+  const known = (v, list) => (list.some(([k]) => k === v) ? v : "");
+  C = { ...freshC(), query: p.get("q") || "", sort: known(p.get("sort"), SORTS) || store.get("cardsSort", "due"),
+    tags: p.getAll("tag"), mode: p.get("mode") === "all" ? "all" : "any", untagged: p.get("untagged") === "1",
+    state: known(p.get("state"), C_STATES), due: known(p.get("due"), C_DUE), weak: p.get("weak") === "1",
+    type: ["word", "basic"].includes(p.get("type")) ? p.get("type") : "", deck: p.get("deck") || "" };
+}
+/** Replace an element's children; like h(), null / false / nested arrays are skipped. */
+const fill = (el, ...kids) => el.replaceChildren(...h("div", null, ...kids).childNodes);
+const filterCount = () => (C.untagged ? 1 : C.tags.length) + !!C.state + !!C.due + !!C.weak + !!C.type + !!C.deck;
+const clearedC = () => ({ ...freshC(), query: C.query, sort: C.sort, deck: "" });
+let tzName = "";
+try { tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+
+// Stability meter: log scale, 1 day … 1 year.
+const METER_MAX = 365;
+const meterPos = (days) => (days <= 1 ? 0 : Math.min(1, Math.log(days) / Math.log(METER_MAX)));
+const meterTicks = [7, 30, 90].map(meterPos);
+const fmtDays = (d) => (d == null ? "–" : d < 1 ? fmtNum(d * 24, 0) + " h" : d < 100 ? fmtNum(d, d < 10 ? 1 : 0) + " d"
+  : d < 365 ? Math.round(d / 30) + " mo" : fmtNum(d / 365, 1) + " y");
+const stateName = (c) => (c.suspended ? "suspended" : c.state);
+const stateClass = (c) => (c.suspended ? "st-suspended" : "st-" + (c.state === "relearning" ? "learning" : c.state));
+const spaced = (s) => s.replace(/(\d)([a-z])/, "$1 $2");
+
+/** When a card is due, relative: {text, cls}. */
+function dueInfo(c) {
+  if (c.suspended) return { text: "suspended", cls: "" };
+  if (c.state === "new") return { text: "new", cls: "isnew" };
+  const ms = Date.parse(c.due) - Date.now();
+  if (isNaN(ms)) return { text: "", cls: "" };
+  if (ms <= -86400000) return { text: "overdue " + spaced(relTime(c.due).replace(/ ago$/, "")), cls: "over" };
+  if (ms <= 0) return { text: "due now", cls: "due" };
+  return { text: spaced(relTime(c.due)), cls: "" };
 }
 
-function noteRow(n) {
+/** Direction with each side in its face colour: 漢→か. */
+function dirLabel(d) {
+  const t = dirShortText(d), i = t.indexOf("→"), [from, to] = d.split(">");
+  const side = (face, text) => h("span", { "data-face": face, class: "dface" }, text);
+  return h("span", { class: "dl-dir", lang: isJaText(t) ? "ja" : null, title: DIR_NAME[d] || d },
+    i < 0 ? t : [side(from, t.slice(0, i)), "→", side(to, t.slice(i + 1))]);
+}
+
+/** The bar: length = stability (log), colour = state, opacity = recall now. Every value is in its aria-label. */
+function meter(c, big) {
+  const started = c.state !== "new";
+  const r = c.recall_now;
+  const label = `${DIR_NAME[c.direction] || c.direction || "card"}: ${stateName(c)}` +
+    (started ? `, stability ${fmtDays(c.stability_days)}` + (r != null ? `, recall now ${fmtPct(r)}` : "") : "") +
+    (!c.suspended && started && c.due ? `, due ${fmtDate(c.due)}` : "");
+  const op = r == null ? 1 : 0.35 + 0.65 * Math.max(0, Math.min(1, (r - 0.5) / 0.5));
+  const style = started ? `--w:${Math.max(4, meterPos(c.stability_days || 0) * 100).toFixed(1)}%;--r:${op.toFixed(2)}` : null;
+  return h("span", { class: `meter ${stateClass(c)}${big ? " big" : ""}`, role: "img", "aria-label": label, title: label, style },
+    started ? h("i") : null);
+}
+
+/** One row of a note: direction, meter, stability, due. */
+function cardLine(c) {
+  const du = dueInfo(c);
+  return [dirLabel(c.direction), meter(c),
+    h("span", { class: "stab", "aria-hidden": "true" }, c.state === "new" ? "new" : fmtDays(c.stability_days)),
+    h("span", { class: "when " + du.cls, "aria-hidden": "true" }, c.state === "new" ? "" : du.text)];
+}
+
+/** Cards worth listing, in the language's direction order (suspended cards of switched-off directions left out). */
+function listedCards(n) {
+  const order = n.type === "basic" ? BASIC_DIRS : wordDirs();
+  const on = new Set(n.enabled_directions || []);
+  return (n.cards || []).filter((c) => !c.suspended || on.has(c.direction))
+    .sort((a, b) => order.indexOf(a.direction) - order.indexOf(b.direction));
+}
+const startedActive = (cards) => cards.filter((c) => !c.suspended && c.state !== "new");
+/** The note's summary card: its weakest active started card, else an active card, else the first. */
+function weakestCard(cards) {
+  const st = startedActive(cards);
+  if (st.length) return st.reduce((a, b) => (b.stability_days < a.stability_days ? b : a));
+  return cards.find((c) => !c.suspended) || cards[0];
+}
+/** The note's earliest due among active started cards (header badge). */
+function noteDue(cards) {
+  const st = startedActive(cards);
+  if (st.length) return dueInfo(st.reduce((a, b) => (Date.parse(b.due) < Date.parse(a.due) ? b : a)));
+  if (cards.some((c) => !c.suspended)) return { text: "new", cls: "isnew" };
+  return { text: cards.length ? "suspended" : "", cls: "" };
+}
+
+function noteRow(n, compact) {
   const line = n.type === "basic"
     ? h("div", { class: "line col" }, h("div", { lang: langFor("front", n.front) }, plain(n.front)),
         h("div", { class: "mean", lang: langFor("back", n.back) }, "→ " + plain(n.back)))
@@ -1240,46 +1424,159 @@ function noteRow(n) {
         h("span", { class: "mean", lang: L().meaning }, n.meaning || ""))
     : h("div", { class: "line" }, n.kanji ? h("span", { class: "k", lang: "ja" }, n.kanji) : null,
         h("span", { lang: "ja", class: n.kanji ? null : "k" }, n.kana || ""), h("span", { class: "mean" }, n.meaning || ""));
-  return h("a", { class: "row", href: href("cards/") + encodeURIComponent(n.note_id) }, line,
-    h("div", { class: "chips" }, (n.tags || []).map((t) => h("span", { class: "tag" }, "#" + t)),
-      (n.cards || []).map(chip)));
+  const cards = listedCards(n);
+  const nd = noteDue(cards);
+  const shown = compact ? [weakestCard(cards)].filter(Boolean) : cards;
+  return h("a", { class: "row", href: href("cards/") + encodeURIComponent(n.note_id) },
+    h("div", { class: "rowhead" }, line, h("span", { class: "ndue " + nd.cls }, nd.text)),
+    shown.length ? h("div", { class: "dlines" }, shown.map(cardLine)) : null,
+    (n.tags || []).length ? h("div", { class: "chips" }, n.tags.map((t) => h("span", { class: "tag" }, "#" + t))) : null);
+}
+
+function legend() {
+  const ex = (state, stab, r) => meter({ direction: "", state, suspended: state === "suspended", stability_days: stab, recall_now: r, due: "" });
+  const scale = h("span", { class: "lg-scale", "aria-hidden": "true" },
+    [["1 d", 0], ["1 w", meterTicks[0]], ["1 mo", meterTicks[1]], ["3 mo", meterTicks[2]], ["1 y", 1]]
+      .map(([t, x]) => h("span", { style: `left:${(x * 100).toFixed(1)}%` }, t)));
+  const row = (m, text) => h("div", { class: "lg-row" }, m, h("span", null, text));
+  return h("details", { class: "legend" }, h("summary", null, "How to read the bars"),
+    h("div", { class: "lg-body" },
+      h("p", null, "One row per direction. The bar is the card's stability (how long the memory holds), on a log scale from 1 day to 1 year:"),
+      h("div", { class: "lg-row" }, h("span", { class: "lg-meter" }, ex("review", 365, 1), scale), h("span", null, "")),
+      row(ex("review", 60, 0.97), "review: green"), row(ex("learning", 2, 0.9), "learning / relearning: amber"),
+      row(ex("new", 0, null), "new: empty"), row(ex("suspended", 20, 0.9), "suspended: grey"),
+      row(ex("review", 60, 0.62), "faded: you are starting to forget it (lower recall chance now)"),
+      h("p", null, "The right column says when the card is due. The note's header shows its earliest due card; \"One line per note\" shows only its weakest card.")));
 }
 
 async function viewCards(tok) {
+  const q = location.hash.split("?")[1];
+  if (q != null) readCardsParams(new URLSearchParams(q));
+  if (C.deck == null) C.deck = curDeck();
+  let compact = store.get("cardsView") === "compact";
   const list = h("div", { class: "list" });
   const more = h("button", { class: "more", hidden: true }, "Load more");
-  const status = h("p", { class: "muted small" });
+  const status = h("span", { "aria-live": "polite" });
+  const active = h("div", { class: "active-f" });
+  const sheet = h("div", { class: "sheet", hidden: true });
   let offset = 0, timer;
-  const tagSel = h("select", { "aria-label": "Tag", onchange: (e) => { C.tag = e.target.value; reload(); } },
-    h("option", { value: "" }, "All tags"));
-  const search = h("input", { type: "search", placeholder: LANG === "ja" ? "Search kanji, kana, meaning…" : `Search ${L().label} words, meanings…`,
+
+  const search = h("input", { type: "search", "aria-label": "Search", placeholder: LANG === "ja" ? "Search kanji, kana, meaning…" : `Search ${L().label} words, meanings…`,
     value: C.query, lang: LANG === "ja" ? "ja" : null,
     autocomplete: "off", oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { C.query = e.target.value.trim(); reload(); }, 300); } });
-  const typeSel = h("select", { "aria-label": "Type", onchange: (e) => { C.type = e.target.value; reload(); } },
-    h("option", { value: "" }, "All types"), h("option", { value: "word" }, "Words"), h("option", { value: "basic" }, "Basic"));
-  typeSel.value = C.type;
-  main.append(h("div", { class: "filters" }, search, typeSel, tagSel), status, list, more);
+  const sortSel = h("select", { "aria-label": "Sort", onchange: (e) => { C.sort = e.target.value; store.set("cardsSort", C.sort); reload(); } },
+    SORTS.map(([k, t]) => h("option", { value: k }, t)));
+  sortSel.value = C.sort;
+  const setSheet = (open) => { sheet.hidden = !open; fbtn.setAttribute("aria-expanded", String(open)); if (open) drawSheet(); };
+  const fbtn = h("button", { type: "button", class: "fbtn", "aria-expanded": "false", onclick: () => setSheet(sheet.hidden) });
+  const viewBtn = h("button", { type: "button", class: "link small", onclick: () => {
+    compact = !compact; store.set("cardsView", compact ? "compact" : ""); syncView(); reload();
+  } });
+  const syncView = () => { viewBtn.textContent = compact ? "Show every direction" : "One line per note"; };
+  syncView();
+
+  const pill = (text, on, onclick, n) => h("button", { type: "button", class: "pill", "aria-pressed": String(!!on), onclick },
+    text, n != null ? h("span", { class: "n" }, n) : null);
+  let tagSort = store.get("cardsTagSort", "count"), tagFilter = "";
+  function drawSheet() {
+    const tags = [...(tagsCache || [])].sort(tagSort === "alpha" ? (a, b) => a.tag.localeCompare(b.tag)
+      : (a, b) => b.notes - a.notes || a.tag.localeCompare(b.tag));
+    const sel = new Set(C.tags);
+    const shownTags = tags.filter((t) => sel.has(t.tag) || !tagFilter || t.tag.toLowerCase().includes(tagFilter.toLowerCase()));
+    const toggleTag = (t) => { C.untagged = false; C.tags = sel.has(t) ? C.tags.filter((x) => x !== t) : [...C.tags, t]; changed(); };
+    const tagFind = tags.length > 15 ? h("input", { type: "search", class: "tagfind", placeholder: "Find a tag…", "aria-label": "Find a tag", value: tagFilter,
+      oninput: (e) => { tagFilter = e.target.value; drawSheet(); const el = sheet.querySelector(".tagfind"); el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }) : null;
+    const deckSel = h("select", { "aria-label": "Deck", onchange: (e) => { C.deck = e.target.value; changed(); } },
+      h("option", { value: "" }, "All decks"), decks.map((d) => h("option", { value: d.name }, d.name)));
+    deckSel.value = C.deck || "";
+    const typeSel = h("select", { "aria-label": "Type", onchange: (e) => { C.type = e.target.value; changed(); } },
+      h("option", { value: "" }, "All types"), h("option", { value: "word" }, "Words"), h("option", { value: "basic" }, "Sentences"));
+    typeSel.value = C.type;
+    fill(sheet, 
+      h("h3", null, "Tags",
+        h("span", { class: "pills push", role: "group", "aria-label": "Tag order" },
+          pill("by count", tagSort !== "alpha", () => { tagSort = "count"; store.set("cardsTagSort", ""); drawSheet(); }),
+          pill("A–Z", tagSort === "alpha", () => { tagSort = "alpha"; store.set("cardsTagSort", "alpha"); drawSheet(); }))),
+      tagFind,
+      h("div", { class: "pills taglist" },
+        pill("Untagged", C.untagged, () => { C.untagged = !C.untagged; if (C.untagged) C.tags = []; changed(); }),
+        shownTags.map((t) => pill("#" + t.tag, sel.has(t.tag), () => toggleTag(t.tag), t.notes)),
+        !tags.length ? h("span", { class: "muted small" }, tagsCache ? "No tags yet." : "Loading tags…") : null),
+      C.tags.length > 1 ? h("div", { class: "pills mode", role: "group", "aria-label": "Notes with" },
+        h("span", { class: "muted small" }, "Notes with"),
+        pill("any of them", C.mode !== "all", () => { C.mode = "any"; changed(); }),
+        pill("all of them", C.mode === "all", () => { C.mode = "all"; changed(); })) : null,
+      h("h3", null, "State"),
+      h("div", { class: "pills" }, C_STATES.map(([k, t]) => pill(t, C.state === k, () => { C.state = C.state === k ? "" : k; changed(); }))),
+      h("h3", null, "When"),
+      h("div", { class: "pills" }, C_DUE.map(([k, t]) => pill(t, C.due === k, () => { C.due = C.due === k ? "" : k; changed(); })),
+        pill(`Weak (< ${WEAK_DAYS} d)`, C.weak, () => { C.weak = !C.weak; changed(); })),
+      h("h3", null, "Deck and type"),
+      h("div", { class: "selrow" }, deckSel, typeSel),
+      h("div", { class: "sheet-actions" },
+        h("button", { type: "button", class: "link", disabled: !filterCount(), onclick: () => { C = clearedC(); changed(); } }, "Clear filters"),
+        h("button", { type: "button", class: "primary", onclick: () => setSheet(false) }, "Done")));
+  }
+  function drawActive() {
+    const n = filterCount();
+    fill(fbtn, "Filters", n ? h("span", { class: "fcount" }, n) : null);
+    fbtn.classList.toggle("on", n > 0);
+    const x = (text, clear) => h("button", { type: "button", "aria-label": `Remove filter ${text}`, onclick: () => { clear(); changed(); } }, text);
+    fill(active, 
+      C.untagged ? x("untagged", () => (C.untagged = false)) : null,
+      C.tags.map((t) => x("#" + t, () => (C.tags = C.tags.filter((y) => y !== t)))),
+      C.tags.length > 1 ? h("span", { class: "muted small" }, C.mode === "all" ? "(all tags)" : "(any tag)") : null,
+      C.state ? x(C.state, () => (C.state = "")) : null,
+      C.due ? x(C_DUE.find(([k]) => k === C.due)[1].toLowerCase(), () => (C.due = "")) : null,
+      C.weak ? x(`weak < ${WEAK_DAYS} d`, () => (C.weak = false)) : null,
+      C.type ? x(C.type === "basic" ? "sentences" : "words", () => (C.type = "")) : null,
+      C.deck ? x("deck: " + C.deck, () => (C.deck = "")) : null,
+      n > 1 ? h("button", { type: "button", class: "clear", onclick: () => { C = clearedC(); changed(); } }, "Clear all") : null);
+    active.hidden = !n;
+  }
+  function changed() { drawActive(); if (!sheet.hidden) drawSheet(); reload(); }
+
+  main.append(h("div", { class: "filters" }, search),
+    h("div", { class: "cb-bar" }, sortSel, fbtn), sheet, active,
+    h("div", { class: "cb-status muted small" }, status, viewBtn), list, more, legend());
+  drawActive();
 
   (tagsCache ? Promise.resolve(tagsCache) : api("/api/tags")).then((tags) => {
     tagsCache = tags || [];
-    tagSel.append(...tagsCache.map((t) => h("option", { value: t.tag }, `${t.tag} (${t.notes})`)));
-    tagSel.value = C.tag;
+    if (!sheet.hidden && tok === seq) drawSheet();
   }).catch(() => {});
 
   async function load() {
     const myTok = seq;
     more.disabled = true;
-    let notes;
-    try { notes = (await api("/api/notes" + qs({ query: C.query, deck: curDeck(), tag: C.tag, type: C.type, limit: 50, offset }))) || []; }
+    const p = new URLSearchParams({ sort: C.sort || "due", limit: "50", offset: String(offset) });
+    if (C.query) p.set("query", C.query);
+    if (C.untagged) p.set("untagged", "1");
+    else C.tags.forEach((t) => p.append("tag", t));
+    if (C.tags.length > 1 && C.mode === "all") p.set("tag_mode", "all");
+    if (C.state) p.set("state", C.state);
+    if (C.due) p.set("due", C.due);
+    if (C.weak) p.set("weak", String(WEAK_DAYS));
+    if (C.type) p.set("type", C.type);
+    if (C.deck) p.set("deck", C.deck);
+    if (tzName) p.set("tz", tzName);
+    let res;
+    try { res = await api("/api/browse?" + p.toString()); }
     catch { more.disabled = false; return; }
     if (myTok !== seq || tok !== seq) return;
-    list.append(...notes.map(noteRow));
+    const notes = res.notes || [];
+    list.append(...notes.map((n) => noteRow(n, compact)));
     offset += notes.length;
-    more.hidden = notes.length < 50; more.disabled = false;
-    status.textContent = offset ? `${offset} note${offset === 1 ? "" : "s"}${notes.length < 50 ? "" : "+"}` : "No notes match.";
+    more.hidden = offset >= res.total; more.disabled = false;
+    status.textContent = res.total ? `${res.total} note${res.total === 1 ? "" : "s"}${offset < res.total ? ` · showing ${offset}` : ""}` : "No notes match.";
   }
-  function reload() { ++seq; tok = seq; offset = 0; list.replaceChildren(); load(); }
+  function reload() {
+    ++seq; tok = seq; offset = 0; list.replaceChildren();
+    history.replaceState(null, "", cardsHref());
+    load();
+  }
   more.onclick = load;
+  history.replaceState(null, "", cardsHref());
   load();
 }
 
@@ -1287,7 +1584,7 @@ async function viewCards(tok) {
 async function viewDetail(tok, id) {
   main.append(h("p", { class: "muted" }, "Loading…"));
   let note;
-  try { note = await api("/api/notes/" + encodeURIComponent(id)); } catch { if (tok === seq) main.replaceChildren(h("p", null, h("a", { href: href("cards") }, "← Back to cards"))); return; }
+  try { note = await api("/api/notes/" + encodeURIComponent(id)); } catch { if (tok === seq) main.replaceChildren(h("p", null, h("a", { href: cardsHref() }, "← Back to cards"))); return; }
   if (tok !== seq) return;
   drawDetail(note);
 }
@@ -1352,10 +1649,29 @@ function drawDetail(note) {
       missing.length ? h("span", { class: "muted needs" }, `needs ${missing.map(faceLabel).join(", ")}`) : null));
   }));
 
-  const sched = table(["Direction", "State", "Due", "Reps", "Lapses", "Stability", "Recall"],
-    (note.cards || []).map((c) => [dirShort(c.direction), c.state + (c.suspended ? " (suspended)" : ""),
-      h("span", { title: fmtDate(c.due) }, c.is_due && !c.suspended ? "due now" : relTime(c.due)),
-      c.reps ?? 0, c.lapses ?? 0, c.stability_days != null ? fmtNum(c.stability_days) + "d" : "–", fmtPct(c.recall_now)]), [3, 4, 5, 6]);
+  // One panel per direction: meter, schedule numbers and the last ratings as a strip.
+  const HIST_MAX = 30;
+  const sched = h("div", { class: "dcards" }, listedCards(note).map((c) => {
+    const du = dueInfo(c);
+    const rs = (note.history || []).filter((r) => r.direction === c.direction && !r.superseded_by)
+      .sort((a, b) => String(a.reviewed_at).localeCompare(String(b.reviewed_at))).slice(-HIST_MAX);
+    const kv = (k, v, title) => [h("dt", null, k), h("dd", { title }, v)];
+    const started = c.state !== "new";
+    return h("section", { class: "panel dcard" },
+      h("div", { class: "dc-head" }, dirLabel(c.direction), h("span", { class: "small muted trunc" }, DIR_NAME[c.direction] || ""),
+        h("span", { class: `stchip ${stateClass(c)}` }, stateName(c))),
+      started ? h("div", { class: "dc-meter" }, meter(c, true),
+        h("span", { class: "dc-stab" }, fmtDays(c.stability_days), c.recall_now != null ? h("small", null, " · recall " + fmtPct(c.recall_now)) : null)) : null,
+      h("dl", { class: "dc-kv" },
+        started ? kv("Due", h("span", { class: "when " + du.cls }, du.text), fmtDate(c.due)) : kv("Due", c.suspended ? "suspended" : "new card, not studied yet"),
+        started ? kv("Last review", c.last_review ? spaced(relTime(c.last_review)) : "–", c.last_review ? fmtDate(c.last_review) : null) : null,
+        started && c.difficulty != null ? kv("Difficulty", fmtNum(c.difficulty) + " / 10") : null,
+        kv("Reps · lapses", `${c.reps ?? 0} · ${c.lapses ?? 0}`)),
+      rs.length ? h("div", { class: "hstrip", role: "img",
+        "aria-label": `Last ${rs.length} ratings, oldest first: ` + rs.map((r) => r.rating + (r.early ? " (early)" : "")).join(", ") },
+        rs.map((r) => h("span", { class: `hs r-${r.rating}${r.early ? " early" : ""}`, title: `${r.rating}${r.early ? " (early, not scheduled)" : ""} · ${fmtDate(r.reviewed_at)}` },
+          String(r.rating || "?")[0].toUpperCase()))) : null);
+  }));
   const hist = [...(note.history || [])].sort((a, b) => String(b.reviewed_at).localeCompare(String(a.reviewed_at)));
   const histT = hist.length
     ? table(["When", "Direction", "Rating", "Source", "Answer", "Teacher"], hist.map((r) => [h("span", { title: fmtDate(r.reviewed_at) }, relTime(r.reviewed_at)),
@@ -1367,15 +1683,19 @@ function drawDetail(note) {
     ? h("p", { class: "banner" }, `${note.waiting_for_grading.length} answer(s) waiting for your teacher`) : null;
   main.replaceChildren(...[
     h("div", { class: "detail-top" },
-      h("a", { href: href("cards") }, "← Cards"),
+      h("a", { href: cardsHref() }, "← Cards"),
       h("button", { class: "danger", onclick: async () => {
         if (!confirm("Delete this note and all its cards and history?")) return;
-        try { await api("/api/notes/" + encodeURIComponent(note.note_id), "DELETE"); toast("Deleted", false); location.hash = href("cards"); } catch {}
+        try { await api("/api/notes/" + encodeURIComponent(note.note_id), "DELETE"); toast("Deleted", false); location.hash = cardsHref(); } catch {}
       } }, "Delete")),
     waiting,
+    h("div", { class: "dt-title" },
+      isWord ? h("span", { class: "k", lang: LANG }, LANG === "ja" ? note.kanji || note.kana || "" : wordHead(note)) : h("span", { lang: langFor("front", note.front) }, plain(note.front)),
+      isWord && LANG === "ja" && note.kanji ? h("span", { lang: "ja" }, note.kana || "") : null,
+      h("span", { class: "muted", lang: isWord ? meaningLang : langFor("back", note.back) }, isWord ? note.meaning || "" : plain(note.back))),
+    h("h2", null, "Memory by direction"), sched,
     h("h2", null, isWord ? "Word" : "Basic note"), form,
     h("h2", null, "Directions"), dirs,
-    h("h2", null, "Schedule"), sched,
     h("h2", null, "History"), histT].filter(Boolean));
 }
 
