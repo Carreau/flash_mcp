@@ -248,8 +248,16 @@ async function shared(api: Api, store: Store | StoreDe | StoreEn, lang: UiLang):
     const b = await body<{ review_ids: string[] }>(request);
     return json(await store.markFeedbackSeen(b.review_ids));
   }
-  if (m === "GET" && path === "/stats")
-    return json(await store.stats({ deck: str(q.get("deck")), days: num(q.get("days")) }));
+  if (m === "GET" && path === "/stats") {
+    // The Stats page: the store's statsView plus the next 30 days of the due forecast.
+    const deck = str(q.get("deck"));
+    const tz = str(q.get("tz")) ?? FALLBACK_TZ;
+    const [view, forecast] = await Promise.all([
+      store.statsView({ deck, days: num(q.get("days")), tz }),
+      dueForecast(env, user.userId, TABLES[lang], { deck, days: 30, tz }),
+    ]);
+    return json({ ...view, forecast });
+  }
   if (m === "GET" && path === "/browse") return json(await store.browseNotes(browseOptions(q)));
   if (m === "GET" && path === "/notes") {
     const type = str(q.get("type"));

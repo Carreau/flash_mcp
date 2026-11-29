@@ -1079,7 +1079,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   }
 
   /** Several notes in the given order, presented like getNote (3 queries). */
-  private async presentNotes(ids: readonly string[]) {
+  protected override async presentNotes(ids: readonly string[]) {
     const [notes, cards, tags] = await Promise.all([
       this.notesByIds(ids),
       this.cardsOfNotes(ids),
