@@ -296,15 +296,16 @@ export function groupPrompts(
       ...(warn.length ? { accept_with_warning: warn } : {}),
     });
   }
+  // Asked faces always come in the same order (kana, kanji, meaning), whatever order the cards fell due in.
+  for (const g of groups.values()) g.ask.sort((a, b) => ASK_ORDER.indexOf(a.face) - ASK_ORDER.indexOf(b.face));
   const sorted = [...groups.values()].sort(
     (a, b) => b.ask.length - a.ask.length || SHOW_ORDER.indexOf(a.show) - SHOW_ORDER.indexOf(b.show),
   );
   if (mode === "grouped") return sorted;
   const out: Prompt[] = [];
   for (const g of sorted) {
-    const ask = [...g.ask].sort((a, b) => ASK_ORDER.indexOf(a.face) - ASK_ORDER.indexOf(b.face));
     const parts = new Map<string, Prompt>();
-    for (const a of ask) {
+    for (const a of g.ask) {
       const key = mode === "single" ? a.card_id : answerScript(a.face);
       let p = parts.get(key);
       if (!p) parts.set(key, (p = { show: g.show, ask: [] }));

@@ -1404,6 +1404,8 @@ export class WordStore<
       });
     }
     const order = [this.lang.targetFace, "meaning", "front", "back"];
+    // Asked faces always come in the same order, whatever order the cards fell due in.
+    for (const g of groups.values()) g.ask.sort((a, b) => order.indexOf(a.face) - order.indexOf(b.face));
     const sorted = [...groups.values()].sort(
       (a, b) => b.ask.length - a.ask.length || order.indexOf(a.show) - order.indexOf(b.show),
     );
