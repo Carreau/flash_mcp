@@ -59,13 +59,14 @@ function manifest(name: string) {
 const headLinks = (name: string) =>
   `<link rel="manifest" href="/app/manifest-${name}.webmanifest">` +
   `<link rel="apple-touch-icon" href="${iconUrl(name, 180)}">` +
-  `<link rel="icon" type="image/png" href="${iconUrl(name, 192)}">` +
+  `<link rel="icon" type="image/png" sizes="192x192" href="${iconUrl(name, 192)}">` +
   `<meta name="apple-mobile-web-app-title" content="${escape(ICON_LABELS[name]?.replace(/^flash /, "") ?? "flash")}">`;
 
 /** /app/icon-<name>-<px>.png and /app/manifest-<name>.webmanifest, or null. */
 function serveIconAsset(path: string): Response | null {
   const cache = { "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" };
-  const icon = /^\/app\/icon-([a-z]+)-(\d+)\.png$/.exec(path);
+  // /favicon.ico: browsers ask for it on pages without an icon link (the login page); a PNG is fine.
+  const icon = path === "/favicon.ico" ? ["", "app", "192"] : /^\/app\/icon-([a-z]+)-(\d+)\.png$/.exec(path);
   const png = icon && ICON_PNGS[icon[1]!]?.[Number(icon[2])];
   if (png)
     return new Response(
@@ -172,7 +173,7 @@ export async function handleWeb(request: Request, env: Env): Promise<Response | 
     return redirect("/login", { "Set-Cookie": await destroySession(env, request) });
   }
 
-  if (path.startsWith("/app/") && request.method === "GET") {
+  if ((path.startsWith("/app/") || path === "/favicon.ico") && request.method === "GET") {
     const asset = serveIconAsset(path);
     if (asset) return asset;
   }

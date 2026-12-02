@@ -108,6 +108,7 @@ describe("web ui", () => {
       expect([...new Uint8Array(await png.arrayBuffer()).slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]); // "PNG"
     }
     expect((await call("/app/icon-ja-64.png")).status).toBe(404);
+    expect((await call("/favicon.ico")).headers.get("Content-Type")).toBe("image/png");
     expect((await call("/app/manifest-xx.webmanifest")).status).toBe(404);
   });
 

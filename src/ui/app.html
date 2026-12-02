@@ -773,11 +773,17 @@ function enterLang(l) {
  * screen. iOS saves the current URL: put ?lang= in it so a shortcut keeps its language through a login.
  */
 function homeScreenLinks(l) {
-  const set = (sel, attr, v) => { const e = document.head.querySelector(sel); if (e) e.setAttribute(attr, v); };
-  set('link[rel="manifest"]', "href", `/app/manifest-${l}.webmanifest`);
-  set('link[rel="apple-touch-icon"]', "href", `/app/icon-${l}-180.png`);
-  set('link[rel="icon"]', "href", `/app/icon-${l}-192.png`);
-  set('meta[name="apple-mobile-web-app-title"]', "content", LANGS[l].name);
+  // Replace the elements instead of changing their href: Firefox doesn't notice an href change on an
+  // existing icon / manifest link (Chrome does), but does load a newly inserted one.
+  const swap = (sel, attr, v) => {
+    const e = document.head.querySelector(sel);
+    if (!e || e.getAttribute(attr) === v) return;
+    const n = e.cloneNode(); n.setAttribute(attr, v); e.replaceWith(n);
+  };
+  swap('link[rel="manifest"]', "href", `/app/manifest-${l}.webmanifest`);
+  swap('link[rel="apple-touch-icon"]', "href", `/app/icon-${l}-180.png`);
+  swap('link[rel="icon"]', "href", `/app/icon-${l}-192.png`);
+  swap('meta[name="apple-mobile-web-app-title"]', "content", LANGS[l].name);
   const u = new URL(location.href);
   if (u.searchParams.get("lang") !== l) { u.searchParams.set("lang", l); history.replaceState(null, "", u); }
 }
