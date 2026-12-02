@@ -2899,6 +2899,16 @@ export class StoreCore<
     const recent = await this.recentLessons(10, (l, i) => i < 3 || Date.parse(l.ended_at!) >= now - 24 * HOUR);
     const stale = await this.staleRows({ days: STALE_DAYS, decks: opts.decks ?? undefined, limit: 5 }, now);
     const teaching = await this.teaching.brief();
+    // Sentence cards retired since (extra.retire_after_good): the teacher writes replacements.
+    const { results: retired } = await this.db
+      .prepare(
+        `SELECT n.id AS note_id, n.front, n.back, c.id AS card_id, c.direction, MAX(g.created_at) AS retired_at
+         FROM card_nudges g JOIN ${t.cards} c ON c.id = g.card_id JOIN ${t.notes} n ON n.id = c.note_id
+         WHERE g.user_id = ? AND g.language = ? AND g.reason = 'retired' AND g.created_at >= ? AND c.suspended = 1
+         GROUP BY c.id ORDER BY retired_at`,
+      )
+      .bind(this.userId, this.schema.language, since)
+      .all<{ note_id: string; front: string; back: string; card_id: string; direction: string; retired_at: number }>();
     return {
       sessionId,
       since,
@@ -2912,6 +2922,14 @@ export class StoreCore<
         ...(stale.total ? { stale_words: { days: STALE_DAYS, total: stale.total, words: stale.words } } : {}),
         // The teacher's own state: the plan for this lesson, the queue of items, the red thread.
         ...(teaching ? { teaching } : {}),
+        ...(retired.length
+          ? {
+              retired_cards: {
+                note: "Suspended after their retire_after_good streak: write a replacement sentence for each.",
+                cards: retired.map((r) => ({ ...r, retired_at: iso(r.retired_at) })),
+              },
+            }
+          : {}),
       },
     };
   }

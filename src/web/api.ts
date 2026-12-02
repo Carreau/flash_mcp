@@ -4,7 +4,7 @@ import { Store, UserError } from "../db/store";
 import { CONNECTORS, type StoreOf, type WordLangCode } from "../connectors";
 import { isLangCode, LANGUAGE_CODES, type LangCode } from "../languages";
 import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../model/directions";
-import { checkAnswer } from "../model/grading";
+import { checkAnswer, kanjiMatches, splitKanaKanji } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
@@ -43,7 +43,8 @@ async function body<T>(request: Request): Promise<T> {
 async function checkAnswers(env: Env, userId: string, answers: { card_id: string; answer: string }[]) {
   if (!Array.isArray(answers) || answers.length > 50) throw new UserError("answers must be a list of at most 50");
   const { results } = await env.DB.prepare(
-    `SELECT c.id AS card_id, c.direction, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.extra
+    `SELECT c.id AS card_id, c.direction, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.extra,
+            (SELECT k.id FROM cards k WHERE k.note_id = n.id AND k.direction = 'meaning>kanji' AND k.suspended = 0) AS kanji_card_id
      FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN cards c ON c.id = j.value
      JOIN notes n ON n.id = c.note_id
      WHERE c.user_id = ?1`,
@@ -59,6 +60,7 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
       front: string | null;
       back: string | null;
       extra: string | null;
+      kanji_card_id: string | null;
     }>();
   const byId = new Map(results.map((r) => [r.card_id, r]));
   return answers.map(({ card_id, answer }) => {
@@ -79,11 +81,26 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
             (x): x is string => typeof x === "string",
           )
         : [];
+    // meaning>kana answered with reading and kanji ("いぬ/犬"): the reading grades this card; the kanji
+    // is checked against the note and, when the note has a meaning>kanji card, graded there (the
+    // learner's app sends that review), so the two skills stay independent.
+    const split = face === "kana" && show === "meaning" && c.kanji ? splitKanaKanji(String(answer ?? "")) : null;
+    const forms = [c.kanji, ...(Array.isArray(extra.alt_kanji) ? (extra.alt_kanji as string[]) : [])];
     return {
       card_id,
       face,
-      ...checkAnswer(face, String(answer ?? ""), expected, shownText, marked, withWarning),
+      ...checkAnswer(face, split ? split.kana : String(answer ?? ""), expected, shownText, marked, withWarning),
       expected,
+      ...(split
+        ? {
+            kanji: {
+              answer: split.kanji,
+              correct: kanjiMatches(split.kanji, forms),
+              expected: c.kanji,
+              card_id: c.kanji_card_id,
+            },
+          }
+        : {}),
     };
   });
 }

@@ -254,3 +254,22 @@ export function checkAnswer(
   });
   return { correct: false, close };
 }
+
+/**
+ * A kana-face answer giving the reading and the kanji together ("いぬ/犬", "犬／いぬ"): the two
+ * parts, or null. The reading may be romaji ("inu/犬").
+ */
+export function splitKanaKanji(answer: string): { kana: string; kanji: string } | null {
+  const parts = answer.split(/[/／]/).map((x) => x.trim());
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const withKanji = parts.filter((x) => HAS_KANJI.test(x));
+  if (withKanji.length !== 1) return null;
+  const kanji = withKanji[0]!;
+  return { kana: parts.find((x) => x !== kanji)!, kanji };
+}
+
+/** Is `kanji` one of the note's written forms (kanji, alt_kanji), kana / width differences ignored? */
+export function kanjiMatches(kanji: string, forms: readonly (string | null | undefined)[]) {
+  const g = normalizeJa(kanji);
+  return forms.some((f) => !!f && normalizeJa(f) === g);
+}

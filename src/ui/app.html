@@ -1557,6 +1557,10 @@ function resultView(item, p) {
       // Asked the word itself (German/English): the full form says it all ("der Kuchen, die Kuchen").
       h("div", { class: "expected", lang }, model || (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || expected.join(" · ")),
       others.length ? h("div", { class: "also", lang }, "also: " + others.join(" · ")) : null,
+      // "いぬ/犬": the kanji part is judged on its own (and recorded on the meaning>kanji card, if any).
+      r?.kanji ? h("div", { class: "also" }, h("span", { lang: "ja" }, "kanji " + r.kanji.answer),
+        r.kanji.correct ? " ✓" : h("span", null, " ✗ (", h("span", { lang: "ja" }, r.kanji.expected), ")"),
+        r.kanji.card_id ? " · recorded for meaning → kanji" : "") : null,
       // German nouns (article / word / plural) and English verbs (word / past / participle) are judged per part.
       r?.parts ? h("div", { class: "parts" }, Object.entries(r.parts).map(([k, ok]) =>
         h("span", { class: ok ? "ok" : "bad" }, (ok ? "✓ " : "✗ ") + (PART_NAME[k] || k)))) : null,
@@ -1595,6 +1599,19 @@ function fullNote(item, p) {
 }
 
 /**
+ * Kanji given with the reading ("いぬ/犬") on a meaning>kana card: its own review on the note's
+ * meaning>kanji card (good when it matches the note, else again), unless that card is asked too.
+ */
+function kanjiReviews(p, rated) {
+  if (R.phase !== "checked" || !R.results) return [];
+  return rated.flatMap((a) => {
+    const k = R.results[a.card_id]?.kanji;
+    if (!k?.card_id || p.ask.some((x) => x.card_id === k.card_id)) return [];
+    return [{ card_id: k.card_id, rating: k.correct ? "good" : "again", answer: k.answer, review_id: uuid() }];
+  });
+}
+
+/**
  * Record the current card's ratings and move past it, without waiting: they go to the outbox,
  * which saves them in the background (unrecorded practice saves nothing). False if a face is unrated.
  */
@@ -1618,7 +1635,7 @@ function submitCurrent() {
           if (R.results[a.card_id]?.parts) review.parts = R.results[a.card_id].parts;
         }
         return review;
-      }) });
+      }).concat(kanjiReviews(p, rated)) });
     R.rated++;
     R.pending += later.length;
   }

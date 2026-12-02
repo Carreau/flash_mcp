@@ -132,6 +132,33 @@ describe("web ui", () => {
     expect(src.results.map((r) => r.source)).toEqual(["ui"]);
   });
 
+  it("a reading given with its kanji (いぬ/犬) grades the reading; the kanji is checked on its own", async () => {
+    const notes = await (await api("/ja/notes?query=" + encodeURIComponent("犬"))).json<any[]>();
+    const card = notes[0].cards.find((c: any) => c.direction === "meaning>kana").card_id;
+    const check = async (answer: string) =>
+      (
+        await (
+          await api("/ja/check", { method: "POST", body: JSON.stringify({ answers: [{ card_id: card, answer }] }) })
+        ).json<any[]>()
+      )[0];
+    // No meaning>kanji card: checked and shown, nothing to record it on.
+    expect(await check("いぬ/犬")).toMatchObject({
+      correct: true,
+      kanji: { answer: "犬", correct: true, expected: "犬", card_id: null },
+    });
+    // Either order, full-width bar; a wrong kanji doesn't touch the reading's verdict.
+    expect(await check("大／いぬ")).toMatchObject({ correct: true, kanji: { answer: "大", correct: false } });
+    expect(await check("ねこ/犬")).toMatchObject({ correct: false, kanji: { correct: true } });
+    // With a meaning>kanji card, the verdict names it (the app sends that card's review).
+    await new Store(env.DB, "u-web").setDirections(notes[0].note_id, ["meaning>kanji"], []);
+    const kanjiCard = (await new Store(env.DB, "u-web").getNote(notes[0].note_id)).cards.find(
+      (c) => c.direction === "meaning>kanji",
+    )!.card_id;
+    expect((await check("inu/犬")).kanji).toMatchObject({ correct: true, card_id: kanjiCard });
+    // A plain answer has no kanji part.
+    expect(await check("いぬ")).not.toHaveProperty("kanji");
+  });
+
   it("an unverified (IME kanji) answer is stored as verified: false", async () => {
     const notes = await (await api("/ja/notes?query=" + encodeURIComponent("犬"))).json<any[]>();
     const card = notes[0].cards.find((c: any) => c.direction === "kanji>kana").card_id;

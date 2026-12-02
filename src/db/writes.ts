@@ -171,6 +171,37 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
     ].some((a) => a.length);
   }
 
+  /**
+   * Retiring sentence cards (teacher request): a basic note with extra.retire_after_good = N has each
+   * card suspended once its last N counted reviews are good or easy (none again / hard since).
+   * Checked for the cards reviewed in this batch; each retirement is logged in card_nudges
+   * (action suspend, reason "retired") so session_start can list them and unsuspending undoes it.
+   */
+  private retirements(): D1PreparedStatement[] {
+    const ids = [...new Set(this.logs.filter((l) => l.affects_schedule).map((l) => l.card_id))];
+    if (!ids.length) return [];
+    const t = this.schema.tables;
+    const due = `
+      FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
+      WHERE c.user_id = ?1 AND c.id IN (SELECT value FROM json_each(?2)) AND c.suspended = 0 AND n.type = 'basic'
+        AND CAST(json_extract(n.extra, '$.retire_after_good') AS INTEGER) > 0
+        AND (SELECT COUNT(*) FROM ${t.reviewLog} r
+             WHERE r.card_id = c.id AND r.affects_schedule = 1 AND r.rating >= 3
+               AND r.reviewed_at > COALESCE((SELECT MAX(b.reviewed_at) FROM ${t.reviewLog} b
+                                             WHERE b.card_id = c.id AND b.affects_schedule = 1 AND b.rating < 3), -1)
+            ) >= CAST(json_extract(n.extra, '$.retire_after_good') AS INTEGER)`;
+    const list = JSON.stringify(ids);
+    return [
+      this.db
+        .prepare(
+          `INSERT INTO card_nudges (id, user_id, language, card_id, action, reason, created_at)
+           SELECT lower(hex(randomblob(16))), ?1, ?3, c.id, 'suspend', 'retired', ?4 ${due}`,
+        )
+        .bind(this.userId, list, this.schema.language, this.now),
+      this.db.prepare(`UPDATE ${t.cards} SET suspended = 1 WHERE id IN (SELECT c.id ${due})`).bind(this.userId, list),
+    ];
+  }
+
   statements(): D1PreparedStatement[] {
     const db = this.db;
     const u = this.userId;
@@ -363,6 +394,7 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
           .bind(JSON.stringify(c), u, this.schema.language, this.now),
       );
     }
+    s.push(...this.retirements());
     s.push(...this.post);
     return s;
   }

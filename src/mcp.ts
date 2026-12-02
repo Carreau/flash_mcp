@@ -845,6 +845,7 @@ function registerTools(server: McpServer, store: Store): void {
       description:
         "Add free-form front/back notes (sentences, grammar, phrases). reversible adds a back>front card. " +
         "Line breaks (\\n) are allowed and shown, e.g. an instruction on its own line under the sentence; answers are graded ignoring line breaks, spaces and punctuation. " +
+        "extra.retire_after_good: N suspends a card after N good / easy reviews in a row (session_start lists it under retired_cards so you can write a replacement). " +
         "A note with the same front and back as an existing one (compared without furigana markup) is not duplicated. accept: other correct answers. " +
         furiganaNote,
       inputSchema: z.object({
@@ -1033,6 +1034,7 @@ function registerTools(server: McpServer, store: Store): void {
         "after_answer {trap, notes, example?, feedback?}: show it only AFTER the learner answered, never with the prompt (the top-level `notes` is the same after-answer material; feedback = your last feedback on that card). " +
         "Furigana: fields with markup ({今日|きょう}) also come as display[field] (readings still needed, in brackets) and ruby[field] spans {text, reading, show}; show the asked face's display only after the answer. " +
         "ask entries: word faces list accept; front/back faces give answer (as written, with furigana markup), answer_display (all readings in brackets) and variants (other correct answers): each {kanji|kana} segment may be answered in kanji or kana, in any mix. " +
+        "meaning>kana answered with reading and kanji (いぬ/犬): rate this card on the reading; the kanji is a separate meaning>kanji review if the note has that card (the phone UI does this itself). " +
         "Kana faces: only the reading matters; hiragana and katakana are the same answer; romaji (neko) and kanji from IME completion are correct (mention it briefly). accept_with_warning (e.g. the shown kanji itself for kanji>kana) is correct but unverified: rate it as correct with verified: false and say so in one sentence; same for another kanji with the same reading (見ず for 水). " +
         "Cards waiting for grading (UI 'Grade later') are not returned. " +
         "include_not_due: practice ahead of schedule (not-yet-due cards after the due ones); rating such cards counts as an early review. " +

@@ -1305,7 +1305,7 @@
  },
  {
   "name": "add_basic",
-  "description": "Add sentences or other front/back notes (Portuguese front → French back). Same front+back (folded) is not duplicated.",
+  "description": "Add sentences or other front/back notes (Portuguese front → French back). Same front+back (folded) is not duplicated. extra.retire_after_good: N suspends a card after N good / easy reviews in a row (session_start lists it under retired_cards so you can write a replacement).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",

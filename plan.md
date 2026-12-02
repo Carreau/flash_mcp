@@ -58,13 +58,15 @@ fixed too). Left for later, highest priority first:
      links to 上がる (was ambiguous with 上げる).
    - Done: line breaks in fronts were already shown (pre-wrap) and grading already ignored line
      breaks, spaces and punctuation; now said in add_basic's description and the Japanese instructions.
-   - Kana + kanji in one answer on meaning>kana (いぬ/犬, either order, / or ／): grade the kana, check
-     the kanji against the note (homophones はし 橋/箸), report kanji_ok. Open question for Em: does a
-     wrong kanji lower good to hard, or is it only shown?
+   - Done (owner: grade them as independent directions): "いぬ/犬" (either order, / or ／) on a
+     meaning>kana card grades the reading for that card; the kanji is checked against the note
+     (kanji, alt_kanji) and, when the note has an active meaning>kanji card, the app sends a review
+     for it (good / again). /check returns `kanji: {answer, correct, expected, card_id}`.
    - Done: kana faces already graded hiragana = katakana (normalizeJa); now said in the
      instructions and rate's description.
-   - Optional, question for Em: basic-note flag retire_after_good: 2 (suspend after two first-try good /
-     easy, list "retired, write a replacement" in session_start). Manual rotation works today.
+   - Done (owner: yes): basic-note `extra.retire_after_good: N` suspends a card after N good / easy
+     reviews in a row (checked in the write batch of rate / session_end / UI; logged in card_nudges
+     with reason "retired"); session_start lists `retired_cards` since the last lesson.
 4. **UI.**
    - Card faces: show `\n` in fronts as line breaks (white-space: pre-line; test cards in deck "Test",
      tag test-newline); move sentence-card instructions to Japanese on their own line (content, teacher).
@@ -127,6 +129,33 @@ o capital and a capital, because meanings compared by substring. matchWord now p
 alternative over a partial one (shared `meaningMatch` in store-word.ts; languages give `meaningSet`).
 
 (Fixed with R2: app.html faceLabel now names the language's meaning language.)
+
+### Teacher's updated list (pasted 2 Dec, after the first deploy)
+
+Status against today's work; open items first.
+
+- 1a. Write `plan` outside session_end (on teaching_items, or a set_plan tool): open.
+- 1b. Queue order: sort by priority, status as tie-break (or `queue_order`): open.
+- 1c. `note_refs` on items: content references like reviews ({kanji?, kana}, {front_contains}),
+  unmatched in teaching.problems: open.
+- 1d. exercises, teaching_export, word "new" status: open (as in item 1 above).
+- 2a. `format: "md"` on read tools (session_start brief, teaching_items, get_pending_grading,
+  lesson_history, stale_words, search_notes): one markdown line per entry, ids inline: open.
+- 2b. Furigana once (no display / ruby unless asked), local time only (no ISO twin), no empty or
+  default values: done for the lean tools (item 2); open for session_start, get_due, teaching_items,
+  lesson_history and the rest. hardest_notes dedupe: done.
+- 2c. Write tools return counts, ids and problems (verbose for the echo): done for rate,
+  update_notes, session_end (already compact) and dry_run nudges; open for teaching_items upsert,
+  nudge_cards, dry_run reviews / add entries as one line each.
+- 3. Smaller tool surface: shorter descriptions with shared rules in the instructions; drop or merge
+     set_schedule, update_note, bulk_import, stats, stale_words / lesson_history (session_start has
+     them; check the UI); ask_mode "grouped" and include_held_cards only if the UI uses them. Open;
+     one endpoint with a `language` parameter is a bigger question (see the source / target idea).
+- 4. Session bookkeeping: done (deployed 2 Dec).
+- 5. front_contains word candidates, furigana links, line breaks: done. Pending answer keeps the
+     front as seen: open (needs a column on pending answers).
+- 6. UI: いぬ/犬 split: done. Line breaks shown: already (pre-wrap). Open: alt_backs as a list, TTS,
+     progress in the nav bar, deck-free tag + direction practice view.
 
 ### Adding a word language (as of R2)
 

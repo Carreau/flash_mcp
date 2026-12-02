@@ -373,7 +373,7 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
   server.registerTool(
     "add_basic",
     {
-      description: `Add sentences or other front/back notes (${cfg.language} front → ${cfg.meaningLanguage} back). Same front+back (folded) is not duplicated.`,
+      description: `Add sentences or other front/back notes (${cfg.language} front → ${cfg.meaningLanguage} back). Same front+back (folded) is not duplicated. extra.retire_after_good: N suspends a card after N good / easy reviews in a row (session_start lists it under retired_cards so you can write a replacement).`,
       inputSchema: z.object({ deck: short(), cards: z.array(z.object(basicFields)).min(1).max(100), tz: tzSchema() }),
       annotations: rw,
     },
