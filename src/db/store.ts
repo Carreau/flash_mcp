@@ -461,7 +461,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     if (keys.size) {
       const { results } = await this.db
         .prepare(
-          `SELECT DISTINCT n.id, n.kanji, n.kana, n.meaning FROM notes n JOIN json_each(?) j ON substr(n.kanji, 1, length(j.value)) = j.value
+          `SELECT DISTINCT n.id, n.kanji, n.kana, n.meaning FROM ${this.t.notes} n JOIN json_each(?) j ON substr(n.kanji, 1, length(j.value)) = j.value
            WHERE n.user_id = ? AND n.type = 'word' AND n.kanji IS NOT NULL`,
         )
         .bind(JSON.stringify([...keys]), this.userId)
@@ -586,8 +586,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           .prepare(
             `SELECT n.kanji, n.kana, MAX(CASE WHEN c.state = 2 AND c.stability >= ?1 THEN 1 ELSE 0 END) AS known
              FROM (SELECT DISTINCT value FROM json_each(?3) WHERE value != '') j
-             CROSS JOIN notes n ON n.user_id = ?2 AND COALESCE(n.kanji, '') = j.value AND n.type = 'word'
-             LEFT JOIN cards c ON c.note_id = n.id AND c.direction = 'kanji>kana'
+             CROSS JOIN ${this.t.notes} n ON n.user_id = ?2 AND COALESCE(n.kanji, '') = j.value AND n.type = 'word'
+             LEFT JOIN ${this.t.cards} c ON c.note_id = n.id AND c.direction = 'kanji>kana'
              GROUP BY n.id`,
           )
           .bind(this.settingsFrom(settings).furigana_known_days, this.userId, JSON.stringify([...keys]))
@@ -630,7 +630,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           .prepare(
             `SELECT n.id, n.kanji, n.kana, n.meaning
              FROM (SELECT DISTINCT value FROM json_each(?2) WHERE value != '') j
-             CROSS JOIN notes n ON n.user_id = ?1 AND COALESCE(n.kanji, '') = j.value AND n.type = 'word'`,
+             CROSS JOIN ${this.t.notes} n ON n.user_id = ?1 AND COALESCE(n.kanji, '') = j.value AND n.type = 'word'`,
           )
           .bind(this.userId, JSON.stringify(keys))
       : null;
@@ -652,7 +652,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   private async linkScan() {
     const { results } = await this.db
       .prepare(
-        `SELECT id, front, back, notes, trap, extra FROM notes WHERE user_id = ? AND (instr(front, '{') > 0
+        `SELECT id, front, back, notes, trap, extra FROM ${this.t.notes} WHERE user_id = ? AND (instr(front, '{') > 0
            OR instr(back, '{') > 0 OR instr(notes, '{') > 0 OR instr(trap, '{') > 0 OR instr(substr(extra, 2), '{') > 0)`,
       )
       .bind(this.userId)
@@ -696,7 +696,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const id = this.id();
     await this.db
       .prepare(
-        `INSERT INTO decks (id, user_id, name, description, default_directions, basic_directions, created_at)
+        `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, basic_directions, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
       )
       .bind(
@@ -737,7 +737,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     w.pre.push(
       this.db
         .prepare(
-          `UPDATE decks SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
+          `UPDATE ${this.t.decks} SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
              description = CASE WHEN ?3 THEN ?4 ELSE description END,
              basic_directions = CASE WHEN ?7 THEN ?8 ELSE basic_directions END WHERE id = ?5 AND user_id = ?6`,
         )
@@ -763,12 +763,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       const enabled = [...(opts.default_directions ?? deck.default_directions ?? DEFAULT_WORD_DIRECTIONS)];
       const [notes, cards] = await Promise.all([
         this.db
-          .prepare(`SELECT * FROM notes WHERE user_id = ? AND deck_id = ? AND type = 'word'`)
+          .prepare(`SELECT * FROM ${this.t.notes} WHERE user_id = ? AND deck_id = ? AND type = 'word'`)
           .bind(this.userId, deck.id)
           .all<NoteRow>(),
         this.db
           .prepare(
-            `SELECT c.* FROM cards c JOIN notes n ON n.id = c.note_id
+            `SELECT c.* FROM ${this.t.cards} c JOIN ${this.t.notes} n ON n.id = c.note_id
              WHERE c.user_id = ? AND n.deck_id = ? AND n.type = 'word'`,
           )
           .bind(this.userId, deck.id)
@@ -856,7 +856,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     if (!keys.size) return map;
     const { results } = await this.db
       .prepare(
-        `SELECT id, kanji, kana FROM notes
+        `SELECT id, kanji, kana FROM ${this.t.notes}
          WHERE user_id = ? AND type = 'word' AND COALESCE(kanji, '') || char(9) || kana IN (SELECT value FROM json_each(?))`,
       )
       .bind(this.userId, JSON.stringify([...keys]))
@@ -869,7 +869,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   private async mergeContext(kanas: readonly (string | null | undefined)[]): Promise<MergeContext> {
     const { results } = await this.db
       .prepare(
-        `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+        `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
          WHERE n.user_id = ? AND n.type = 'word' AND n.kana IN (SELECT value FROM json_each(?))`,
       )
       .bind(this.userId, JSON.stringify(lookupKeys(kanas)))
@@ -1054,7 +1054,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     // Marked-up notes ({今日|きょう}) are compared without markup, so they are all read.
     const { results } = await this.db
       .prepare(
-        `SELECT id, front, back, external_id FROM notes
+        `SELECT id, front, back, external_id FROM ${this.t.notes}
          WHERE user_id = ?1 AND type = 'basic'
            AND (front || char(9) || back IN (SELECT value FROM json_each(?2))
                 OR external_id IN (SELECT value FROM json_each(?3))
@@ -1192,7 +1192,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   private async noteRow(noteId: string) {
     const n = await this.db
-      .prepare(`SELECT * FROM notes WHERE id = ? AND user_id = ?`)
+      .prepare(`SELECT * FROM ${this.t.notes} WHERE id = ? AND user_id = ?`)
       .bind(noteId, this.userId)
       .first<NoteRow>();
     if (!n) throw new UserError(`No note ${noteId}`);
@@ -1203,7 +1203,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     if (!ids.length) return [];
     const { results } = await this.db
       .prepare(
-        `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+        `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
          WHERE n.user_id = ? AND n.id IN (SELECT value FROM json_each(?))`,
       )
       .bind(this.userId, JSON.stringify(ids))
@@ -1228,8 +1228,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const n = await this.noteRow(noteId);
     const [cards, tags, deck] = await Promise.all([
       this.cardsOf(noteId),
-      this.db.prepare(`SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag`).bind(noteId).all<{ tag: string }>(),
-      this.db.prepare(`SELECT name FROM decks WHERE id = ?`).bind(n.deck_id).first<{ name: string }>(),
+      this.db
+        .prepare(`SELECT tag FROM ${this.t.noteTags} WHERE note_id = ? ORDER BY tag`)
+        .bind(noteId)
+        .all<{ tag: string }>(),
+      this.db.prepare(`SELECT name FROM ${this.t.decks} WHERE id = ?`).bind(n.deck_id).first<{ name: string }>(),
     ]);
     return this.presentNote(
       n,
@@ -1245,7 +1248,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       this.notesByIds(ids),
       this.cardsOfNotes(ids),
       this.db
-        .prepare(`SELECT note_id, tag FROM note_tags WHERE note_id IN (SELECT value FROM json_each(?)) ORDER BY tag`)
+        .prepare(
+          `SELECT note_id, tag FROM ${this.t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?)) ORDER BY tag`,
+        )
         .bind(JSON.stringify(ids))
         .all<{ note_id: string; tag: string }>(),
     ]);
@@ -1380,7 +1385,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     disable.forEach((d) => cur.delete(d));
     n.enabled_directions = JSON.stringify([...cur]);
     await this.db
-      .prepare(`UPDATE notes SET enabled_directions = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+      .prepare(`UPDATE ${this.t.notes} SET enabled_directions = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
       .bind(n.enabled_directions, this.clock(), noteId, this.userId)
       .run();
     await this.reconcile(n);
@@ -1390,7 +1395,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   async deleteNote(noteId: string) {
     await this.noteRow(noteId);
     // D1 enforces foreign keys, so this cascades to cards, tags and review_log.
-    await this.db.prepare(`DELETE FROM notes WHERE id = ? AND user_id = ?`).bind(noteId, this.userId).run();
+    await this.db.prepare(`DELETE FROM ${this.t.notes} WHERE id = ? AND user_id = ?`).bind(noteId, this.userId).run();
     return { deleted: noteId };
   }
 
@@ -1404,16 +1409,16 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const { results } = await this.db
       .prepare(
         `SELECT n.id, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, d.name AS deck_name,
-           (SELECT COUNT(*) FROM cards c WHERE c.note_id = n.id) AS cards,
-           (SELECT COUNT(*) FROM review_log r JOIN cards c ON c.id = r.card_id WHERE c.note_id = n.id) AS reviews
-         FROM notes n JOIN decks d ON d.id = n.deck_id
+           (SELECT COUNT(*) FROM ${this.t.cards} c WHERE c.note_id = n.id) AS cards,
+           (SELECT COUNT(*) FROM ${this.t.reviewLog} r JOIN ${this.t.cards} c ON c.id = r.card_id WHERE c.note_id = n.id) AS reviews
+         FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
          WHERE n.user_id = ? AND n.id IN (SELECT value FROM json_each(?))`,
       )
       .bind(this.userId, JSON.stringify(ids))
       .all<NoteWithDeck & { cards: number; reviews: number }>();
     if (results.length) {
       await this.db
-        .prepare(`DELETE FROM notes WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
+        .prepare(`DELETE FROM ${this.t.notes} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
         .bind(this.userId, JSON.stringify(results.map((r) => r.id)))
         .run();
     }
@@ -1473,7 +1478,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       vals.push(opts.deck);
     }
     if (opts.tag) {
-      where.push(`EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?)`);
+      where.push(`EXISTS (SELECT 1 FROM ${this.t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`);
       vals.push(opts.tag);
     }
     if (opts.type) {
@@ -1482,10 +1487,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }
     if (opts.suspended != null) {
       where.push(
-        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM cards c WHERE c.note_id = n.id AND c.suspended = 1)`,
+        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM ${this.t.cards} c WHERE c.note_id = n.id AND c.suspended = 1)`,
       );
     }
-    const sql = `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+    const sql = `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
                WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`;
     vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
     const { results } = await this.db
@@ -1497,11 +1502,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const ids = JSON.stringify(results.map((r) => r.id));
     const [cards, tags] = await Promise.all([
       this.db
-        .prepare(`SELECT * FROM cards WHERE user_id = ? AND note_id IN (SELECT value FROM json_each(?))`)
+        .prepare(`SELECT * FROM ${this.t.cards} WHERE user_id = ? AND note_id IN (SELECT value FROM json_each(?))`)
         .bind(this.userId, ids)
         .all<CardRow>(),
       this.db
-        .prepare(`SELECT note_id, tag FROM note_tags WHERE note_id IN (SELECT value FROM json_each(?))`)
+        .prepare(`SELECT note_id, tag FROM ${this.t.noteTags} WHERE note_id IN (SELECT value FROM json_each(?))`)
         .bind(ids)
         .all<{ note_id: string; tag: string }>(),
     ]);
@@ -1536,7 +1541,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const keys = lookupKeys(opts.words.map((w) => w.kana));
     const { results } = await this.db
       .prepare(
-        `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+        `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
          WHERE n.user_id = ? AND n.type = 'word' AND n.kana IN (SELECT value FROM json_each(?))`,
       )
       .bind(this.userId, JSON.stringify(keys))
@@ -1975,7 +1980,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         .prepare(
           `SELECT r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at,
                 n.id AS note_id, n.type, n.kanji, n.kana, n.meaning, n.front, n.back
-         FROM review_log r JOIN cards c ON c.id = r.card_id JOIN notes n ON n.id = c.note_id
+         FROM ${this.t.reviewLog} r JOIN ${this.t.cards} c ON c.id = r.card_id JOIN ${this.t.notes} n ON n.id = c.note_id
          WHERE r.user_id = ? AND r.feedback IS NOT NULL ${opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : ""}
          ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
         )
@@ -2088,7 +2093,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   ) {
     const { results } = await this.db
       .prepare(
-        `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
+        `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
          WHERE n.user_id = ?1 AND ((n.type = 'word' AND n.kana IN (SELECT value FROM json_each(?2)))
                                 OR (n.type = 'basic' AND (?4 = 1 OR n.front IN (SELECT value FROM json_each(?3)) OR instr(n.front, '{') > 0))
                                 OR (n.type = 'word' AND n.kanji IN (SELECT value FROM json_each(?5))))`,
@@ -2295,7 +2300,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       this.contentNotes(kanaKeys, frontKeys, allBasics, kanjiKeys),
       cardIds.length
         ? this.db
-            .prepare(`SELECT * FROM cards WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
+            .prepare(`SELECT * FROM ${this.t.cards} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
             .bind(this.userId, JSON.stringify(cardIds))
             .all<CardRow>()
             .then((r) => r.results)
