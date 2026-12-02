@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./model/directions";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
 import { type NudgeInput, compactSessionEnd } from "./db/core";
+import { leanDryRun, leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
 import { ITEM_KINDS, ITEM_RESULTS, ITEM_STATUSES } from "./model/teaching";
 import { FIELD_MAX, type Store, UserError } from "./db/store";
 
@@ -203,6 +204,14 @@ export const basicContentFields = {
   back_contains: z.string().max(500).optional().describe("Same on the back (with front_contains: both must match)"),
 };
 
+/** The lean-result switch of search_notes, rate, update_notes and get_pending_grading. */
+export const verboseFlag = z
+  .boolean()
+  .optional()
+  .describe(
+    "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+  );
+
 /** session_end output switches (every language). */
 export const sessionEndFlags = {
   verbose: z
@@ -215,7 +224,7 @@ export const sessionEndFlags = {
     .boolean()
     .optional()
     .describe(
-      "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and the nudges' cards. Validation errors still throw. Then send the same call without dry_run",
+      "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and one line per nudge (its card's new state, or why it would be skipped; verbose: true gives the full schedule). Validation errors still throw. Then send the same call without dry_run",
     ),
 };
 
@@ -228,8 +237,12 @@ export async function runSessionEnd<I, R extends Parameters<typeof compactSessio
   id: string,
   input: I,
   flags: { verbose?: boolean; dry_run?: boolean },
+  tz: string,
 ) {
-  if (flags.dry_run) return store.sessionEndDryRun(id, input);
+  if (flags.dry_run) {
+    const dry = await store.sessionEndDryRun(id, input);
+    return flags.verbose ? dry : leanDryRun(dry as object, tz);
+  }
   const r = await store.sessionEnd(id, input);
   return flags.verbose ? r : compactSessionEnd(r);
 }
@@ -745,7 +758,7 @@ function registerTools(server: McpServer, store: Store): void {
       annotations: rw,
     },
     wrap(async ({ session_id, verbose, dry_run, ...a }, tz) =>
-      runSessionEnd(store, session_id, { ...a, tz } as never, { verbose, dry_run }),
+      runSessionEnd(store, session_id, { ...a, tz } as never, { verbose, dry_run }, tz),
     ),
   );
 
@@ -910,7 +923,8 @@ function registerTools(server: McpServer, store: Store): void {
     "search_notes",
     {
       description:
-        "Find notes by text (matches kanji, kana, meaning, front, back, notes), deck, tag or type. Returns cards with their schedule.",
+        "Find notes by text (matches kanji, kana, meaning, front, back, notes), deck, tag or type. " +
+        "Returns per note note_id, deck, faces, tags (missing_links when asked) and cards: one line per direction, 'state, due <local time>, suspended (card_id)'.",
       inputSchema: z.object({
         query: z.string().optional(),
         deck: short().optional(),
@@ -926,11 +940,15 @@ function registerTools(server: McpServer, store: Store): void {
           .describe("Only notes whose furigana links a word with no note; lists them per note (add with add_words)"),
         limit: z.number().int().min(1).max(100).optional().describe("Default 50, max 100; page with offset"),
         offset: z.number().int().min(0).optional(),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: ro,
     },
-    wrap(async ({ tz: _, ...a }) => store.searchNotes(a)),
+    wrap(async ({ tz: _, verbose, ...a }, tz) => {
+      const notes = await store.searchNotes(a);
+      return verbose ? notes : leanNotes(notes, tz);
+    }),
   );
 
   server.registerTool(
@@ -951,17 +969,22 @@ function registerTools(server: McpServer, store: Store): void {
     "update_notes",
     {
       description:
-        "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits.",
+        "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits. " +
+        "Returns per note note_id, the fields the update named (as stored now) and furigana_problems / waiting_for_face if any.",
       inputSchema: z.object({
         updates: z
           .array(z.object({ note_id: z.string(), ...noteEdit }))
           .min(1)
           .max(100),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
-    wrap(async (a) => store.updateNotes(a.updates)),
+    wrap(async (a) => {
+      const res = await store.updateNotes(a.updates);
+      return a.verbose ? res : leanUpdates(res, a.updates);
+    }),
   );
 
   server.registerTool(
@@ -1064,7 +1087,7 @@ function registerTools(server: McpServer, store: Store): void {
         "reviewed_at may be in the past, e.g. for ratings from a lesson; out-of-order history is replayed. Accepts ISO with offset or local 'YYYY-MM-DD HH:mm' in tz. " +
         "answer: what the learner actually said/typed (optional, kept in history). feedback: shown to the learner in the UI. " +
         "Grading answers from get_pending_grading: card_id + rating (+ feedback); reviewed_at, answer and source default to the waiting answer's. " +
-        "interval_days = next due − reviewed_at. " +
+        "Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). " +
         EASY_SIBLINGS_NOTE,
       inputSchema: z.object({
         reviews: z
@@ -1085,11 +1108,15 @@ function registerTools(server: McpServer, store: Store): void {
           )
           .min(1)
           .max(100),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
-    wrap(async (a, tz) => store.rate(a.reviews, { tz })),
+    wrap(async (a, tz) => {
+      const res = await store.rate(a.reviews, { tz });
+      return a.verbose ? res : leanRate(res, tz);
+    }),
   );
 
   server.registerTool(
@@ -1122,16 +1149,20 @@ function registerTools(server: McpServer, store: Store): void {
     {
       description:
         "Answers the learner typed in the phone UI and sent with 'Grade later' (sentences, free production the UI can't check), oldest first. " +
-        "Per item: card_id, note_id, deck, direction (shown>asked), faces (front/back or kanji/kana/meaning, raw with furigana markup, plus display/ruby), accept (word faces) or expected {answer, answer_display, variants} (front/back: the model answer with furigana markup and the other correct answers; each {kanji|kana} segment may be answered in kanji or kana, in any mix), trap, notes, extra, the learner's answer, answered_at. " +
+        "Per item: card_id, direction (shown>asked), shown_text (the face the learner saw, with furigana markup), accept (word faces) or expected {answer, variants} (front/back: the model answer with furigana markup and the other correct answers; each {kanji|kana} segment may be answered in kanji or kana, in any mix), trap, notes, the learner's answer, answered_at (local). verbose: true adds note_id, deck, all faces with display/ruby, extra, source. " +
         "Grade each with rate (card_id, rating, optional feedback; reviewed_at/answer/source default to the waiting answer's) or in session_end. Until graded, the card is not asked again.",
       inputSchema: z.object({
         deck: short().optional(),
         limit: z.number().int().min(1).max(200).optional().describe("Default 50"),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: ro,
     },
-    wrap(async (a) => store.pendingGrading(a)),
+    wrap(async ({ verbose, tz: _, ...a }, tz) => {
+      const res = await store.pendingGrading(a);
+      return verbose ? res : leanPending(res, tz);
+    }),
   );
 
   server.registerTool(

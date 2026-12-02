@@ -857,7 +857,7 @@
      "type": "boolean"
     },
     "dry_run": {
-     "description": "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and the nudges' cards. Validation errors still throw. Then send the same call without dry_run",
+     "description": "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and one line per nudge (its card's new state, or why it would be skipped; verbose: true gives the full schedule). Validation errors still throw. Then send the same call without dry_run",
      "type": "boolean"
     },
     "tz": {
@@ -1551,7 +1551,7 @@
  },
  {
   "name": "search_notes",
-  "description": "Find notes by text (matches kanji, kana, meaning, front, back, notes), deck, tag or type. Returns cards with their schedule.",
+  "description": "Find notes by text (matches kanji, kana, meaning, front, back, notes), deck, tag or type. Returns per note note_id, deck, faces, tags (missing_links when asked) and cards: one line per direction, 'state, due <local time>, suspended (card_id)'.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -1591,6 +1591,10 @@
      "type": "integer",
      "minimum": 0,
      "maximum": 9007199254740991
+    },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
     },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
@@ -1731,7 +1735,7 @@
  },
  {
   "name": "update_notes",
-  "description": "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits.",
+  "description": "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits. Returns per note note_id, the fields the update named (as stored now) and furigana_problems / waiting_for_face if any.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -1852,6 +1856,10 @@
        "note_id"
       ]
      }
+    },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
     },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
@@ -2051,7 +2059,7 @@
  },
  {
   "name": "rate",
-  "description": "Record review results, one entry per card_id (for content-addressed ratings at the end of a lesson use session_end). reviewed_at may be in the past, e.g. for ratings from a lesson; out-of-order history is replayed. Accepts ISO with offset or local 'YYYY-MM-DD HH:mm' in tz. answer: what the learner actually said/typed (optional, kept in history). feedback: shown to the learner in the UI. Grading answers from get_pending_grading: card_id + rating (+ feedback); reviewed_at, answer and source default to the waiting answer's. interval_days = next due − reviewed_at. Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "description": "Record review results, one entry per card_id (for content-addressed ratings at the end of a lesson use session_end). reviewed_at may be in the past, e.g. for ratings from a lesson; out-of-order history is replayed. Accepts ISO with offset or local 'YYYY-MM-DD HH:mm' in tz. answer: what the learner actually said/typed (optional, kept in history). feedback: shown to the learner in the UI. Grading answers from get_pending_grading: card_id + rating (+ feedback); reviewed_at, answer and source default to the waiting answer's. Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2134,6 +2142,10 @@
       ]
      }
     },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
+    },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
@@ -2202,7 +2214,7 @@
  },
  {
   "name": "get_pending_grading",
-  "description": "Answers the learner typed in the phone UI and sent with 'Grade later' (sentences, free production the UI can't check), oldest first. Per item: card_id, note_id, deck, direction (shown>asked), faces (front/back or kanji/kana/meaning, raw with furigana markup, plus display/ruby), accept (word faces) or expected {answer, answer_display, variants} (front/back: the model answer with furigana markup and the other correct answers; each {kanji|kana} segment may be answered in kanji or kana, in any mix), trap, notes, extra, the learner's answer, answered_at. Grade each with rate (card_id, rating, optional feedback; reviewed_at/answer/source default to the waiting answer's) or in session_end. Until graded, the card is not asked again.",
+  "description": "Answers the learner typed in the phone UI and sent with 'Grade later' (sentences, free production the UI can't check), oldest first. Per item: card_id, direction (shown>asked), shown_text (the face the learner saw, with furigana markup), accept (word faces) or expected {answer, variants} (front/back: the model answer with furigana markup and the other correct answers; each {kanji|kana} segment may be answered in kanji or kana, in any mix), trap, notes, the learner's answer, answered_at (local). verbose: true adds note_id, deck, all faces with display/ruby, extra, source. Grade each with rate (card_id, rating, optional feedback; reviewed_at/answer/source default to the waiting answer's) or in session_end. Until graded, the card is not asked again.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2216,6 +2228,10 @@
      "type": "integer",
      "minimum": 1,
      "maximum": 200
+    },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
     },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",

@@ -427,7 +427,9 @@ describe.each(WORD_CODES)("%s: word-language contract", (code) => {
     const next = await store.sessionStart({ include_due: false, since: "2026-12-02T00:00:00Z" });
     const deck = next.decks.find((d) => d.deck === fx.deck)!;
     expect(deck.struggled_since.map((x: Rec) => x[W])).toEqual(expect.arrayContaining([fx.word.key, fx.unknown.key]));
-    expect(deck.hardest_notes.length).toBeGreaterThan(0);
+    // Hardest notes already in struggled_since aren't repeated.
+    const struggled = new Set(deck.struggled_since.map((x: Rec) => x.note_id));
+    expect(deck.hardest_notes.every((h: Rec) => !struggled.has(h.note_id))).toBe(true);
   });
 
   it("sessions and lesson notes are isolated from Japanese and the other word languages", async () => {

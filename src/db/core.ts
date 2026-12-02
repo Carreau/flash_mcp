@@ -3542,13 +3542,14 @@ export class StoreCore<
               };
             },
           ),
+        // Notes already in struggled_since (with their failed answers) aren't listed again.
         hardest_notes: hardest.results
-          .filter((h) => h.deck === d.name)
+          .filter(
+            (h) => h.deck === d.name && !struggled.results.some((x) => x.deck === d.name && x.note_id === h.note_id),
+          )
           .map(({ deck: _, rk: __, ...row }): Record<string, unknown> => {
             const [faces, h] = this.splitSummary(row);
-            // Listed in struggled_since too (with the failed answers there).
-            const also = struggled.results.some((x) => x.deck === d.name && x.note_id === row.note_id);
-            return { ...faces, ...h, ...(also ? { in_struggled_since: true } : {}) };
+            return { ...faces, ...h };
           }),
         reviews_since_by_source: Object.fromEntries(
           bySource.results.filter((s) => s.deck === d.name).map((s) => [s.source, s.reviews]),

@@ -41,11 +41,14 @@ fixed too). Left for later, highest priority first:
    - `teaching_export`: compact markdown views (queue + plan, solid items + well-known words, word
      notes by topic tag) so the project documents can be regenerated or dropped.
    - Maybe: let the teacher delete or rename an item (today: set it solid, or keep it).
-2. **Shorter results.** `compact` (or a lean default) on: get_pending_grading (card_id, shown face
-   text, expected, accept, trap, answer, answered_at; no ruby / display), rate (card_id, rating,
-   next_due), update_notes (note_id, changed fields, furigana_problems), session_end dry_run nudges (one
-   line each), search_notes (note_id, faces, tags, one line per card: direction, state, due,
-   suspended). session_start: drop hardest_notes already flagged in_struggled_since.
+2. **Shorter results: done.** Lean by default, `verbose: true` for the full result (src/lean.ts, at
+   the MCP layer; stores and the web UI unchanged): search_notes (note_id, deck, faces, tags, cards as
+   one line per direction "state, due <local>, suspended (card_id)"), rate (card_id, rating, local
+   next_due), update_notes (note_id, the named fields, furigana_problems / waiting_for_face),
+   get_pending_grading (card_id, direction, shown_text, accept / expected without display forms, parts,
+   trap, notes, answer, local answered_at), session_end dry_run nudges (one line each, "would be
+   skipped (why)"). session_start's hardest_notes leaves out notes already in struggled_since (the
+   in_struggled_since flag is gone). update_note (single) still returns the whole note.
 3. **Small server items.**
    - session_end dry_run: mark a nudge on a new card "would be skipped" instead of an "after" block.
    - A pending answer keeps the card's front as the learner saw it (cards edited before grading).

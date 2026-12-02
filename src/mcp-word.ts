@@ -3,6 +3,7 @@ import { z } from "zod";
 import { FIELD_MAX } from "./db/core";
 import type { AskMode, BulkRowBase, NoteUpdateBase, ReviewInputBase, WordInputBase, WordStore } from "./db/store-word";
 import type { BaseNoteFieldUpdate, BaseNoteInsert } from "./db/writes";
+import { leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
 import {
   SERVER_DATE,
   RECENT_LESSONS_NOTE,
@@ -11,6 +12,7 @@ import {
   nudgeItem,
   runSessionEnd,
   sessionEndFlags,
+  verboseFlag,
   hashToolDefs,
   listToolDefs,
   registerLessonHistoryTool,
@@ -301,7 +303,7 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
       annotations: rw,
     },
     wrap(async ({ session_id, verbose, dry_run, ...a }, tz) =>
-      runSessionEnd(store, session_id, { ...a, tz } as never, { verbose, dry_run }),
+      runSessionEnd(store, session_id, { ...a, tz } as never, { verbose, dry_run }, tz),
     ),
   );
 
@@ -436,7 +438,9 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
   server.registerTool(
     "search_notes",
     {
-      description: `Find notes by text (${cfg.searchFields}), deck, tag or type. Returns cards with their schedule.`,
+      description:
+        `Find notes by text (${cfg.searchFields}), deck, tag or type. ` +
+        "Returns per note note_id, deck, faces, tags and cards: one line per direction, 'state, due <local time>, suspended (card_id)'.",
       inputSchema: z.object({
         query: z.string().optional(),
         deck: short().optional(),
@@ -448,11 +452,15 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
           .describe("true: only notes with a suspended (retired) card; false: only notes with none suspended"),
         limit: z.number().int().min(1).max(100).optional(),
         offset: z.number().int().min(0).optional(),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: ro,
     },
-    wrap(async ({ tz: _, ...a }) => store.searchNotes(a)),
+    wrap(async ({ tz: _, verbose, ...a }, tz) => {
+      const notes = await store.searchNotes(a);
+      return verbose ? notes : leanNotes(notes, tz);
+    }),
   );
 
   server.registerTool(
@@ -468,17 +476,22 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
   server.registerTool(
     "update_notes",
     {
-      description: "Edit several notes in one atomic call (same fields as update_note).",
+      description:
+        "Edit several notes in one atomic call (same fields as update_note). Returns per note note_id and the fields the update named (as stored now).",
       inputSchema: z.object({
         updates: z
           .array(z.object({ note_id: z.string(), ...noteEdit }))
           .min(1)
           .max(100),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
-    wrap(async (a) => store.updateNotes(a.updates as never)),
+    wrap(async (a) => {
+      const res = await store.updateNotes(a.updates);
+      return a.verbose ? res : leanUpdates(res, a.updates);
+    }),
   );
 
   server.registerTool(
@@ -546,7 +559,8 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
     {
       description:
         `Grading: ${cfg.rules} ` +
-        `Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: ${cfg.rateParts}. interval_days = next due − reviewed_at. ` +
+        `Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: ${cfg.rateParts}. ` +
+        "Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). " +
         EASY_SIBLINGS_NOTE,
       inputSchema: z.object({
         reviews: z
@@ -565,11 +579,15 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
           )
           .min(1)
           .max(100),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
-    wrap(async (a, tz) => store.rate(a.reviews as never, { tz })),
+    wrap(async (a, tz) => {
+      const res = await store.rate(a.reviews as never, { tz });
+      return a.verbose ? res : leanRate(res, tz);
+    }),
   );
 
   server.registerTool(
@@ -601,15 +619,19 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
     "get_pending_grading",
     {
       description:
-        "Answers typed in the phone UI with 'Grade later', oldest first, with faces, accept, parts, trap and the learner's answer. Grade with rate.",
+        "Answers typed in the phone UI with 'Grade later', oldest first: card_id, direction, shown_text (the face shown), full form, accept, parts, trap, notes, the learner's answer, answered_at (local). verbose: true adds note_id, deck, all faces, extra. Grade with rate.",
       inputSchema: z.object({
         deck: short().optional(),
         limit: z.number().int().min(1).max(200).optional(),
+        verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: ro,
     },
-    wrap(async (a) => store.pendingGrading(a)),
+    wrap(async ({ verbose, tz: _, ...a }, tz) => {
+      const res = await store.pendingGrading(a);
+      return verbose ? res : leanPending(res, tz);
+    }),
   );
 
   server.registerTool(

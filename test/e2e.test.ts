@@ -220,7 +220,14 @@ describe("oauth + mcp end to end", () => {
       })),
     });
     expect(rated.data).toHaveLength(2);
-    expect(rated.data[0].next_due_local).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d \(Europe\/Paris\)$/);
+    // Lean result: next_due as local wall-clock time (verbose: true gives ISO + next_due_local).
+    expect(Object.keys(rated.data[0]).sort()).toEqual(["card_id", "next_due", "rating"]);
+    expect(rated.data[0].next_due).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+    // search_notes: lean cards are one line per direction; verbose: true gives the full card objects.
+    const lean = (await tool("search_notes", { query: "犬" })).data;
+    expect(lean[0].cards["kanji>kana"]).toMatch(/^\w+(, due [-\d: ]+)?(, suspended)? \([-0-9a-f]+\)$/);
+    const full = (await tool("search_notes", { query: "犬", verbose: true })).data;
+    expect(full[0].cards[0]).toHaveProperty("due_local");
 
     const err = await tool("rate", { reviews: [{ card_id: "nope", rating: "good" }] });
     expect(err.isError).toBe(true);

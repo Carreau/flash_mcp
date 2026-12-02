@@ -932,7 +932,7 @@
      "type": "boolean"
     },
     "dry_run": {
-     "description": "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and the nudges' cards. Validation errors still throw. Then send the same call without dry_run",
+     "description": "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and one line per nudge (its card's new state, or why it would be skipped; verbose: true gives the full schedule). Validation errors still throw. Then send the same call without dry_run",
      "type": "boolean"
     },
     "tz": {
@@ -1780,7 +1780,7 @@
  },
  {
   "name": "search_notes",
-  "description": "Find notes by text (word, meaning, verb forms, variants, front, back, notes), deck, tag or type. Returns cards with their schedule.",
+  "description": "Find notes by text (word, meaning, verb forms, variants, front, back, notes), deck, tag or type. Returns per note note_id, deck, faces, tags and cards: one line per direction, 'state, due <local time>, suspended (card_id)'.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -1815,6 +1815,10 @@
      "type": "integer",
      "minimum": 0,
      "maximum": 9007199254740991
+    },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
     },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
@@ -2003,7 +2007,7 @@
  },
  {
   "name": "update_notes",
-  "description": "Edit several notes in one atomic call (same fields as update_note).",
+  "description": "Edit several notes in one atomic call (same fields as update_note). Returns per note note_id and the fields the update named (as stored now).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2172,6 +2176,10 @@
        "note_id"
       ]
      }
+    },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
     },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
@@ -2351,7 +2359,7 @@
  },
  {
   "name": "rate",
-  "description": "Grading: The learner is French and learning English; meanings are in French. Spelling matters in typed answers, but UK and US spellings (colour/color, organise/organize) are both right. Capital letters are ignored, except that \"I\" and proper nouns are not graded. Irregular verbs are graded as parts (base, past, past participle): right base with a wrong or missing past or participle is \"hard\", a wrong base is \"again\". Phrasal verbs: the particle matters (\"give up\" is not \"give in\"), and \"give it up\" is fine. French answers: missing accents are fine, and leading articles (le, la, un) are ignored. Voice lessons: judge what was heard; transcript spelling and capitals don't matter. Pronunciation remarks go in the feedback, never in the rating. Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. interval_days = next due − reviewed_at. Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "description": "Grading: The learner is French and learning English; meanings are in French. Spelling matters in typed answers, but UK and US spellings (colour/color, organise/organize) are both right. Capital letters are ignored, except that \"I\" and proper nouns are not graded. Irregular verbs are graded as parts (base, past, past participle): right base with a wrong or missing past or participle is \"hard\", a wrong base is \"again\". Phrasal verbs: the particle matters (\"give up\" is not \"give in\"), and \"give it up\" is fine. French answers: missing accents are fine, and leading articles (le, la, un) are ignored. Voice lessons: judge what was heard; transcript spelling and capitals don't matter. Pronunciation remarks go in the feedback, never in the rating. Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: irregular verb part results. Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2453,6 +2461,10 @@
       ]
      }
     },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
+    },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
@@ -2521,7 +2533,7 @@
  },
  {
   "name": "get_pending_grading",
-  "description": "Answers typed in the phone UI with 'Grade later', oldest first, with faces, accept, parts, trap and the learner's answer. Grade with rate.",
+  "description": "Answers typed in the phone UI with 'Grade later', oldest first: card_id, direction, shown_text (the face shown), full form, accept, parts, trap, notes, the learner's answer, answered_at (local). verbose: true adds note_id, deck, all faces, extra. Grade with rate.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2534,6 +2546,10 @@
      "type": "integer",
      "minimum": 1,
      "maximum": 200
+    },
+    "verbose": {
+     "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
+     "type": "boolean"
     },
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",

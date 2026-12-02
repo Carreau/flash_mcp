@@ -214,7 +214,8 @@ describe("session_start", () => {
     expect(a.reviews_since_by_source).toEqual({ ui: 1, lesson: 1 });
     expect(a.struggled_since).toHaveLength(1);
     expect(a.struggled_since[0]).toMatchObject({ kanji: "犬", again: 1, latest_rating: "again" });
-    expect(a.hardest_notes[0]).toMatchObject({ kanji: "犬" });
+    // Already in struggled_since, so not repeated in hardest_notes.
+    expect(a.hardest_notes.some((h) => (h as { kanji?: unknown }).kanji === "犬")).toBe(false);
     expect(s.due!.items.every((i) => i.deck === "A")).toBe(true);
     expect(await count(`SELECT COUNT(*) AS n FROM study_sessions WHERE id = ?`, s.session_id)).toBe(1);
   });
@@ -605,11 +606,10 @@ describe("teacher feedback round 2", () => {
     expect((await store.sessionStart({ include_due: false })).decks[0]!.hardest_notes).toEqual([]);
     await store.rate([{ card_id: (await ids(bad!.note_id))[0]!, rating: "hard" }]);
     expect((await store.stats({})).hardest_notes.map((h) => (h as { kanji: string }).kanji)).toEqual(["猫"]);
-    expect(
-      (await store.sessionStart({ include_due: false, since: "2026-10-01" })).decks[0]!.hardest_notes.map(
-        (h) => (h as { kanji?: unknown }).kanji,
-      ),
-    ).toEqual(["猫"]);
+    // session_start lists it in struggled_since (rated hard since then), not again in hardest_notes.
+    const deck = (await store.sessionStart({ include_due: false, since: "2026-10-01" })).decks[0]!;
+    expect(deck.struggled_since.map((h) => (h as { kanji?: unknown }).kanji)).toEqual(["猫"]);
+    expect(deck.hardest_notes).toEqual([]);
   });
 
   it("verified:false is scheduled normally but counted apart; early:true is history only and skipped by replay", async () => {
