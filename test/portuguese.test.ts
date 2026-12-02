@@ -62,6 +62,23 @@ describe("Portuguese language rules", () => {
     });
     expect(parsePortugueseEntry("tudo bem")).toMatchObject({ lemma: "tudo bem", pos: "phrase" });
     expect(parsePortugueseEntry("Tudo bem?")).toMatchObject({ pos: "phrase" });
+    // Review fixes: phrases starting with o/a, invariable plurals, ir, glosses in parentheses, -ês plurals.
+    for (const p of ["a partir de", "a gente", "o que", "a pé", "a gente se vê"])
+      expect(parsePortugueseEntry(p), p).toMatchObject({ lemma: p, pos: "phrase" });
+    expect(parsePortugueseEntry("a máquina de lavar")).toMatchObject({ lemma: "máquina de lavar", article: "a" });
+    expect(parsePortugueseEntry("o guarda-chuva, -s")).toMatchObject({
+      lemma: "guarda-chuva",
+      plural: "os guarda-chuvas",
+    });
+    expect(parsePortugueseEntry("o ônibus, -")).toMatchObject({ plural: "os ônibus" });
+    expect(parsePortugueseEntry("o lápis, inv.")).toMatchObject({ plural: "os lápis" });
+    expect(parsePortugueseEntry("o vírus (inv.)")).toMatchObject({ plural: "os vírus" });
+    expect(parsePortugueseEntry("o mês, -es")).toMatchObject({ plural: "os meses" });
+    expect(parsePortugueseEntry("o país, -es")).toMatchObject({ plural: "os países" });
+    expect(parsePortugueseEntry("a luz, -es")).toMatchObject({ plural: "as luzes" });
+    expect(parsePortugueseEntry("ir (fui, ido)")).toMatchObject({ lemma: "ir", pos: "verb", verb_forms: "fui, ido" });
+    expect(parsePortugueseEntry("mar (mer)")).not.toHaveProperty("pos");
+    expect(parsePortugueseEntry("mar (mer)")).not.toHaveProperty("verb_forms");
   });
 
   it("accepts and checks answers: accents not graded, article and plural as parts", () => {
@@ -122,6 +139,34 @@ describe("Portuguese store", () => {
     });
     expect(l.words.map((w) => w.status)).toEqual(["ambiguous", "found", "found", "found", "not_found"]);
     expect(l.words[3]).toMatchObject({ fuzzy: true, lemma: "pão" });
+  });
+
+  it("non-nouns keep accents in their identity; explicit pos/article: null keep phrases whole", async () => {
+    const out = await pt.addWords("Português", [
+      { lemma: "está", pos: "verb", meaning: "est (estar)" },
+      { lemma: "esta", pos: "determiner", meaning: "cette" },
+      { lemma: "a partir de", meaning: "à partir de" },
+      { lemma: "a pé", pos: "phrase", meaning: "à pied" },
+      { lemma: "a toa", article: null, meaning: "au hasard" },
+    ]);
+    expect(out.map((o) => o.status)).toEqual(["created", "created", "created", "created", "created"]);
+    expect(out.slice(2).map((o) => [o.lemma, o.article ?? null])).toEqual([
+      ["a partir de", null],
+      ["a pé", null],
+      ["a toa", null],
+    ]);
+    // Typed with accents: only the same word; the plain form still matches its own note.
+    const again = await pt.addWords("Português", [
+      { lemma: "está", meaning: "est" },
+      { lemma: "esta", pos: "determiner", meaning: "cette" },
+    ]);
+    expect(again.map((o) => o.status)).toEqual(["exists", "exists"]);
+    // A plural set without its article is shown with it.
+    const [gato] = await pt.addWords("Português", [{ lemma: "gata", article: "a", meaning: "chatte" }]);
+    await pt.updateNote(gato!.note_id!, { plural: "gatas" });
+    const due = await pt.getDue({ deck: "Português", include_not_due: true, limit: 50 });
+    const item = due.items.find((i) => (i.faces as { pt?: string }).pt === "a gata")!;
+    expect(item.after_answer).toMatchObject({ full: "a gata, as gatas" });
   });
 
   it("get_due shows 'o pão' with parts on meaning>pt; session_end matches by content", async () => {

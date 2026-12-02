@@ -6,8 +6,13 @@ import type { ParsedEntryPt, PtArticle } from "./types";
 
 const ARTICLE_RE = /^(o|a|os|as|um|uma|uns|umas)\s+(.+)$/i;
 const DASH_RE = /^[-‐-―−]+$/;
-const NO_PLURAL_RE = /^(sem\s+plural|sans\s+pluriel|no\s+plural|invari[aá]vel|inv\.?)$/i;
-const VERB_RE = /^\p{L}+(ar|er|ir|or|ôr)(-(se|me|te|nos))?$/u;
+const NO_PLURAL_RE = /^(sem\s+plural|sans\s+pluriel|no\s+plural)$/i;
+const INVARIABLE_RE = /^(invari[aá]vel|invariable|inv\.?)$/i;
+const VERB_RE = /^\p{L}*(ar|er|ir|or|ôr)(-(se|me|te|nos))?$/u;
+/** Fixed expressions that start like "article + noun". */
+const PHRASES = new Set(["a gente", "a pé", "a fim de", "a partir de", "o que", "a não ser", "a respeito de"]);
+/** After an article, several words are still a noun when hyphenated or "X de Y" (a máquina de lavar). */
+const COMPOUND_NOUN_RE = /^\S+(\s+(de|do|da|dos|das|em)\s+\S+)?$/i;
 
 type Shape = Omit<ParsedEntryPt, "related" | "warnings">;
 
@@ -40,10 +45,28 @@ function splitTop(s: string, sep: string): string[] {
   return out.map((x) => x.trim()).filter(Boolean);
 }
 
-/** "-s" / "-es" after "gato" / "flor"; else a full form ("os pães", "pães"). */
+/** "mês" + "es" → "meses": a stressed final syllable loses its written accent before -es (inglês → ingleses). */
+function addEs(lemma: string): string {
+  const m = /^(.*)([áâéêóô])([sz])$/u.exec(lemma);
+  if (!m) return `${lemma}es`;
+  const plain: Record<string, string> = { á: "a", â: "a", é: "e", ê: "e", ó: "o", ô: "o" };
+  return `${m[1]}${plain[m[2]!]}${m[3]}es`;
+}
+
+/** "-s" / "-es" after "gato" / "flor"; "inv." or "-" after -s/-x = unchanged (o ônibus, os ônibus); else a full form ("os pães", "pães"). */
 function pluralOf(lemma: string, article: PtArticle, tail: string, warnings: string[]): string | null {
   const t = tail.trim();
-  if (DASH_RE.test(t) || NO_PLURAL_RE.test(t)) return "–";
+  const same = `${pluralArticle(article)} ${lemma}`;
+  if (NO_PLURAL_RE.test(t)) return "–";
+  if (INVARIABLE_RE.test(t)) return same;
+  if (DASH_RE.test(t)) {
+    if (/[sx]$/i.test(lemma)) {
+      warnings.push(`"${t}" read as unchanged plural: ${same}`);
+      return same;
+    }
+    warnings.push(`"${t}" read as no plural (give "inv." for an unchanged plural)`);
+    return "–";
+  }
   const sh = /^[-‐-―−](\p{L}+)$/u.exec(t);
   if (sh) {
     const suffix = sh[1]!.toLowerCase();
@@ -51,7 +74,7 @@ function pluralOf(lemma: string, article: PtArticle, tail: string, warnings: str
       warnings.push(`plural "${t}" not understood: give the full form (os pães)`);
       return null;
     }
-    return `${pluralArticle(article)} ${lemma}${suffix}`;
+    return `${pluralArticle(article)} ${suffix === "es" ? addEs(lemma) : lemma + suffix}`;
   }
   const full = /^(os|as)\s+(.+)$/i.exec(t);
   if (full) return `${full[1]!.toLowerCase()} ${full[2]!}`;
@@ -71,7 +94,7 @@ function parseOne(seg: string, warnings: string[]): Shape {
   const [head = "", ...tail] = splitTop(text, ",");
   let lemma = head;
   const am = ARTICLE_RE.exec(head);
-  if (am && !/[?!.]$/.test(head) && am[2]!.split(" ").length <= 4) {
+  if (am && !/[?!.]$/.test(head) && !PHRASES.has(head.toLowerCase()) && COMPOUND_NOUN_RE.test(am[2]!.trim())) {
     out.article = definiteArticle(am[1]!);
     out.pos = "noun";
     lemma = am[2]!.trim();
@@ -86,15 +109,17 @@ function parseOne(seg: string, warnings: string[]): Shape {
     if (others.length) warnings.push(`ignored extra noun forms: ${others.join(", ")}`);
   } else if (out.pos === "phrase") {
     if (tail.length) lemma = [lemma, ...tail].join(", ");
-  } else if (VERB_RE.test(lemma) && (tail.length || parens.length)) {
+  } else if (VERB_RE.test(lemma) && (tail.length || parens.some((p) => p.includes(",")))) {
+    // Forms after a comma or in "(fiz, feito)"; "mar (mer)" is a gloss, not a verb.
     out.pos = "verb";
   } else if (tail.length) warnings.push(`unparsed extra forms for "${lemma}": ${tail.join(", ")}`);
 
   for (const p of parens) {
-    if (out.pos === "noun" && out.plural === undefined && /^(os|as|pl\.?)\s/i.test(p)) {
-      const pl = pluralOf(lemma, out.article!, p.replace(/^pl\.?\s*:?\s*/i, ""), warnings);
+    const singular = out.article === "o" || out.article === "a";
+    if (singular && out.plural === undefined && (/^(os|as|pl\.?)\s/i.test(p) || INVARIABLE_RE.test(p))) {
+      const pl = pluralOf(lemma, out.article as PtArticle, p.replace(/^pl\.?\s*:?\s*/i, ""), warnings);
       if (pl) out.plural = pl;
-    } else if (out.pos === "verb" && out.verb_forms === undefined) out.verb_forms = p;
+    } else if (out.pos === "verb" && out.verb_forms === undefined && p.includes(",")) out.verb_forms = p;
     else if (/\s/.test(p) && out.example === undefined) out.example = p;
     else warnings.push(`parenthetical "${p}" ignored`);
   }

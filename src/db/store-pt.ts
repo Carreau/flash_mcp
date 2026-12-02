@@ -15,6 +15,7 @@ import {
   parsePortugueseEntry,
   phoneticPt,
   pluralArticle,
+  sameShapePt,
 } from "../lang/pt";
 import { FALLBACK_TZ } from "../model/time";
 import { UserError, clean } from "./core";
@@ -130,10 +131,15 @@ function meaningOverlaps(a: string | null | undefined, b: string | null | undefi
 
 /** The Portuguese face as shown: "o gato", "os óculos", else the lemma. */
 const ptFace = (n: Rec) => (n.article ? `${text(n.article)} ${text(n.lemma)}` : text(n.lemma));
+/** "pães" → "os pães" (a plural stored without its article by update_note); "–" stays. */
+function withPluralArticle(plural: string, article: PtArticle | null): string {
+  if (!article || plural === "–" || /^(os|as)\s/i.test(plural)) return plural;
+  return `${pluralArticle(article)} ${plural}`;
+}
 /** Full form given after the answer: "o pão, os pães" / "fazer (fiz, feito)". */
 function fullForm(n: WordRow) {
   let s = ptFace(n);
-  if (n.plural) s += `, ${text(n.plural)}`;
+  if (n.plural) s += `, ${withPluralArticle(text(n.plural), n.article as PtArticle | null)}`;
   if (n.verb_forms) s += ` (${text(n.verb_forms)})`;
   return s;
 }
@@ -178,7 +184,7 @@ const PORTUGUESE: WordLang<PtDirection> = {
     lemma_phon: phoneticPt(matchKeyPt(lemma)),
     form_key: formKeyPt(article, lemma, normPosPt(fields.pos as string | null | undefined)),
   }),
-  identity: { secondary: "pos", sameCase: () => true },
+  identity: { secondary: "pos", sameCase: sameShapePt },
   parseWord(input) {
     const w = input as unknown as WordInputPt;
     const raw = cleanPt(w.entry) ?? cleanPt(w.lemma);
@@ -192,11 +198,23 @@ const PORTUGUESE: WordLang<PtDirection> = {
     let pos = cleanPt(w.pos);
     let verb_forms = cleanPt(w.verb_forms);
     const extra: Rec = { ...(w.extra ?? {}) };
+    // pos given and not a noun, or article: null → not a noun: "a partir de" (phrase), "a pé".
+    const notNoun = (pos != null && normPosPt(pos) !== "noun") || w.article === null;
     if (looksRaw) {
       const p = parsePortugueseEntry(raw);
-      lemma = p.lemma;
-      // An explicit article wins; a parsed one only when none was given and the text started with one.
-      article ??= p.article ?? null;
+      if (notNoun && p.article) {
+        lemma = raw
+          .replace(/\([^)]*\)/g, " ")
+          .split(/[,;]/)[0]!
+          .replace(/\s+/g, " ")
+          .trim();
+        p.plural = undefined;
+        p.pos = undefined;
+      } else {
+        lemma = p.lemma;
+        // An explicit article wins; a parsed one only when none was given and the text started with one.
+        article ??= p.article ?? null;
+      }
       plural ??= p.plural ?? null;
       pos ??= p.pos ?? null;
       verb_forms ??= p.verb_forms ?? null;

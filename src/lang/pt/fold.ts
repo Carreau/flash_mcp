@@ -1,6 +1,8 @@
-// Folding Brazilian Portuguese text for comparison: case, spacing and accents never matter
-// for identity or lookup ("o pao" is "o pão", "voce" finds "você"). Accent-only pairs differ by
-// article (o avô / a avó, os pais / o país), which the identity keeps.
+// Folding Brazilian Portuguese text for comparison. Case and spacing never matter. Accents:
+// - lookup and typed answers ignore them ("voce" finds "você");
+// - nouns: the identity is article + accent-free lemma ("o pao" is "o pão"; accent-only pairs
+//   differ by article: o avô / a avó, os pais / o país);
+// - other words keep accents in the identity (esta / está, e / é, por / pôr are different words).
 
 const ARTICLE = /^(o|a|os|as|um|uma|uns|umas)\s+/;
 
@@ -26,11 +28,19 @@ export function matchKeyPt(lemma: string): string {
 
 /**
  * Identity of a Portuguese word: article + accent-free lemma for nouns ("o capital" / "a capital"),
- * else "|pos|lemma" so homographs with another part of speech stay apart.
+ * else "|pos|lemma" with accents (esta / está) so homographs with another part of speech stay apart.
  */
 export function formKeyPt(article: string | null | undefined, lemma: string, pos?: string | null): string {
-  const w = stripAccentsPt(foldPt(lemma));
-  return article ? `${article}|${w}` : `|${pos ?? ""}|${w}`;
+  return article ? `${article}|${stripAccentsPt(foldPt(lemma))}` : `|${pos ?? ""}|${foldPt(lemma)}`;
+}
+
+/**
+ * Same written shape for identity without an article: the same accents, or a given form typed
+ * without any accent (voice transcripts, "voce" for "você"). "está" is never "esta".
+ */
+export function sameShapePt(stored: string, given: string): boolean {
+  const g = foldPt(given);
+  return g === stripAccentsPt(g) || foldPt(stored) === g;
 }
 
 const POS_PT: Record<string, string> = {

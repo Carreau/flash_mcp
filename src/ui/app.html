@@ -1363,7 +1363,7 @@ function askForm(p) {
         if (last) doCheck(); else $("#ans-" + p.ask[i + 1].card_id)?.focus();
       } });
     // Browsers can't switch the keyboard for us, so say which one this box expects.
-    const kbLang = inLang || "en";
+    const kbLang = (inLang || "en").split("-")[0];
     const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
       ja ? "あ" : kbLang.toUpperCase());
     return h("div", { class: "field", "data-face": a.face }, h("label", { for: id }, faceLabel(a.face), " ", kb), inp);

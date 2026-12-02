@@ -1,5 +1,5 @@
 export * from "./types";
-export { foldPt, matchKeyPt, formKeyPt, normPosPt, phoneticPt } from "./fold";
+export { foldPt, matchKeyPt, formKeyPt, normPosPt, phoneticPt, sameShapePt } from "./fold";
 export { parsePortugueseEntry, definiteArticle, pluralArticle } from "./parse";
 export { acceptedAnswersPt, answerPartsPt, checkAnswerPt } from "./answers";
 
