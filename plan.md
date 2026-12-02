@@ -119,9 +119,9 @@ refactors must keep them byte-identical (no tools_hash change, no reconnect). Ne
 - Schema: keep per-language tables; instead a generator for a new language's migration and a test that
   copied tables match across languages.
 
-Finding (R3): Portuguese lookup {lemma: "capital", meaning: "capitale"} is ambiguous between o capital
-and a capital: the meaning doesn't narrow homographs that differ only by article (check matchWord's
-meaning filter for article languages).
+Finding (R3), fixed: Portuguese lookup {lemma: "capital", meaning: "capitale"} was ambiguous between
+o capital and a capital, because meanings compared by substring. matchWord now prefers an exact meaning
+alternative over a partial one (shared `meaningMatch` in store-word.ts; languages give `meaningSet`).
 
 (Fixed with R2: app.html faceLabel now names the language's meaning language.)
 

@@ -161,8 +161,8 @@ export interface WordLang<D extends string> {
   queryKeys(word: string): string[];
   /** Folded keys a note matches exactly (its fold column, its variants). */
   noteKeys(n: WordRow): string[];
-  /** Do two meanings share an alternative (narrows several hits; a different meaning means another word)? */
-  meaningOverlaps(a: string | null | undefined, b: string | null | undefined): boolean;
+  /** A meaning's normalised alternatives ("to run; sprint" → run, sprint), compared by meaningMatch. */
+  meaningSet(m: string | null | undefined): Set<string>;
 
   /** get_due / pending faces of a word note ({de: "der Schlüssel", meaning}). */
   dueFaces(n: WordRow): Rec;
@@ -299,6 +299,18 @@ export interface NoteUpdateBase {
 
 // ---------- helpers ----------
 
+/**
+ * How two meanings compare: "exact" when they share an alternative, "partial" when one alternative
+ * contains another ("capitale" / "capital"), else null. Narrowing prefers exact over partial hits.
+ */
+function meaningMatch<D extends string>(lang: WordLang<D>, a: string | null | undefined, b: string | null | undefined) {
+  const x = lang.meaningSet(a);
+  const ys = [...lang.meaningSet(b)];
+  if (ys.some((y) => x.has(y))) return "exact";
+  for (const y of ys) for (const v of x) if (v.includes(y) || y.includes(v)) return "partial";
+  return null;
+}
+
 function strList(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
 }
@@ -386,7 +398,10 @@ function matchWord<D extends string>(
       if (d.length) hits = d;
     }
     if (q.meaning) {
-      const m = hits.filter((n) => lang.meaningOverlaps(n.meaning, q.meaning));
+      // An exact meaning wins over a partial one (a capital "capitale" over o capital "capital (argent)").
+      const how = hits.map((n) => meaningMatch(lang, n.meaning, q.meaning));
+      const exact = hits.filter((_, i) => how[i] === "exact");
+      const m = exact.length ? exact : hits.filter((_, i) => how[i]);
       // A different meaning for a single hit: another word (e.g. die See vs der See), not this note.
       if (m.length || hits.length > 1) hits = m.length ? m : hits;
       else if (hits.length === 1 && (qualifierMismatch || fuzzy)) return { status: "not_found", candidates: hits };

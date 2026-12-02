@@ -137,11 +137,6 @@ function meaningSet(m: string | null | undefined) {
       .filter(Boolean),
   );
 }
-function meaningOverlaps(a: string | null | undefined, b: string | null | undefined) {
-  const x = meaningSet(a);
-  for (const y of meaningSet(b)) for (const v of x) if (v === y || v.includes(y) || y.includes(v)) return true;
-  return false;
-}
 
 /** Full form given after the answer: "كِتَاب ج كُتُب" / "كَتَبَ، يَكْتُبُ". */
 function fullForm(n: WordRow) {
@@ -250,7 +245,7 @@ export const ARABIC: WordLang<ArDirection> = {
     return ARTICLE.test(k) ? [k, k.slice(2)] : [k];
   },
   noteKeys: (n) => [text(n.lemma_fold)],
-  meaningOverlaps,
+  meaningSet,
   dueFaces: (n) => ({ ar: n.lemma, meaning: n.meaning }),
   wordInfo: (n) => pick(n, ["lemma", "pos", "gender", "plural", "present", "root", "translit"]),
   afterAnswer: (n) => ({

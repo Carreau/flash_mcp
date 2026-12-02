@@ -123,11 +123,6 @@ function meaningSet(m: string | null | undefined) {
       .filter(Boolean),
   );
 }
-function meaningOverlaps(a: string | null | undefined, b: string | null | undefined) {
-  const x = meaningSet(a);
-  for (const y of meaningSet(b)) for (const v of x) if (v === y || v.includes(y) || y.includes(v)) return true;
-  return false;
-}
 
 /** The Portuguese face as shown: "o gato", "os óculos", else the lemma. */
 const ptFace = (n: Rec) => (n.article ? `${text(n.article)} ${text(n.lemma)}` : text(n.lemma));
@@ -254,7 +249,7 @@ export const PORTUGUESE: WordLang<PtDirection> = {
   },
   queryKeys: (lemma) => [matchKeyPt(lemma)],
   noteKeys: (n) => [text(n.lemma_fold)],
-  meaningOverlaps,
+  meaningSet,
   dueFaces: (n) => ({ pt: ptFace(n), meaning: n.meaning }),
   wordInfo: (n) => pick(n, ["lemma", "article", "plural", "pos", "verb_forms"]),
   afterAnswer: (n) => ({ full: fullForm(n) }),

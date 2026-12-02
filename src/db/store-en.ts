@@ -183,11 +183,6 @@ function meaningSet(m: string | null | undefined) {
       .filter(Boolean),
   );
 }
-function meaningOverlaps(a: string | null | undefined, b: string | null | undefined) {
-  const x = meaningSet(a);
-  for (const y of meaningSet(b)) for (const v of x) if (v === y || v.includes(y) || y.includes(v)) return true;
-  return false;
-}
 
 /** Full form given after the answer: "go, went, gone", else the word. */
 function fullForm(n: WordRow) {
@@ -303,7 +298,7 @@ export const ENGLISH: WordLang<EnDirection> = {
     return [k, ...spellingVariantsEn(k)];
   },
   noteKeys: (n) => [text(n.word_fold), ...storedVariants(n).map(matchKeyEn)],
-  meaningOverlaps,
+  meaningSet,
   dueFaces: (n) => ({ en: n.word, meaning: n.meaning }),
   wordInfo: (n) => ({
     word: n.word,

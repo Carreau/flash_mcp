@@ -126,6 +126,20 @@ describe("Portuguese store", () => {
     });
     expect(l.words.map((w) => w.status)).toEqual(["ambiguous", "found", "found", "found", "not_found"]);
     expect(l.words[3]).toMatchObject({ fuzzy: true, lemma: "pão" });
+    // The meaning picks the homograph: an exact meaning wins over one that only contains it
+    // ("capitale" also contains "capital" of o capital's "capital (argent)").
+    const byMeaning = await pt.lookup({
+      words: [
+        { lemma: "capital", meaning: "capitale" },
+        { lemma: "capital", meaning: "capital" },
+        { lemma: "capital", meaning: "capita" },
+      ],
+    });
+    expect(byMeaning.words.map((w) => [w.status, w.article])).toEqual([
+      ["found", "a"],
+      ["found", "o"],
+      ["ambiguous", undefined],
+    ]);
   });
 
   it("non-nouns keep accents in their identity; explicit pos/article: null keep phrases whole", async () => {

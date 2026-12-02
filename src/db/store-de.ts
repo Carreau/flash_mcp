@@ -120,11 +120,6 @@ function meaningSet(m: string | null | undefined) {
       .filter(Boolean),
   );
 }
-function meaningOverlaps(a: string | null | undefined, b: string | null | undefined) {
-  const x = meaningSet(a);
-  for (const y of meaningSet(b)) for (const v of x) if (v === y || v.includes(y) || y.includes(v)) return true;
-  return false;
-}
 
 /** The German face as shown: "der Schlüssel", "die Ferien (pl.)", else the lemma. */
 function deFace(n: Rec) {
@@ -253,7 +248,7 @@ export const GERMAN: WordLang<DeDirection> = {
   },
   queryKeys: (lemma) => [matchKeyDe(lemma)],
   noteKeys: (n) => [text(n.lemma_fold)],
-  meaningOverlaps,
+  meaningSet,
   dueFaces: (n) => ({ de: deFace(n), meaning: n.meaning }),
   wordInfo: (n) => pick(n, ["lemma", "article", "plural", "pos", "verb_forms", "separable"]),
   afterAnswer: (n) => ({ full: fullForm(n) }),
