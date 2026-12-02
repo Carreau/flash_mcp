@@ -1,37 +1,46 @@
 import { type BrowseOptions, BROWSE_DUE, BROWSE_LINKS, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
-import { type LanguageTables, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA, PT_SCHEMA } from "../db/schema";
+import { type LanguageTables, AR_SCHEMA, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA, PT_SCHEMA } from "../db/schema";
 import { Store, UserError } from "../db/store";
 import { StoreDe } from "../db/store-de";
 import { StoreEn } from "../db/store-en";
 import { StorePt } from "../db/store-pt";
+import { StoreAr } from "../db/store-ar";
 import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../model/directions";
 import { checkAnswer } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
 // through a store, which scopes all queries by user_id.
-// Paths: /api/<lang>/... with lang ja, de, en or pt.
+// Paths: /api/<lang>/... with lang ja, de, en, pt or ar.
 // /api/me and /api/languages are language-neutral.
 
-const UI_LANGUAGES = ["ja", "de", "en", "pt"] as const;
+const UI_LANGUAGES = ["ja", "de", "en", "pt", "ar"] as const;
 type UiLang = (typeof UI_LANGUAGES)[number];
 const TABLES: Record<UiLang, LanguageTables> = {
   ja: JA_SCHEMA.tables,
   de: DE_SCHEMA.tables,
   en: EN_SCHEMA.tables,
   pt: PT_SCHEMA.tables,
+  ar: AR_SCHEMA.tables,
 };
 /** Word fields the note form may edit, besides deck/meaning/front/back/notes/trap/tags. */
 const WORD_EDIT_FIELDS = {
   de: ["lemma", "article", "plural", "pos", "verb_forms", "separable"],
   en: ["word", "pos", "ipa", "verb_forms", "particle", "variants"],
   pt: ["lemma", "article", "plural", "pos", "verb_forms"],
+  ar: ["lemma", "pos", "gender", "plural", "present", "root", "translit"],
 } as const;
 
 type WordLang = Exclude<UiLang, "ja">;
-type WordStore = StoreDe | StoreEn | StorePt;
-const makeWordStore = (lang: WordLang, db: D1Database, userId: string): WordStore =>
-  lang === "de" ? new StoreDe(db, userId) : lang === "pt" ? new StorePt(db, userId) : new StoreEn(db, userId);
+type WordStore = StoreDe | StoreEn | StorePt | StoreAr;
+/** One store class per word language (exhaustive: a new language must be added here). */
+const WORD_STORES: Record<WordLang, new (db: D1Database, userId: string) => WordStore> = {
+  de: StoreDe,
+  en: StoreEn,
+  pt: StorePt,
+  ar: StoreAr,
+};
+const makeWordStore = (lang: WordLang, db: D1Database, userId: string): WordStore => new WORD_STORES[lang](db, userId);
 const COMMON_EDIT_FIELDS = ["deck", "meaning", "front", "back", "notes", "trap", "tags"];
 
 const json = (data: unknown, status = 200) =>
@@ -172,8 +181,8 @@ export async function handleApi(
         version: { commit: env.GIT_COMMIT ?? null, deployed_at: env.DEPLOYED_AT ?? null },
       });
     if (m === "GET" && url.pathname === "/api/languages") return json(await languageCounts(env, user.userId));
-    const route = /^\/api\/(ja|de|en|pt)(\/.*)$/.exec(url.pathname);
-    if (!route) return err("Not found: use /api/<language>/... (ja, de, en, pt)", 404);
+    const route = /^\/api\/(ja|de|en|pt|ar)(\/.*)$/.exec(url.pathname);
+    if (!route) return err("Not found: use /api/<language>/... (ja, de, en, pt, ar)", 404);
     const lang = route[1] as UiLang;
     const path = route[2]!;
     const api: Api = { request, env, user, path, q: url.searchParams, m };

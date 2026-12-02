@@ -151,6 +151,13 @@ export interface WordLang<D extends string> {
     secondary: string;
     /** Same word shape (de: same capitalization, so "morgen" is never "der Morgen"). */
     sameCase(a: string, b: string): boolean;
+    /** Why a shape mismatch is another word, in warnings (default "capitalization differs"). */
+    differs?: string;
+    /**
+     * Also apply these rules when the qualifier is given, among notes with the same qualifier or
+     * none (ar: the qualifier is pos and harakat are optional, so كتاب and كِتَاب are one noun).
+     */
+    qualified?: boolean;
   };
   /** Parse a word input (raw teacher text allowed). null when word or meaning is missing. Throws UserError. */
   parseWord(input: Rec): ParsedWordFields | null;
@@ -785,16 +792,17 @@ export class WordStore<
       const byForm = pool.filter((n) => n.type === "word" && n.form_key === it.keys.form_key);
       let target: WordRowWithDeck | undefined = byForm[0];
       let reason = target ? `same ${this.qc} and ${this.wc}` : "";
-      if (!target && !it.qualifier) {
-        const id = this.lang.identity;
+      const id = this.lang.identity;
+      if (!target && (!it.qualifier || id?.qualified)) {
         let same = pool.filter((n) => n.type === "word" && n[fold] === it.keys[fold]);
+        if (it.qualifier) same = same.filter((n) => !n[this.qc] || n[this.qc] === it.qualifier);
         const sec = id ? ((it.fields[id.secondary] as string | null | undefined) ?? null) : null;
         if (id) {
           const shape = same.filter((n) => id.sameCase(text(n[this.wc]), it.word));
           const other = same.filter((n) => !shape.includes(n));
           if (other.length)
             (base.warnings ??= []).push(
-              `not the same word as ${other.map((n) => this.describe(n)).join(", ")} (capitalization differs)`,
+              `not the same word as ${other.map((n) => this.describe(n)).join(", ")} (${id.differs ?? "capitalization differs"})`,
             );
           same = shape;
           if (sec) same = same.filter((n) => !n[id.secondary] || n[id.secondary] === sec);
@@ -811,7 +819,10 @@ export class WordStore<
           continue;
         }
         target = same[0];
-        if (target) reason = `no ${this.qc} given, matched by ${this.wc}${sec ? ` and ${id!.secondary}` : ""}`;
+        if (target)
+          reason = it.qualifier
+            ? `matched by ${this.wc} and ${this.qc}`
+            : `no ${this.qc} given, matched by ${this.wc}${sec ? ` and ${id!.secondary}` : ""}`;
       }
       const matched = target ? { matched: this.matched({ ...target }), reason } : {};
       if (target && planned.has(target.id)) {
@@ -1996,14 +2007,16 @@ export class WordStore<
     const existingDeck = (x: (typeof words)[number]) => {
       const fold = this.lang.cols.fold;
       const exact = pool.filter((n) => n.type === "word" && n.form_key === x.keys.form_key);
-      const loose = x.qualifier
-        ? []
-        : pool.filter(
-            (n) =>
-              n.type === "word" &&
-              n[fold] === x.keys[fold] &&
-              (this.lang.identity?.sameCase(text(n[this.wc]), x.word) ?? true),
-          );
+      const loose =
+        x.qualifier && !this.lang.identity?.qualified
+          ? []
+          : pool.filter(
+              (n) =>
+                n.type === "word" &&
+                n[fold] === x.keys[fold] &&
+                (!x.qualifier || !n[this.qc] || n[this.qc] === x.qualifier) &&
+                (this.lang.identity?.sameCase(text(n[this.wc]), x.word) ?? true),
+            );
       const hits = exact.length ? exact : loose;
       return hits.length === 1 ? hits[0]!.deck_name : null;
     };

@@ -538,3 +538,64 @@ For a French native learning Brazilian Portuguese (meanings in French), for a se
 - `migrations/0018_portuguese.sql` (additive): `pt_*` tables shaped like `de_*` (lemma, article o/a/os/as, plural "os pães", pos, verb_forms, meaning in French; directions pt>meaning / meaning>pt). Sessions, nudges, seen marks: shared tables with language 'pt'.
 - `src/lang/pt/`: folding (accents and case ignored in match and identity keys; the article keeps o avô / a avó apart), a small phonetic key, teacher-entry parsing ("o pão, os pães", "a flor, -es", "uma mesa", "fazer (fiz, feito)"), noun parts article / word / plural (plural only when the note has one), accents not graded but reported. French glosses reuse the English connector's checks.
 - `src/db/store-pt.ts` (`StorePt`), `src/mcp-pt.ts` (own INSTRUCTIONS and tools hash), route `/mcp/pt`, web UI language "Português".
+
+### Arabic (/mcp/ar) (in progress, 2026-12-02)
+
+Modern Standard Arabic for an **English-speaking** learner (meanings in English). First slice built
+on branch `worktree-agent-a42eb3ada05cebea1`, mirroring the Portuguese connector:
+
+- `migrations/0021_arabic.sql` (additive): `ar_*` tables shaped like `pt_*` without an article:
+  `lemma` (as the teacher wrote it, harakat optional), `lemma_fold`, `lemma_phon`, `form_key`, `pos`,
+  `gender` (m / f), `plural` (often broken; "–" none), `present` (verbs), `root` ("ك ت ب"),
+  `translit` ("kitāb"), `meaning` (English); `ar_decks.new_order` included. Directions ar>meaning /
+  meaning>ar. Sessions, nudges, seen and teaching state: shared tables with language 'ar'.
+- `src/lang/ar/`: folding (`matchKeyAr`: NFKC presentation forms, harakat / Quranic marks / tatweel /
+  bidi marks removed, أ إ آ ٱ → ا, ؤ → و, ئ → ي, ة → ه, ى → ي, ی ک ە ہ → ي ك ه, Arabic-Indic and Persian
+  digits → 0-9), `sameShapeAr` (harakat compatibility per letter; case endings and sukun ignored),
+  a phonetic key (ص/ث→س, ض→د, ظ/ذ→ز, ط→ت, ح→ه, ق→ك, ع/ء→ا), `translitKey` (ā→a, ʿ/ʾ dropped,
+  chat digits 3/7/2/5, al- dropped, e→i, o→u), entry parsing ("كِتَاب ج كُتُب", "كتاب، كتب",
+  "كِتَاب (ج كُتُب)", "كَتَبَ، يَكْتُبُ (ك ت ب)", "كَتَبَ - يَكْتُبُ", "بَيْت (bayt, m)"), answers.
+- `src/db/store-ar.ts` (`StoreAr`), `src/mcp-ar.ts` (same registrations in the same order as
+  `src/mcp-pt.ts`; own INSTRUCTIONS / tools hash), route `/mcp/ar`, web API `/api/ar/...` (word stores
+  now picked from an exhaustive map), UI language "العربية" (RTL, Arabic font stack, keyboard badge ع,
+  edit form with gender / plural / present / root / translit), home-screen icon "ع".
+- Shared changes: `WordLang.identity.qualified` + `differs` (store-word planWords / existingDeck);
+  `writes.ts` patchNote qualifies note columns (json_each has a hidden `root` column that made
+  `root` ambiguous); `meaningParts` exported from `src/model/directions.ts`.
+
+Decisions taken (overrule any):
+
+- **Identity** = pos + the word, harakat optional: a form without harakat (or partly vowelled) is the
+  same word; contradicting harakat on a non-final letter make another word (عِلْم knowledge / عَلَم flag
+  can both exist; a bare علم is then ambiguous unless pos / meaning narrow). Case endings and tanwin
+  never matter. Gender is a plain attribute, not identity.
+- **Grading** (`checkAnswerAr`, web UI; the MCP teacher judges from accept / parts): letters compared
+  after folding; missing harakat are fine, contradicting harakat reported (`harakat: كِتَاب`), hamza /
+  ة / ى / Persian-letter slips reported (`spelling: …`), a leading ال accepted (`without ال: …`); none
+  of these lower the rating. Near misses (same phonetic key, edit distance 1, 2 from 8 letters) are
+  close (Hard by default). Parts on meaning>ar: word + plural (when stored, not "–") or word + present
+  (verbs with a present); a wrong part = hard.
+- **Transliteration**: stored in `translit`, shown in after_answer and listed last in the ar accept list.
+  A Latin-letter answer to meaning>ar is compared with it and is at best _close_ (Hard): it shows the
+  word but not the script. Lookup / content matching does not use transliterations (the teacher writes
+  Arabic script).
+- No article column: ال is not stored in the lemma (lookup and answers accept it); words that start
+  with ال by themselves (الآن, الذي) are stored as written.
+
+Open questions for the owner:
+
+- Meaning language: English assumed. If the Arabic learner is French (see "source and target language
+  as a pair"), the glosses and checks would switch to the French helpers used by en / pt (`meaningPartsFr`,
+  `checkAnswerEn("meaning")`), a small change in `src/lang/ar/answers.ts` and the tool texts.
+- Should a transliterated answer ever be "good" (a learner without an Arabic keyboard)? Today: hard.
+- Should contradicting harakat lower good to hard (like German articles), or be graded as a part?
+- Dual forms, verb forms (I–X) and the masdar are not modelled; add columns only if lessons need them.
+
+Left to do:
+
+- Deploy: `npx wrangler d1 migrations apply flash-mcp --remote` (0021), `npm run deploy`, then add
+  `https://<worker>/mcp/ar` as a connector in the Arabic teacher's claude.ai Project.
+- Check the RTL UI on a phone (review prompt, answer box with an Arabic keyboard, note list, edit form)
+  and the home-screen icon; mixed Arabic / English lines in the card list.
+- Maybe: search transliterations through the fold (a `variants`-style column), an Arabic stats view of
+  plural / present parts, and a `teaching_export` for Arabic once that exists.

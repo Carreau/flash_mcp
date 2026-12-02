@@ -196,7 +196,8 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
       // A column is set only when its key is present in the JSON object.
       const sets = updatable.map(
         (k) =>
-          `${k} = CASE WHEN json_type(j.value, '$.${k}') IS NULL THEN ${k} ELSE json_extract(j.value, '$.${k}') END`,
+          // Qualified: json_each has its own columns (key, value, type, root, ...) that would shadow a note column.
+          `${k} = CASE WHEN json_type(j.value, '$.${k}') IS NULL THEN ${t.notes}.${k} ELSE json_extract(j.value, '$.${k}') END`,
       );
       sets.push(
         `extra = CASE WHEN json_type(j.value, '$.extra') IS NOT NULL THEN json_extract(j.value, '$.extra')

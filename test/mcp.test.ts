@@ -39,10 +39,12 @@ describe("per-language server versions", () => {
     const { TOOLS_HASH_DE, SERVER_VERSION_DE } = await import("../src/mcp-de");
     const { TOOLS_HASH_EN, SERVER_VERSION_EN } = await import("../src/mcp-en");
     const { TOOLS_HASH_PT, SERVER_VERSION_PT } = await import("../src/mcp-pt");
-    for (const h of [TOOLS_HASH_DE, TOOLS_HASH_EN, TOOLS_HASH_PT]) expect(h).toMatch(/^[0-9a-f]{12}$/);
-    expect(new Set([TOOLS_HASH, TOOLS_HASH_DE, TOOLS_HASH_EN, TOOLS_HASH_PT]).size).toBe(4);
+    const { TOOLS_HASH_AR, SERVER_VERSION_AR } = await import("../src/mcp-ar");
+    for (const h of [TOOLS_HASH_DE, TOOLS_HASH_EN, TOOLS_HASH_PT, TOOLS_HASH_AR]) expect(h).toMatch(/^[0-9a-f]{12}$/);
+    expect(new Set([TOOLS_HASH, TOOLS_HASH_DE, TOOLS_HASH_EN, TOOLS_HASH_PT, TOOLS_HASH_AR]).size).toBe(5);
     expect(SERVER_VERSION_DE).toBe(`${SERVER_DATE}+${TOOLS_HASH_DE}`);
     expect(SERVER_VERSION_EN).toBe(`${SERVER_DATE}+${TOOLS_HASH_EN}`);
     expect(SERVER_VERSION_PT).toBe(`${SERVER_DATE}+${TOOLS_HASH_PT}`);
+    expect(SERVER_VERSION_AR).toBe(`${SERVER_DATE}+${TOOLS_HASH_AR}`);
   });
 });

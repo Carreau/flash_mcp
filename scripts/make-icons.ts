@@ -1,6 +1,6 @@
 // Home-screen icons, one per language (plus a neutral one for /app with no language).
 // Draws each icon as SVG, renders PNGs with rsvg-convert (brew install librsvg; the glyphs need
-// macOS fonts: Hiragino Sans, Helvetica Neue) and writes src/web/icons.generated.ts.
+// macOS fonts: Hiragino Sans, Helvetica Neue, Geeza Pro) and writes src/web/icons.generated.ts.
 // Run: npx tsx scripts/make-icons.ts
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -21,6 +21,7 @@ const ICONS: Record<string, Icon> = {
   de: { bg: "#1d1d1f", fg: "#ffce00", glyph: "Ä", font: LATIN, size: 0.56 },
   en: { bg: "#1f3a93", fg: "#ffffff", glyph: "Aa", font: LATIN, size: 0.46 },
   pt: { bg: "#009c3b", fg: "#ffdf00", glyph: "ã", font: LATIN, size: 0.6 },
+  ar: { bg: "#00733e", fg: "#ffffff", glyph: "ع", font: "'Geeza Pro', 'Damascus', sans-serif", size: 0.6 },
 };
 
 // Full-bleed square: iOS rounds the corners itself and Android masks it (purpose "any maskable"),
