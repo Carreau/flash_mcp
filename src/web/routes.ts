@@ -31,6 +31,7 @@ const ICON_LABELS: Record<string, string> = {
   de: "flash Deutsch",
   en: "flash English",
   pt: "flash Português",
+  ar: "flash العربية",
 };
 const iconName = (lang: string | null) => (lang && lang !== "app" && ICON_NAMES.includes(lang) ? lang : "app");
 const iconUrl = (name: string, px: number) => `/app/icon-${name}-${px}.png`;

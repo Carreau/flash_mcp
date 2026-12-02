@@ -13,6 +13,7 @@ src/db/store-word.ts WordStore extends StoreCore: shared store for word language
 src/db/store-de.ts StoreDe extends WordStore: the German adapter (de_* tables, DE_SCHEMA)
 src/db/store-en.ts StoreEn extends WordStore: the English adapter (en_* tables, EN_SCHEMA)
 src/db/store-pt.ts StorePt extends WordStore: the Brazilian Portuguese adapter (pt_* tables, PT_SCHEMA)
+src/db/store-ar.ts StoreAr extends WordStore: the Modern Standard Arabic adapter (ar_* tables, AR_SCHEMA)
 ```
 
 Japanese behaviour is pinned by `test/golden.test.ts` (snapshots in `test/__snapshots__/`).
@@ -181,7 +182,7 @@ enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.
 
 ## Word languages: `WordStore` + `WordLang`
 
-German, English and Portuguese share one store, `WordStore<D, NI, NU, WI, RI, BR, UI, LQ>`
+German, English, Portuguese and Arabic share one store, `WordStore<D, NI, NU, WI, RI, BR, UI, LQ>`
 (`src/db/store-word.ts`): word notes are one written form (the _word column_: `lemma` / `word`)
 plus grammar columns, and basic notes are front/back. Everything the two languages
 did identically lives there: decks (create/update, apply_to_existing), add_words
@@ -204,6 +205,13 @@ The language supplies a `WordLang<D>` object (~100 lines):
 | faces: `dueFaces`, `wordInfo`, `afterAnswer`, `presentFaces`, `briefFaces`, `lookupExtra`                                              | `{de: "der Schlüssel", meaning}`, full                           | `{en, meaning}`, full, ipa, verb_forms                                              |
 | `accept`, `parts`                                                                                                                      | acceptedAnswersDe, answerPartsDe (article/word/plural)           | acceptedAnswersEn (+ UK/US spellings), answerPartsEn (word/past/participle)         |
 | field lists: `wordFields`, `bulkWordFields`, `reviewCreateFields`, `updateFields`, `fillIfEmpty`, `searchColumns`, `qualifierMismatch` |                                                                  |                                                                                     |
+
+Arabic (`src/db/store-ar.ts`, rules in `src/lang/ar/`) uses `pos` as the qualifier like English,
+and `identity: {secondary: "pos", sameCase: sameShapeAr, differs: "harakat differ", qualified: true}`:
+`form_key` is `pos|letters with harakat`, and `qualified` makes add_words / session_end creation also
+match a note with the same folded letters, the same pos (or none stored) and compatible harakat when
+the pos is given, so كتاب, كِتَاب and كِتَابٌ are one noun while عِلْم and عَلَم stay two. Without
+`qualified` (de, en, pt) a given qualifier only matches through `form_key`.
 
 Input objects (tool arguments) use the column names (`lemma`/`article`, `word`/`pos`), and so do
 outputs (`matched_lemma` / `matched_word`, `article_mismatch` / `pos_mismatch`). The subclass only

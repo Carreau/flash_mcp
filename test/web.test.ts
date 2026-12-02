@@ -4,6 +4,7 @@ import { hashPassword } from "../src/auth/password";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { StorePt } from "../src/db/store-pt";
+import { StoreAr } from "../src/db/store-ar";
 import { StoreEn } from "../src/db/store-en";
 
 const BASE = "http://localhost";
@@ -102,7 +103,7 @@ describe("web ui", () => {
     expect(m.start_url).toBe("/app?lang=pt#/pt/review");
     expect(m.id).toBe("/app?lang=pt");
     expect(m.icons.map((i: any) => i.sizes)).toEqual(["192x192", "512x512"]);
-    for (const lang of ["app", "ja", "de", "en", "pt"]) {
+    for (const lang of ["app", "ja", "de", "en", "pt", "ar"]) {
       const png = await call(`/app/icon-${lang}-180.png`);
       expect(png.headers.get("Content-Type")).toBe("image/png");
       expect([...new Uint8Array(await png.arrayBuffer()).slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]); // "PNG"
@@ -197,7 +198,13 @@ describe("web ui", () => {
   it("German: languages, due, check by parts, rate with parts, edit", async () => {
     await new StoreDe(env.DB, "u-web").addWords("Deutsch", [{ lemma: "der Schlüssel, die Schlüssel", meaning: "key" }]);
     const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
-    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ ja: 1, de: 1, en: 0, pt: 0 });
+    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({
+      ja: 1,
+      de: 1,
+      en: 0,
+      pt: 0,
+      ar: 0,
+    });
     const me = await (await api("/me")).json<any>();
     expect(me).toMatchObject({ email: "web@example.com", version: { commit: null, deployed_at: null } });
     // Every language route needs its prefix now.
@@ -259,6 +266,49 @@ describe("web ui", () => {
     const due = await (await api("/pt/due")).json<any>();
     expect(due.items[0].faces.pt).toBe("o gato");
     expect((await api("/pt/notes")).status).toBe(200);
+  });
+
+  it("Arabic: the ar API uses the ar_* tables; check by parts, harakat optional; edit", async () => {
+    await new StoreAr(env.DB, "u-web").addWords("العربية", [
+      { lemma: "كِتَاب ج كُتُب", translit: "kitāb", meaning: "book" },
+    ]);
+    const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
+    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ ar: 1 });
+    const notes = await (await api("/ar/notes")).json<any[]>();
+    expect(notes.map((n) => n.lemma)).toEqual(["كِتَاب"]);
+    // Not English: the en API doesn't see it.
+    expect((await (await api("/en/notes")).json<any[]>()).map((n) => n.word)).not.toContain("كِتَاب");
+    const due = await (await api("/ar/due")).json<any>();
+    expect(due.items[0].faces.ar).toBe("كِتَاب");
+
+    const card = await env.DB.prepare(
+      `SELECT c.id FROM ar_cards c WHERE c.user_id = 'u-web' AND c.direction = 'meaning>ar'`,
+    ).first<{ id: string }>();
+    const check = async (answer: string) =>
+      (
+        await (
+          await api("/ar/check", { method: "POST", body: JSON.stringify({ answers: [{ card_id: card!.id, answer }] }) })
+        ).json<any[]>()
+      )[0];
+    expect(await check("كتاب، كتب")).toMatchObject({ face: "ar", correct: true, parts: { word: true, plural: true } });
+    expect(await check("كتاب")).toMatchObject({ correct: false, close: true, parts: { word: true, plural: false } });
+    expect(await check("kitaab")).toMatchObject({ correct: false, close: true });
+    const rated = await api("/ar/rate", {
+      method: "POST",
+      body: JSON.stringify({ reviews: [{ card_id: card!.id, rating: "hard", parts: { word: true, plural: false } }] }),
+    });
+    expect(rated.status).toBe(200);
+    const log = await env.DB.prepare(`SELECT parts FROM ar_review_log WHERE card_id = ?`)
+      .bind(card!.id)
+      .first<{ parts: string }>();
+    expect(JSON.parse(log!.parts)).toMatchObject({ plural: false });
+    const upd = await (
+      await api(`/ar/notes/${notes[0].note_id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ gender: "m", root: "ك-ت-ب", article: "x" }),
+      })
+    ).json<any>();
+    expect(upd).toMatchObject({ gender: "m", root: "ك ت ب" });
   });
 
   it("English: verb parts and French meanings", async () => {

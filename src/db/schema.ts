@@ -219,3 +219,45 @@ export const PT_SCHEMA: LanguageSchema = {
   sessionLanguage: "pt",
   reviewParts: true,
 };
+
+const arFaces = (n: { type: string } & Record<string, unknown>) =>
+  n.type === "word" ? { lemma: n.lemma, pos: n.pos ?? null, meaning: n.meaning } : { front: n.front };
+
+/** Modern Standard Arabic (English glosses): ar_* tables (migrations/0021_arabic.sql), sessions shared with language 'ar'. */
+export const AR_SCHEMA: LanguageSchema = {
+  language: "ar",
+  tables: {
+    decks: "ar_decks",
+    notes: "ar_notes",
+    noteTags: "ar_note_tags",
+    cards: "ar_cards",
+    reviewLog: "ar_review_log",
+    pendingAnswers: "ar_pending_answers",
+    studySessions: "study_sessions",
+  },
+  notes: {
+    faceColumns: [
+      "lemma",
+      "lemma_fold",
+      "lemma_phon",
+      "form_key",
+      "pos",
+      "gender",
+      "plural",
+      "present",
+      "root",
+      "translit",
+      "meaning",
+      "front",
+      "back",
+    ],
+    summaryColumns: ["lemma", "pos", "meaning", "front"],
+    summaryFaces: arFaces,
+    uniqueReason: (msg) =>
+      msg.includes("form_key") || msg.includes("ar_notes_word_form")
+        ? "Another Arabic word with the same part of speech, letters and harakat already exists"
+        : null,
+  },
+  sessionLanguage: "ar",
+  reviewParts: true,
+};

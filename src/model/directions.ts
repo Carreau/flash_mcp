@@ -166,7 +166,7 @@ function hasJapaneseParen(v: string): boolean {
 /**
  * Parts of a multi-answer meaning, split on , and ; (each also without parentheticals).
  */
-function meaningParts(m: string): string[] {
+export function meaningParts(m: string): string[] {
   const out: string[] = [];
   const add = (v: string) => {
     const t = v.replace(/\s+/g, " ").trim();

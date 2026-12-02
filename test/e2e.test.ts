@@ -110,7 +110,7 @@ describe("oauth + mcp end to end", () => {
   });
 
   it("unauthenticated language paths get a 401 pointing at the shared /mcp resource metadata", async () => {
-    for (const path of ["/mcp/ja", "/mcp/de", "/mcp/en", "/mcp/pt"]) {
+    for (const path of ["/mcp/ja", "/mcp/de", "/mcp/en", "/mcp/pt", "/mcp/ar"]) {
       const res = await call(path, { method: "POST", body: "{}" });
       expect(res.status).toBe(401);
       const header = res.headers.get("WWW-Authenticate")!;
@@ -125,7 +125,7 @@ describe("oauth + mcp end to end", () => {
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({
         error: "use a language path",
-        paths: ["/mcp/ja", "/mcp/de", "/mcp/en", "/mcp/pt"],
+        paths: ["/mcp/ja", "/mcp/de", "/mcp/en", "/mcp/pt", "/mcp/ar"],
       });
     }
   });
@@ -429,5 +429,35 @@ describe("oauth + mcp end to end", () => {
       (await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/en")).result.content[0].text,
     );
     expect(enDecks.map((d: { name: string }) => d.name)).not.toContain("Português");
+  });
+
+  it("serves the Arabic tools on /mcp/ar with the same token", async () => {
+    const list = await mcp("tools/list", {}, "/mcp/ar");
+    const tools = list.result.tools as { name: string; description: string; inputSchema: unknown }[];
+    expect(tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["session_start", "session_end", "add_words", "get_due", "lookup", "bulk_import", "rate"]),
+    );
+    for (const bad of [/kana/i, /kanji/i, /furigana/i, /Kölner/, /umlaut/i, /separable/, /\bder\b/, /French/, /o pão/])
+      expect(JSON.stringify(tools)).not.toMatch(bad);
+    const arTool = async (name: string, args: unknown) => {
+      const r = await mcp("tools/call", { name, arguments: args }, "/mcp/ar");
+      expect(r.error).toBeUndefined();
+      expect(r.result.isError, r.result.content[0].text).toBeFalsy();
+      return JSON.parse(r.result.content[0].text);
+    };
+    const added = await arTool("add_words", { deck: "العربية", words: [{ lemma: "كِتَاب ج كُتُب", meaning: "book" }] });
+    expect(added[0]).toMatchObject({ status: "created", lemma: "كِتَاب", pos: "noun" });
+    const start = await arTool("session_start", { kind: "text" });
+    expect(start.due.items[0].faces).toEqual({ ar: "كِتَاب", meaning: "book" });
+    const end = await arTool("session_end", {
+      session_id: start.session_id,
+      verbose: true,
+      reviews: [{ lemma: "كتاب", direction: "meaning>ar", rating: "hard", parts: { plural: false } }],
+    });
+    expect(end.reviews[0]).toMatchObject({ lemma: "كِتَاب", parts: { plural: false } });
+    const ptDecks = JSON.parse(
+      (await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/pt")).result.content[0].text,
+    );
+    expect(ptDecks.map((d: { name: string }) => d.name)).not.toContain("العربية");
   });
 });
