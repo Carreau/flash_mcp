@@ -55,19 +55,12 @@ describe("per-language server versions", () => {
 // (vitest -u) and the matching tools hash.
 describe("tool surface snapshots", () => {
   it("is unchanged for every connector", async () => {
-    const { buildServerDe } = await import("../src/mcp-de");
-    const { buildServerEn } = await import("../src/mcp-en");
-    const { buildServerPt } = await import("../src/mcp-pt");
-    const { buildServerAr } = await import("../src/mcp-ar");
+    const { CONNECTORS } = await import("../src/connectors");
+    const { LANGUAGE_CODES } = await import("../src/languages");
     const none = undefined as never;
-    const surfaces = {
-      ja: listToolDefs(buildServer(none)),
-      de: listToolDefs(buildServerDe(none)),
-      en: listToolDefs(buildServerEn(none)),
-      pt: listToolDefs(buildServerPt(none)),
-      ar: listToolDefs(buildServerAr(none)),
-    };
-    for (const [lang, defs] of Object.entries(surfaces))
+    for (const lang of LANGUAGE_CODES) {
+      const defs = listToolDefs(CONNECTORS[lang].buildServer(none));
       await expect(JSON.stringify(defs, null, 1)).toMatchFileSnapshot(`./__snapshots__/tools-${lang}.json`);
+    }
   });
 });

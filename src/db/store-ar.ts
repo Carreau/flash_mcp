@@ -168,7 +168,7 @@ const pick = (n: WordRow, cols: readonly string[]) => Object.fromEntries(cols.ma
 const WORD_FIELDS = ["lemma", "pos", "gender", "plural", "present", "root", "translit", "meaning"] as const;
 const ARTICLE = /^ال(?=\S{2,})/;
 
-const ARABIC: WordLang<ArDirection> = {
+export const ARABIC: WordLang<ArDirection> = {
   schema: AR_SCHEMA,
   name: "Arabic",
   wordDirections: AR_WORD_DIRECTIONS,

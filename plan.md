@@ -78,10 +78,12 @@ fixed too). Left for later, highest priority first:
 R0 done: `test/mcp.test.ts` pins every connector's full tool surface (`test/__snapshots__/tools-*.json`);
 refactors must keep them byte-identical (no tools_hash change, no reconnect). Next, in order:
 
-- **R2 language registry** (`src/languages.ts`): one entry per language (schema, store factory, MCP
-  path + server, display names, html lang, dir rtl/ltr, meaning language, faces, articles, edit
-  fields) used by index.ts, web/api.ts (UI_LANGUAGES, TABLES, WORD_EDIT_FIELDS, makeWordStore),
-  routes.ts / make-icons.ts names, and the UI (served via /api/languages instead of hard-coded LANGS).
+- **R2 language registry: done.** `src/languages.ts` (codes, names, html lang, dir, meaning language,
+  articles, keyboard glyph, note form; no runtime imports, so scripts use it) and `src/connectors.ts`
+  (schema, store factory, MCP server, edit fields / faces / directions read from each store's
+  `WordLang`; `satisfies Record<LangCode, …>`). index.ts, web/api.ts, routes.ts and make-icons.ts
+  derive from them; the app page gets the UI config as a JSON `<script id="languages">` injected at
+  serve time. Checklist below.
 - **R1 word-connector factory: done.** `src/mcp-word.ts` registers the 24 shared tools from a
   `WordConnectorConfig`; `src/mcp-{de,en,pt,ar}.ts` are ~120-line configs (2652 → 1176 lines, tool
   surface snapshots unchanged). Japanese (src/mcp.ts) stays separate. New word language: copy
@@ -102,7 +104,23 @@ refactors must keep them byte-identical (no tools_hash change, no reconnect). Ne
 
 Small findings: word-language updateDeck(apply_to_existing) rewrites enabled_directions on every note
 even when unchanged (Japanese only when changed); Japanese createDeck stores the description without
-clean(); app.html faceLabel hard-codes "meaning (French)" for en/pt instead of the language's meaning.
+clean(). (Fixed with R2: app.html faceLabel now names the language's meaning language.)
+
+### Adding a word language (as of R2)
+
+1. `migrations/00NN_<xx>.sql`: copy the `en_*` / `ar_*` tables with the language's columns.
+2. `src/lang/<xx>/` (parse, fold, answers), `src/db/schema.ts` (`XX_SCHEMA`), `src/db/store-<xx>.ts`
+   (exported `WordLang` config + `WordStore` subclass): see docs/store-core.md "Adding a language".
+3. `src/mcp-<xx>.ts`: a config for the shared factory (`src/mcp-word.ts`, see R1 above), exporting `buildServerXx`.
+4. `src/languages.ts`: one `LANGUAGE_META` entry (names, html lang, dir, meaning, articles, note form).
+5. `src/connectors.ts`: one `CONNECTORS` entry (`wordConnector(XX_LANG, factory, buildServerXx)`); a
+   missing one is a type error. This alone wires the MCP route `/mcp/<xx>`, `/api/<xx>/…`, the home
+   page counts and the UI.
+6. `scripts/make-icons.ts`: an icon (a type error until added), then `npx tsx scripts/make-icons.ts`.
+7. `test/__snapshots__/tools-<xx>.json` is written by the first test run (check it in); add the
+   language's TOOLS_HASH to the per-language version test in `test/mcp.test.ts`, and its own tests.
+8. Only if the script needs it: fonts / size in app.html's CSS (`[lang="ar"]`), and script sniffing in
+   `langFor` (Arabic text in a mixed field). Japanese-only features stay `LANG === "ja"` checks.
 
 ## Idea (not now): source and target language as a pair
 

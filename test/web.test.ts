@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/password";
+import { LANGUAGE_CODES } from "../src/languages";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { StorePt } from "../src/db/store-pt";
@@ -89,6 +90,11 @@ describe("web ui", () => {
     expect(await plain.text()).toContain('href="/app/manifest-app.webmanifest"');
     const jaHtml = await ja.text();
     expect(jaHtml).toContain('href="/app/manifest-ja.webmanifest"');
+    // The per-language config (src/languages.ts) is in the page.
+    const cfg = JSON.parse(/<script type="application\/json" id="languages">(.*?)<\/script>/.exec(jaHtml)![1]!);
+    expect(Object.keys(cfg)).toEqual(LANGUAGE_CODES);
+    expect(cfg.pt).toMatchObject({ htmlLang: "pt-BR", meaning: "fr", faces: ["pt", "meaning"], col: { pt: "lemma" } });
+    expect(cfg.ar.dir).toBe("rtl");
     expect(jaHtml).toContain('rel="apple-touch-icon" href="/app/icon-ja-180.png"');
     expect(ja.headers.get("ETag")).not.toBe(plain.headers.get("ETag"));
     // Unknown languages fall back to the neutral icon.

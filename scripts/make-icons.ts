@@ -4,6 +4,7 @@
 // Run: npx tsx scripts/make-icons.ts
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import type { LangCode } from "../src/languages";
 
 interface Icon {
   bg: string;
@@ -15,7 +16,8 @@ interface Icon {
 }
 
 const LATIN = "'Helvetica Neue', Helvetica, Arial, sans-serif";
-const ICONS: Record<string, Icon> = {
+// One icon per language code of src/languages.ts (a missing one is a type error), plus "app".
+const ICONS: Record<"app" | LangCode, Icon> = {
   app: { bg: "#2f63c9", fg: "#ffffff", glyph: "F", font: LATIN, size: 0.56 },
   ja: { bg: "#bc002d", fg: "#ffffff", glyph: "あ", font: "'Hiragino Sans', sans-serif", size: 0.5 },
   de: { bg: "#1d1d1f", fg: "#ffce00", glyph: "Ä", font: LATIN, size: 0.56 },

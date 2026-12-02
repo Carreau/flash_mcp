@@ -1,46 +1,22 @@
 import { type BrowseOptions, BROWSE_DUE, BROWSE_LINKS, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
-import { type LanguageTables, AR_SCHEMA, DE_SCHEMA, EN_SCHEMA, JA_SCHEMA, PT_SCHEMA } from "../db/schema";
+import { type LanguageTables } from "../db/schema";
 import { Store, UserError } from "../db/store";
-import { StoreDe } from "../db/store-de";
-import { StoreEn } from "../db/store-en";
-import { StorePt } from "../db/store-pt";
-import { StoreAr } from "../db/store-ar";
+import { CONNECTORS, type StoreOf, type WordLangCode } from "../connectors";
+import { isLangCode, LANGUAGE_CODES, type LangCode } from "../languages";
 import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../model/directions";
 import { checkAnswer } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
 // through a store, which scopes all queries by user_id.
-// Paths: /api/<lang>/... with lang ja, de, en, pt or ar.
+// Paths: /api/<lang>/... with lang one of src/languages.ts's codes.
 // /api/me and /api/languages are language-neutral.
 
-const UI_LANGUAGES = ["ja", "de", "en", "pt", "ar"] as const;
-type UiLang = (typeof UI_LANGUAGES)[number];
-const TABLES: Record<UiLang, LanguageTables> = {
-  ja: JA_SCHEMA.tables,
-  de: DE_SCHEMA.tables,
-  en: EN_SCHEMA.tables,
-  pt: PT_SCHEMA.tables,
-  ar: AR_SCHEMA.tables,
-};
-/** Word fields the note form may edit, besides deck/meaning/front/back/notes/trap/tags. */
-const WORD_EDIT_FIELDS = {
-  de: ["lemma", "article", "plural", "pos", "verb_forms", "separable"],
-  en: ["word", "pos", "ipa", "verb_forms", "particle", "variants"],
-  pt: ["lemma", "article", "plural", "pos", "verb_forms"],
-  ar: ["lemma", "pos", "gender", "plural", "present", "root", "translit"],
-} as const;
+const TABLES = (lang: LangCode): LanguageTables => CONNECTORS[lang].schema.tables;
 
-type WordLang = Exclude<UiLang, "ja">;
-type WordStore = StoreDe | StoreEn | StorePt | StoreAr;
-/** One store class per word language (exhaustive: a new language must be added here). */
-const WORD_STORES: Record<WordLang, new (db: D1Database, userId: string) => WordStore> = {
-  de: StoreDe,
-  en: StoreEn,
-  pt: StorePt,
-  ar: StoreAr,
-};
-const makeWordStore = (lang: WordLang, db: D1Database, userId: string): WordStore => new WORD_STORES[lang](db, userId);
+type WordStore = StoreOf<WordLangCode>;
+const makeWordStore = (lang: WordLangCode, db: D1Database, userId: string): WordStore =>
+  CONNECTORS[lang].makeStore(db, userId);
 const COMMON_EDIT_FIELDS = ["deck", "meaning", "front", "back", "notes", "trap", "tags"];
 
 const json = (data: unknown, status = 200) =>
@@ -177,13 +153,14 @@ export async function handleApi(
     if (m === "GET" && url.pathname === "/api/me")
       return json({
         email: user.email,
-        languages: UI_LANGUAGES,
+        languages: LANGUAGE_CODES,
         version: { commit: env.GIT_COMMIT ?? null, deployed_at: env.DEPLOYED_AT ?? null },
       });
     if (m === "GET" && url.pathname === "/api/languages") return json(await languageCounts(env, user.userId));
-    const route = /^\/api\/(ja|de|en|pt|ar)(\/.*)$/.exec(url.pathname);
-    if (!route) return err("Not found: use /api/<language>/... (ja, de, en, pt, ar)", 404);
-    const lang = route[1] as UiLang;
+    const route = /^\/api\/([a-z]+)(\/.*)$/.exec(url.pathname);
+    const lang = route?.[1];
+    if (!route || !isLangCode(lang))
+      return err(`Not found: use /api/<language>/... (${LANGUAGE_CODES.join(", ")})`, 404);
     const path = route[2]!;
     const api: Api = { request, env, user, path, q: url.searchParams, m };
     if (lang === "ja") return await handleJa(api);
@@ -209,16 +186,16 @@ interface Api {
  * the review screen (held-back siblings excluded, new cards within today's budget).
  */
 async function languageCounts(env: Env, userId: string) {
-  const stores = UI_LANGUAGES.map((l) => (l === "ja" ? new Store(env.DB, userId) : makeWordStore(l, env.DB, userId)));
+  const stores = LANGUAGE_CODES.map((l) => (l === "ja" ? new Store(env.DB, userId) : makeWordStore(l, env.DB, userId)));
   const summaries = stores.map((s) => s.dueSummaryQuery());
   const rs = await env.DB.batch([
-    ...UI_LANGUAGES.map((l) =>
-      env.DB.prepare(`SELECT COUNT(*) AS n FROM ${TABLES[l].notes} WHERE user_id = ?`).bind(userId),
+    ...LANGUAGE_CODES.map((l) =>
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM ${TABLES(l).notes} WHERE user_id = ?`).bind(userId),
     ),
     ...summaries.flatMap((s) => s.stmts),
   ]);
-  let i = UI_LANGUAGES.length;
-  return UI_LANGUAGES.map((language, k) => {
+  let i = LANGUAGE_CODES.length;
+  return LANGUAGE_CODES.map((language, k) => {
     const notes = (rs[k]?.results[0] as { n?: number } | undefined)?.n ?? 0;
     const s = summaries[k]!;
     const counts = s.finish(rs.slice(i, (i += s.stmts.length)));
@@ -228,13 +205,13 @@ async function languageCounts(env: Env, userId: string) {
 }
 
 /** Routes shared by every language; null when the path isn't one of them. */
-async function shared(api: Api, store: Store | WordStore, lang: UiLang): Promise<Response | null> {
+async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promise<Response | null> {
   const { path, q, m, env, user, request } = api;
   if (m === "GET" && path === "/decks") return json(await store.listDecks());
   if (m === "GET" && path === "/tags") return json(await store.listTags());
   if (m === "GET" && path === "/due_forecast") {
     return json(
-      await dueForecast(env, user.userId, TABLES[lang], {
+      await dueForecast(env, user.userId, TABLES(lang), {
         deck: str(q.get("deck")),
         days: num(q.get("days")) ?? 14,
         tz: str(q.get("tz")) ?? FALLBACK_TZ,
@@ -274,7 +251,7 @@ async function shared(api: Api, store: Store | WordStore, lang: UiLang): Promise
     const tz = str(q.get("tz")) ?? FALLBACK_TZ;
     const [view, forecast] = await Promise.all([
       store.statsView({ deck, days: num(q.get("days")), tz }),
-      dueForecast(env, user.userId, TABLES[lang], { deck, days: 30, tz }),
+      dueForecast(env, user.userId, TABLES(lang), { deck, days: 30, tz }),
     ]);
     return json({ ...view, forecast });
   }
@@ -333,7 +310,7 @@ function browseOptions(q: URLSearchParams): BrowseOptions {
 const pickFields = (b: Record<string, unknown>, allowed: readonly string[]) =>
   Object.fromEntries(Object.entries(b).filter(([k]) => allowed.includes(k)));
 
-async function handleWord(api: Api, lang: WordLang, store: WordStore): Promise<Response> {
+async function handleWord(api: Api, lang: WordLangCode, store: WordStore): Promise<Response> {
   const { path, q, m, request } = api;
   const done = await shared(api, store, lang);
   if (done) return done;
@@ -348,7 +325,7 @@ async function handleWord(api: Api, lang: WordLang, store: WordStore): Promise<R
     if (m === "GET") return json(await store.noteHistory(id));
     if (m === "PATCH") {
       const b = await body<Record<string, unknown>>(request);
-      const update = pickFields(b, [...COMMON_EDIT_FIELDS, ...WORD_EDIT_FIELDS[lang]]);
+      const update = pickFields(b, [...COMMON_EDIT_FIELDS, ...CONNECTORS[lang].editFields]);
       // The web form edits the full tag list, so replace rather than merge.
       return json(await store.updateNote(id, { ...update, replace_tags: true }));
     }
@@ -395,7 +372,7 @@ async function handleJa(api: Api): Promise<Response> {
     if (m === "GET") return json(await store.noteDetail(id));
     if (m === "PATCH") {
       const b = await body<Record<string, unknown>>(request);
-      const update = pickFields(b, [...COMMON_EDIT_FIELDS, "kanji", "kana"]);
+      const update = pickFields(b, [...COMMON_EDIT_FIELDS, ...CONNECTORS.ja.editFields]);
       // The web form edits the full tag list, so replace rather than merge.
       return json(await store.updateNote(id, { ...update, replace_tags: true }));
     }

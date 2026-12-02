@@ -169,7 +169,7 @@ function normPlural(p: string | null | undefined): string | null {
 const pick = (n: WordRow, cols: readonly string[]) => Object.fromEntries(cols.map((c) => [c, n[c] ?? null]));
 const WORD_FIELDS = ["lemma", "article", "plural", "pos", "verb_forms", "separable", "meaning"] as const;
 
-const GERMAN: WordLang<DeDirection> = {
+export const GERMAN: WordLang<DeDirection> = {
   schema: DE_SCHEMA,
   name: "German",
   wordDirections: DE_WORD_DIRECTIONS,

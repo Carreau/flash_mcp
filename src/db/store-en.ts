@@ -211,7 +211,7 @@ function asEnNote(n: WordRow, extra: Rec | null): EnNote {
 const WORD_FIELDS = ["word", "pos", "ipa", "verb_forms", "particle", "variants", "meaning"] as const;
 const PAREN_POS = /\s*\(([^)]*)\)\s*$/;
 
-const ENGLISH: WordLang<EnDirection> = {
+export const ENGLISH: WordLang<EnDirection> = {
   schema: EN_SCHEMA,
   name: "English",
   wordDirections: EN_WORD_DIRECTIONS,
