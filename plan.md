@@ -134,10 +134,10 @@ alternative over a partial one (shared `meaningMatch` in store-word.ts; language
 
 Status against today's work; open items first.
 
-- 1a. Write `plan` outside session_end (on teaching_items, or a set_plan tool): open.
-- 1b. Queue order: sort by priority, status as tie-break (or `queue_order`): open.
-- 1c. `note_refs` on items: content references like reviews ({kanji?, kana}, {front_contains}),
-  unmatched in teaching.problems: open.
+- 1a. Write `plan` outside session_end: done (teaching_items `plan`, no session opened).
+- 1b. Queue order: done (priority first, status as tie-break; queue entries show priority).
+- 1c. `note_refs` on items: done (content references resolved by the language's matchNudgeNotes,
+  added to note_ids; misses in problems), in teaching_items and session_end.
 - 1d. exercises, teaching_export, word "new" status: open (as in item 1 above).
 - 2a. `format: "md"` on read tools (session_start brief, teaching_items, get_pending_grading,
   lesson_history, stale_words, search_notes): one markdown line per entry, ids inline: open.

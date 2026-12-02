@@ -205,4 +205,66 @@ describe("session_end and session_start", () => {
     expect(view.plans[0]).toMatchObject({ steps: [{ text: "Artikel üben" }] });
     expect((await ja.teachingView()).plans).toEqual([]);
   });
+
+  it("teaching_items writes the plan between lessons without opening a session", async () => {
+    const before = await env.DB.prepare(`SELECT COUNT(*) AS n FROM study_sessions`).first<{ n: number }>();
+    await ja.teachingItems({ upsert: [{ id: "otsuri", kind: "phrase_em", title: "おつりをください" }] });
+    const res = await ja.teachingItems({
+      plan: { scene: "bakery", steps: [{ text: "ask for change", item_ids: ["otsuri", "nope"] }] },
+    });
+    expect(res).toMatchObject({
+      plan_saved: true,
+      items: [],
+      problems: [{ field: "plan.steps", item_id: "nope" }],
+    });
+    const after = await env.DB.prepare(`SELECT COUNT(*) AS n FROM study_sessions`).first<{ n: number }>();
+    expect(after!.n).toBe(before!.n);
+    const s = await ja.sessionStart({ include_due: false });
+    expect(teach(s)).toMatchObject({ plan: { scene: "bakery", steps: [{ text: "ask for change" }] } });
+    expect((teach(s) as { plan: object }).plan).not.toHaveProperty("session_id");
+  });
+
+  it("the queue is sorted by priority first, status breaks ties", async () => {
+    await ja.teachingItems({
+      upsert: [
+        { id: "passing", kind: "grammar", title: "in passing", status: "confirm_once" },
+        { id: "promised", kind: "grammar", title: "promised for next lesson", status: "queue", priority: 100 },
+        { id: "slip", kind: "grammar", title: "slipped", status: "first_slip" },
+      ],
+    });
+    const s = await ja.sessionStart({ include_due: false });
+    expect((teach(s) as { queue: { id: string; priority?: number }[] }).queue).toEqual([
+      expect.objectContaining({ id: "promised", priority: 100 }),
+      expect.objectContaining({ id: "slip" }),
+      expect.objectContaining({ id: "passing" }),
+    ]);
+  });
+
+  it("note_refs link notes by content, in teaching_items and session_end; misses are problems", async () => {
+    const [w] = await ja.addWords("JP", [{ kana: "おつり", meaning: "change (money)" }]);
+    const [b] = await ja.addBasic("JP", [
+      { front: "まだ{思|おも|思う}い{出|だ|出す}せません", back: "I still can't recall" },
+    ]);
+    const up = await ja.teachingItems({
+      upsert: [
+        { id: "otsuri", kind: "phrase_em", title: "おつり", note_refs: [{ kana: "おつり" }, { kana: "ないです" }] },
+      ],
+    });
+    expect(up.items[0]).toMatchObject({ id: "otsuri", note_ids: [w!.note_id] });
+    expect(up.problems).toEqual([expect.objectContaining({ item_id: "otsuri", field: "items[0].note_refs[1]" })]);
+
+    const s = await ja.sessionStart({ include_due: false });
+    const end = await ja.sessionEnd(s.session_id, {
+      items: [{ id: "otsuri", note_refs: [{ front_contains: "思い出せません" }] }],
+    });
+    expect(teach(end)).toMatchObject({ items_updated: ["otsuri"] });
+    expect((await ja.teachingItems({ ids: ["otsuri"] })).items[0]!.note_ids).toEqual([w!.note_id, b!.note_id]);
+
+    // A word language resolves its own content fields.
+    await de.addWords("D", [{ lemma: "das Wechselgeld", meaning: "change (money)" }] as never);
+    const de1 = await de.teachingItems({
+      upsert: [{ id: "wechsel", kind: "phrase_em", title: "Wechselgeld", note_refs: [{ lemma: "Wechselgeld" }] }],
+    });
+    expect(de1.items[0]!.note_ids).toHaveLength(1);
+  });
 });

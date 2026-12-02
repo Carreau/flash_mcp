@@ -1,7 +1,7 @@
 [
  {
   "name": "session_start",
-  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. struggled_since[].last_failed.review_id can go straight to regrade_reviews. teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (first_slip, demoted, confirm_once, queue, new; then priority) with next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (call once at the start of every lesson/quiz). Returns session_id (pass it to session_end), and per deck: due counts per direction (due reviews, new available, learning), cards rated again/hard since `since` (default: the start of the last closed session, auto-closed ones included, so that lesson is covered; else 7 days ago) with their latest rating, the struggling notes (lapses, again/hard since `since`, or fragile after 2+ reviews; up to 15, often fewer), reviews since grouped by source (chat/lesson/self/ui), and the first due prompts (like get_due). Counts: decks[].due.due_reviews = available_now + held_back (cards held back for a few hours because a sibling direction was just reviewed). server_version / tools_hash: compare with earlier calls in this conversation (see instructions). open_sessions: sessions younger than 12 h that were never closed (session_id, started_at, age_hours, kind): close them with session_end (pass their reviews) or ignore them; older unclosed sessions are auto-closed here (closed at their last logged review) and a later session_end on one is still accepted. pending_grading (total and per deck): answers the learner typed in the UI with 'Grade later'; read them with get_pending_grading and grade them. Cards waiting for grading are not counted as due. new_today: today's new-note budget (see get_due).",
+  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. struggled_since[].last_failed.review_id can go straight to regrade_reviews. teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (call once at the start of every lesson/quiz). Returns session_id (pass it to session_end), and per deck: due counts per direction (due reviews, new available, learning), cards rated again/hard since `since` (default: the start of the last closed session, auto-closed ones included, so that lesson is covered; else 7 days ago) with their latest rating, the struggling notes (lapses, again/hard since `since`, or fragile after 2+ reviews; up to 15, often fewer), reviews since grouped by source (chat/lesson/self/ui), and the first due prompts (like get_due). Counts: decks[].due.due_reviews = available_now + held_back (cards held back for a few hours because a sibling direction was just reviewed). server_version / tools_hash: compare with earlier calls in this conversation (see instructions). open_sessions: sessions younger than 12 h that were never closed (session_id, started_at, age_hours, kind): close them with session_end (pass their reviews) or ignore them; older unclosed sessions are auto-closed here (closed at their last logged review) and a later session_end on one is still accepted. pending_grading (total and per deck): answers the learner typed in the UI with 'Grade later'; read them with get_pending_grading and grade them. Cards waiting for grading are not counted as due. new_today: today's new-note budget (see get_due).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -665,6 +665,25 @@
          }
         ]
        },
+       "note_refs": {
+        "description": "Link notes by content instead of note_ids, with the same fields as a review or nudge (e.g. the word's fields, or {front_contains}; deck narrows). Added to note_ids; unmatched or ambiguous ones are listed in problems",
+        "anyOf": [
+         {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "propertyNames": {
+            "type": "string"
+           },
+           "additionalProperties": {}
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
        "tags": {
         "description": "\"red-thread\" marks the phrases checked every lesson",
         "anyOf": [
@@ -740,7 +759,7 @@
      }
     },
     "plan": {
-     "description": "The next lesson's plan; session_start returns the latest one in teaching.plan",
+     "description": "The next lesson's plan; session_start returns the latest one in teaching.plan (also writable between lessons with teaching_items)",
      "type": "object",
      "properties": {
       "scene": {
@@ -2478,7 +2497,7 @@
  },
  {
   "name": "teaching_items",
-  "description": "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). session_start already returns the queue, the red thread and the plan in `teaching`.",
+  "description": "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). plan replaces the next lesson's plan without opening a session (the latest plan is the one session_start returns). session_start already returns the queue, the red thread and the plan in `teaching`.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2583,6 +2602,25 @@
          }
         ]
        },
+       "note_refs": {
+        "description": "Link notes by content instead of note_ids, with the same fields as a review or nudge (e.g. the word's fields, or {front_contains}; deck narrows). Added to note_ids; unmatched or ambiguous ones are listed in problems",
+        "anyOf": [
+         {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "propertyNames": {
+            "type": "string"
+           },
+           "additionalProperties": {}
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
        "tags": {
         "description": "\"red-thread\" marks the phrases checked every lesson",
         "anyOf": [
@@ -2604,6 +2642,65 @@
        "id"
       ]
      }
+    },
+    "plan": {
+     "description": "The next lesson's plan (same shape as session_end plan)",
+     "type": "object",
+     "properties": {
+      "scene": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "steps": {
+       "maxItems": 30,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "maxLength": 500
+         },
+         "item_ids": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 64
+          }
+         },
+         "short_session": {
+          "description": "Keep this step in a short session",
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "text"
+        ]
+       }
+      },
+      "notes": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 2000
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "steps"
+     ]
     },
     "ids": {
      "maxItems": 200,

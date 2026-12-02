@@ -305,7 +305,29 @@ const teachItem = z.object({
   priority: z.number().int().min(-1000).max(1000).optional().describe("Higher comes first in the queue (default 0)"),
   next_action: z.string().max(500).nullish().describe("One line: what to do with it next"),
   note_ids: z.array(z.string()).max(50).nullish().describe("Linked notes (cards are not created or rescheduled)"),
+  note_refs: z
+    .array(z.record(z.string(), z.unknown()))
+    .max(50)
+    .nullish()
+    .describe(
+      "Link notes by content instead of note_ids, with the same fields as a review or nudge (e.g. the word's fields, or {front_contains}; deck narrows). Added to note_ids; unmatched or ambiguous ones are listed in problems",
+    ),
   tags: z.array(z.string().max(50)).max(20).nullish().describe('"red-thread" marks the phrases checked every lesson'),
+});
+
+/** A lesson plan (session_end and teaching_items). */
+const planSchema = z.object({
+  scene: z.string().max(200).nullish(),
+  steps: z
+    .array(
+      z.object({
+        text: z.string().max(500),
+        item_ids: z.array(z.string().max(64)).max(20).optional(),
+        short_session: z.boolean().optional().describe("Keep this step in a short session"),
+      }),
+    )
+    .max(30),
+  notes: z.string().max(2000).nullish(),
 });
 
 /** session_end's teaching fields (every language): the teacher's own lesson state. */
@@ -341,22 +363,11 @@ const teachingFields = {
     .describe(
       "One result per item per exercise. The server proposes status changes from them (status_proposals): production solid = first try at hint step 0-1, by ear, in two sessions with no slip in the latest; listening solid = right by ear in two sessions; phrase_em solid = unprompted in two sessions; a solid item that slips → first_slip, a second slip in another session → demoted. typed and with_screen never promote. Results for unknown items are skipped (teaching.problems).",
     ),
-  plan: z
-    .object({
-      scene: z.string().max(200).nullish(),
-      steps: z
-        .array(
-          z.object({
-            text: z.string().max(500),
-            item_ids: z.array(z.string().max(64)).max(20).optional(),
-            short_session: z.boolean().optional().describe("Keep this step in a short session"),
-          }),
-        )
-        .max(30),
-      notes: z.string().max(2000).nullish(),
-    })
+  plan: planSchema
     .optional()
-    .describe("The next lesson's plan; session_start returns the latest one in teaching.plan"),
+    .describe(
+      "The next lesson's plan; session_start returns the latest one in teaching.plan (also writable between lessons with teaching_items)",
+    ),
   accept_status_proposals: z
     .boolean()
     .optional()
@@ -373,9 +384,11 @@ export function registerTeachingTool(
     {
       description:
         "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). " +
+        "plan replaces the next lesson's plan without opening a session (the latest plan is the one session_start returns). " +
         "session_start already returns the queue, the red thread and the plan in `teaching`.",
       inputSchema: z.object({
         upsert: z.array(teachItem).max(200).optional(),
+        plan: planSchema.optional().describe("The next lesson's plan (same shape as session_end plan)"),
         ids: z.array(z.string().max(64)).max(200).optional(),
         status: z.array(z.enum(ITEM_STATUSES)).optional(),
         kind: z.enum(ITEM_KINDS).optional(),
@@ -393,7 +406,7 @@ export const RECENT_LESSONS_NOTE =
   "empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. " +
   "stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. " +
   "struggled_since[].last_failed.review_id can go straight to regrade_reviews. " +
-  "teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (first_slip, demoted, confirm_once, queue, new; then priority) with next_action and the latest result, the red_thread items (tag red-thread) and items_by_status.";
+  "teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status.";
 
 /** session_end `seen` description (every language). */
 export const SEEN_NOTE =

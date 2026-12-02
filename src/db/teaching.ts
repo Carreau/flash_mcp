@@ -24,6 +24,10 @@ export interface TeachItemInput {
   priority?: number;
   next_action?: string | null;
   note_ids?: string[] | null;
+  /** Notes named by content (like reviews / nudges); the store resolves them into ref_note_ids. */
+  note_refs?: Record<string, unknown>[] | null;
+  /** Set by the store: note ids resolved from note_refs, added to the item's note_ids. */
+  ref_note_ids?: string[];
   tags?: string[] | null;
 }
 
@@ -38,7 +42,7 @@ interface TeachResultInput {
   at?: string;
 }
 
-interface TeachPlanInput {
+export interface TeachPlanInput {
   scene?: string | null;
   steps: { text: string; item_ids?: string[]; short_session?: boolean }[];
   notes?: string | null;
@@ -107,6 +111,14 @@ function line(v: string | null | undefined, field: string, max: number) {
   const s = clean(v);
   if (s && s.length > max) throw new UserError(`${field} is too long (max ${max} characters)`);
   return s;
+}
+
+/** note_ids (JSON) plus the ids resolved from note_refs, without repeats (at most 50). */
+function withRefs(ids: string | null, refs: readonly string[] | undefined) {
+  if (!refs?.length) return ids;
+  const all = [...new Set([...jsonArr(ids), ...refs])];
+  if (all.length > 50) throw new UserError("An item links at most 50 notes (note_ids + note_refs)");
+  return JSON.stringify(all);
 }
 
 function list(v: string[] | null | undefined, field: string, maxItems: number, maxLen: number) {
@@ -216,7 +228,7 @@ export class Teaching {
         priority: it.priority ?? cur?.priority ?? 0,
         next_action:
           it.next_action !== undefined ? line(it.next_action, `${at}.next_action`, 500) : (cur?.next_action ?? null),
-        note_ids: json(it.note_ids, "note_ids", 50, 64, cur?.note_ids ?? null),
+        note_ids: withRefs(json(it.note_ids, "note_ids", 50, 64, cur?.note_ids ?? null), it.ref_note_ids),
         tags: json(it.tags, "tags", 20, 50, cur?.tags ?? null),
         created_at: cur?.created_at ?? now,
         updated_at: now,
@@ -316,15 +328,7 @@ export class Teaching {
         at: t,
       });
     });
-    const planSteps = steps.map((s, i) => {
-      const text = line(s.text, `plan.steps[${i}].text`, 500);
-      if (!text) throw new UserError(`plan.steps[${i}]: text is required`);
-      const ids = s.item_ids ?? [];
-      for (const id of ids)
-        if (!known(id))
-          problems.push({ index: i, field: "plan.steps", item_id: id, reason: "no such item (kept in the plan)" });
-      return { text, ...(ids.length ? { item_ids: ids } : {}), ...(s.short_session ? { short_session: true } : {}) };
-    });
+    const planStmt = input.plan ? this.planStatement(input.plan, sessionId, now, (id) => !!known(id), problems) : null;
 
     // Status proposals for items with results now, unless the teacher set the status in this call.
     const withResults = [...new Set(newResults.map((r) => r.item_id))];
@@ -355,23 +359,7 @@ export class Teaching {
           )
           .bind(JSON.stringify(newResults), this.userId, this.language, now),
       );
-    if (input.plan)
-      stmts.push(
-        this.db
-          .prepare(
-            `INSERT INTO teach_plans (id, user_id, language, session_id, scene, steps, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            crypto.randomUUID(),
-            this.userId,
-            this.language,
-            sessionId,
-            line(input.plan.scene, "plan.scene", 200),
-            JSON.stringify(planSteps),
-            line(input.plan.notes, "plan.notes", 2000),
-            now,
-          ),
-      );
+    if (planStmt) stmts.push(planStmt);
     const report = {
       ...(created.length ? { items_created: created } : {}),
       ...(updated.length ? { items_updated: updated } : {}),
@@ -381,6 +369,45 @@ export class Teaching {
       ...(problems.length ? { problems } : {}),
     };
     return { stmts, report };
+  }
+
+  /**
+   * A plan as the statement that stores it (the latest plan is the one session_start returns).
+   * Steps naming unknown items are kept and reported. `sessionId` is "" for a plan written
+   * between lessons (teaching_items).
+   */
+  private planStatement(
+    plan: TeachPlanInput,
+    sessionId: string,
+    now: number,
+    known: (id: string) => boolean,
+    problems: { index?: number; field: string; item_id: string; reason: string }[],
+  ) {
+    const steps = plan.steps ?? [];
+    if (!Array.isArray(steps) || steps.length > 30) throw new UserError("plan.steps: give a list of at most 30 steps");
+    const planSteps = steps.map((s, i) => {
+      const text = line(s.text, `plan.steps[${i}].text`, 500);
+      if (!text) throw new UserError(`plan.steps[${i}]: text is required`);
+      const ids = s.item_ids ?? [];
+      for (const id of ids)
+        if (!known(id))
+          problems.push({ index: i, field: "plan.steps", item_id: id, reason: "no such item (kept in the plan)" });
+      return { text, ...(ids.length ? { item_ids: ids } : {}), ...(s.short_session ? { short_session: true } : {}) };
+    });
+    return this.db
+      .prepare(
+        `INSERT INTO teach_plans (id, user_id, language, session_id, scene, steps, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        this.userId,
+        this.language,
+        sessionId,
+        line(plan.scene, "plan.scene", 200),
+        JSON.stringify(planSteps),
+        line(plan.notes, "plan.notes", 2000),
+        now,
+      );
   }
 
   /** The latest plan, if any. */
@@ -397,13 +424,13 @@ export class Teaching {
       steps: JSON.parse(p.steps) as unknown[],
       ...(p.notes ? { notes: p.notes } : {}),
       written_at: iso(p.created_at),
-      session_id: p.session_id,
+      ...(p.session_id ? { session_id: p.session_id } : {}),
     };
   }
 
   /**
-   * session_start's teaching block: the plan, the queue (items not solid, what needs work first:
-   * first_slip, demoted, confirm_once, queue, new; then priority) with each item's latest result,
+   * session_start's teaching block: the plan, the queue (items not solid, highest priority first;
+   * among equal priorities first_slip, demoted, confirm_once, queue, new) with each item's latest result,
    * the red-thread items (tag "red-thread") and counts per status. null when nothing is stored.
    */
   async brief(queueLimit = 12) {
@@ -420,7 +447,7 @@ export class Teaching {
       .filter((r) => r.status !== "solid")
       .sort(
         (a, b) =>
-          STATUS_RANK[a.status] - STATUS_RANK[b.status] || b.priority - a.priority || a.updated_at - b.updated_at,
+          b.priority - a.priority || STATUS_RANK[a.status] - STATUS_RANK[b.status] || a.updated_at - b.updated_at,
       )
       .slice(0, queueLimit);
     const red = all.filter((r) => jsonArr(r.tags).includes(RED_THREAD));
@@ -435,6 +462,7 @@ export class Teaching {
         kind: r.kind,
         title: r.title,
         status: r.status,
+        ...(r.priority ? { priority: r.priority } : {}),
         ...(r.next_action ? { next_action: r.next_action } : {}),
         ...(l ? { latest: { result: l.result, hint_step: l.hint_step, at: iso(l.at) } } : {}),
       };
@@ -450,11 +478,18 @@ export class Teaching {
   }
 
   /** teaching_items: create or edit items between lessons (no results), then list. */
-  async upsert(items: readonly TeachItemInput[], now: number) {
-    const existing = await this.items(items.map((x) => (x.id ?? "").trim()));
+  async upsert(items: readonly TeachItemInput[], now: number, plan?: TeachPlanInput | null) {
+    const steps = plan?.steps ?? [];
+    const existing = await this.items([
+      ...items.map((x) => (x.id ?? "").trim()),
+      ...(Array.isArray(steps) ? steps.flatMap((s) => s.item_ids ?? []) : []),
+    ]);
     const { rows, created, updated } = this.mergeItems(items, existing, now);
-    if (rows.size) await this.db.batch([...rows.values()].map((r) => this.upsertStatement(r)));
-    return { created, updated };
+    const problems: { index?: number; field: string; item_id: string; reason: string }[] = [];
+    const stmts = [...rows.values()].map((r) => this.upsertStatement(r));
+    if (plan) stmts.push(this.planStatement(plan, "", now, (id) => rows.has(id) || existing.has(id), problems));
+    if (stmts.length) await this.db.batch(stmts);
+    return { created, updated, plan_saved: !!plan, problems };
   }
 
   /** teaching_items: items filtered by ids / status / kind / tag, each with its latest results. */

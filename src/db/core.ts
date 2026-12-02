@@ -13,7 +13,7 @@ import { formatLocal, isValidTz, localDayBounds, parseTime } from "../model/time
 import { BASIC_DIRECTIONS, type BasicDirection, DEFAULT_BASIC_DIRECTIONS } from "../model/directions";
 import type { LanguageSchema, LanguageTables } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
-import { Teaching, type TeachItemInput, type TeachingInput } from "./teaching";
+import { Teaching, type TeachItemInput, type TeachPlanInput, type TeachingInput } from "./teaching";
 import type { ItemKind, ItemStatus } from "../model/teaching";
 
 // Language-neutral store core: everything that only needs cards, review history,
@@ -2945,13 +2945,54 @@ export class StoreCore<
    * session_end's teaching fields: validated (throws), then the statements to add to the session's
    * batch and the report for the result; null when there are none.
    */
-  protected planTeaching(input: TeachingInput, sessionId: string, now: number, tz: string) {
-    return this.teaching.plan(input, sessionId, now, (v) => this.parseReviewTime(v, now, tz));
+  protected async planTeaching(input: TeachingInput, sessionId: string, now: number, tz: string) {
+    const refs = await this.resolveNoteRefs(input.items ?? []);
+    const res = await this.teaching.plan({ ...input, items: refs.items }, sessionId, now, (v) =>
+      this.parseReviewTime(v, now, tz),
+    );
+    if (!res || !refs.problems.length) return res;
+    const problems = [...((res.report as { problems?: unknown[] }).problems ?? []), ...refs.problems];
+    return { ...res, report: { ...res.report, problems } };
+  }
+
+  /**
+   * Items' note_refs (content references, as in reviews and nudges) → ref_note_ids, through the
+   * language's matchNudgeNotes. Unmatched or ambiguous references are reported, not linked.
+   */
+  private async resolveNoteRefs(items: readonly TeachItemInput[]) {
+    const refs = items.flatMap((it, i) => (it.note_refs ?? []).map((ref, k) => ({ i, k, ref })));
+    if (refs.length > 500) throw new UserError("At most 500 note_refs per call");
+    const problems: {
+      index: number;
+      field: string;
+      item_id: string;
+      reason: string;
+      ref: unknown;
+      candidates?: unknown[];
+    }[] = [];
+    if (!refs.length) return { items: [...items], problems };
+    const matches = await this.matchNudgeNotes(refs.map((r) => ({ ...r.ref, action: "later" as const })));
+    const ids = new Map<number, string[]>();
+    refs.forEach((r, j) => {
+      const m = matches[j]!;
+      if ("note_id" in m) ids.set(r.i, [...(ids.get(r.i) ?? []), m.note_id]);
+      else
+        problems.push({
+          index: r.i,
+          field: `items[${r.i}].note_refs[${r.k}]`,
+          item_id: items[r.i]!.id,
+          reason: m.reason,
+          ref: r.ref,
+          ...(m.candidates?.length ? { candidates: m.candidates } : {}),
+        });
+    });
+    return { items: items.map((it, i) => (ids.has(i) ? { ...it, ref_note_ids: ids.get(i) } : it)), problems };
   }
 
   /** teaching_items: create or edit items (upsert), then list them with their latest results. */
   async teachingItems(opts: {
     upsert?: TeachItemInput[];
+    plan?: TeachPlanInput | null;
     ids?: string[];
     status?: ItemStatus[];
     kind?: ItemKind;
@@ -2959,12 +3000,19 @@ export class StoreCore<
     results?: number;
   }) {
     const t = this.teaching;
-    const changed = opts.upsert?.length ? await t.upsert(opts.upsert, this.clock()) : null;
+    const refs = await this.resolveNoteRefs(opts.upsert ?? []);
+    const changed = refs.items.length || opts.plan ? await t.upsert(refs.items, this.clock(), opts.plan) : null;
     const ids = opts.ids ?? (changed ? [...changed.created, ...changed.updated] : undefined);
-    const items = await t.list({ ...opts, ids });
+    // Only a plan written: no items listed unless asked for (ids, status, kind, tag).
+    const planOnly = !!changed && !changed.created.length && !changed.updated.length;
+    const filtered = opts.ids || opts.status || opts.kind || opts.tag;
+    const items = planOnly && !filtered ? [] : await t.list({ ...opts, ids });
+    const problems = [...(changed?.problems ?? []), ...refs.problems];
     return {
       ...(changed?.created.length ? { created: changed.created } : {}),
       ...(changed?.updated.length ? { updated: changed.updated } : {}),
+      ...(changed?.plan_saved ? { plan_saved: true } : {}),
+      ...(problems.length ? { problems } : {}),
       items,
     };
   }
