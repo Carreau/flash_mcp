@@ -58,12 +58,14 @@ describe("tool surface snapshots", () => {
     const { buildServerDe } = await import("../src/mcp-de");
     const { buildServerEn } = await import("../src/mcp-en");
     const { buildServerPt } = await import("../src/mcp-pt");
+    const { buildServerAr } = await import("../src/mcp-ar");
     const none = undefined as never;
     const surfaces = {
       ja: listToolDefs(buildServer(none)),
       de: listToolDefs(buildServerDe(none)),
       en: listToolDefs(buildServerEn(none)),
       pt: listToolDefs(buildServerPt(none)),
+      ar: listToolDefs(buildServerAr(none)),
     };
     for (const [lang, defs] of Object.entries(surfaces))
       await expect(JSON.stringify(defs, null, 1)).toMatchFileSnapshot(`./__snapshots__/tools-${lang}.json`);
