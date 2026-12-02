@@ -1,18 +1,12 @@
 import { csvObjects, splitTags } from "../model/csv";
 import { checkAnswer, levenshtein } from "../model/grading";
 import { matchContains } from "../model/match";
-import {
-  RATINGS,
-  RATING_NAMES,
-  type RatingName,
-  STATE_NAMES,
-  type SchedState,
-  emptyState,
-  retrievability,
-} from "../model/scheduler";
+import { RATINGS, type RatingName, STATE_NAMES, type SchedState, emptyState, retrievability } from "../model/scheduler";
 import {
   type BrowseOptions,
   type SqlPart,
+  type SearchNotesOptions,
+  type SessionStartOptions,
   type CoreCardRow,
   type DeckInfo as CoreDeckInfo,
   FIELD_MAX,
@@ -37,8 +31,6 @@ import {
   nudgeOutcome,
   basicDirections,
   newBasicDirections,
-  NEW_ORDERS,
-  type NewOrder,
 } from "./core";
 import type { TeachingInput } from "./teaching";
 import { unwrapParens } from "../model/parens";
@@ -502,7 +494,7 @@ export class WordStore<
   private faceFields(n: WordRow): Rec {
     return n.type === "word" ? this.lang.briefFaces(n) : { front: n.front };
   }
-  private wordDirections(dirs: readonly string[]): D[] {
+  protected override wordDirections(dirs: readonly string[]): D[] {
     const bad = dirs.filter((d) => !this.isWordDir(d));
     if (bad.length)
       throw new UserError(
@@ -529,89 +521,12 @@ export class WordStore<
     defaultDirections?: string[] | null,
     basicDirs?: string[] | null,
   ) {
-    name = name.trim();
-    if (!name) throw new UserError("Deck name is empty");
-    if (defaultDirections) this.wordDirections(defaultDirections);
-    const basic = basicDirs ? basicDirections(basicDirs) : null;
-    await this.db
-      .prepare(
-        `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, basic_directions, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
-      )
-      .bind(
-        this.id(),
-        this.userId,
-        name,
-        clean(description),
-        defaultDirections ? JSON.stringify(defaultDirections) : null,
-        basic ? JSON.stringify(basic) : null,
-        this.clock(),
-      )
-      .run();
+    name = await this.insertDeck(name, description, defaultDirections, basicDirs);
     return (await this.listDecks()).find((d) => d.name === name);
   }
 
-  /** Description / default directions; apply_to_existing also switches every word note in the deck (suspends, never deletes). */
-  async updateDeck(
-    name: string,
-    opts: {
-      default_directions?: string[] | null;
-      basic_directions?: string[] | null;
-      description?: string | null;
-      apply_to_existing?: boolean;
-      /** Order of new notes in get_due; null = back to the default (card due date, ≈ oldest first). */
-      new_order?: NewOrder | null;
-    },
-  ) {
-    const deck = await this.getDeck(name);
-    if (!deck) throw new UserError(`No deck "${name}"`);
-    if (opts.new_order != null && !NEW_ORDERS.includes(opts.new_order))
-      throw new UserError(`new_order must be one of ${NEW_ORDERS.join(", ")}`);
-    if (opts.default_directions) this.wordDirections(opts.default_directions);
-    const w = this.writes();
-    w.pre.push(
-      this.db
-        .prepare(
-          `UPDATE ${this.t.decks} SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
-             description = CASE WHEN ?3 THEN ?4 ELSE description END,
-             basic_directions = CASE WHEN ?7 THEN ?8 ELSE basic_directions END WHERE id = ?5 AND user_id = ?6`,
-        )
-        .bind(
-          opts.default_directions !== undefined ? 1 : 0,
-          opts.default_directions ? JSON.stringify(opts.default_directions) : null,
-          opts.description !== undefined ? 1 : 0,
-          clean(opts.description),
-          deck.id,
-          this.userId,
-          opts.basic_directions !== undefined ? 1 : 0,
-          opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
-        ),
-    );
-    if (opts.new_order !== undefined) w.pre.push(this.deckNewOrderStatement(deck.id, opts.new_order));
-    let applied: {
-      word_notes: number;
-      cards_created: number;
-      cards_suspended: number;
-      cards_reactivated: number;
-    } | null = null;
-    if (opts.apply_to_existing) {
-      const enabled = (opts.default_directions ?? deck.default_directions ?? this.lang.defaultWordDirections) as D[];
-      const { results: notes } = await this.db
-        .prepare(`SELECT * FROM ${this.t.notes} WHERE user_id = ? AND deck_id = ? AND type = 'word'`)
-        .bind(this.userId, deck.id)
-        .all<WordRow>();
-      const cards = await this.cardsOfNotes(notes.map((n) => n.id));
-      applied = { word_notes: notes.length, cards_created: 0, cards_suspended: 0, cards_reactivated: 0 };
-      for (const n of notes) {
-        w.patchNote({ id: n.id, enabled_directions: JSON.stringify(enabled) } as NU);
-        const plan = this.planReconcile(w, n.id, enabled, cards.get(n.id) ?? []);
-        applied.cards_created += plan.create.length;
-        applied.cards_suspended += plan.suspend.length;
-        applied.cards_reactivated += plan.activate.length;
-      }
-    }
-    await this.commit(w);
-    return { ...(await this.listDecks()).find((d) => d.id === deck.id), applied_to_existing: applied };
+  protected override get defaultWordDirections(): readonly D[] {
+    return this.lang.defaultWordDirections;
   }
 
   // ---------- parsing ----------
@@ -697,21 +612,6 @@ export class WordStore<
   }
 
   // ---------- planning writes ----------
-
-  private planReconcile(w: CoreWrites<NI, NU>, noteId: string, enabled: readonly D[], existing: CardRow<D>[]) {
-    const have = new Map(existing.map((c) => [c.direction, c]));
-    const plan = { create: [] as D[], activate: [] as D[], suspend: [] as D[] };
-    for (const d of enabled) {
-      const c = have.get(d);
-      if (!c) plan.create.push(d);
-      else if (c.suspended) plan.activate.push(d);
-    }
-    for (const c of existing) if (!enabled.includes(c.direction) && !c.suspended) plan.suspend.push(c.direction);
-    for (const d of plan.create) w.cards.push([this.id(), noteId, d]);
-    for (const d of plan.activate) w.cardFlags.push([have.get(d)!.id, 0]);
-    for (const d of plan.suspend) w.cardFlags.push([have.get(d)!.id, 1]);
-    return plan;
-  }
 
   /** Insert a note and its cards. An imported schedule goes to the recognition card (recognitionDirection / front>back) only. */
   private planNewNote(
@@ -864,7 +764,7 @@ export class WordStore<
           w.patchNote(u as unknown as NU);
           w.addTags(target.id, it.input.tags);
           const existing = cards.get(target.id) ?? [];
-          const plan = this.planReconcile(w, target.id, enabled, existing);
+          const plan = this.planReconcile(w, target, enabled, existing);
           for (const d of plan.create)
             existing.push({
               ...emptyState(this.clock()),
@@ -1277,52 +1177,20 @@ export class WordStore<
   }
 
   async setDirections(noteId: string, enable: string[] = [], disable: string[] = []) {
-    const [n] = await this.notesByIds([noteId]);
-    if (!n) throw new UserError(`No note ${noteId}`);
-    const bad = [...enable, ...disable].find((d) => !this.dirForType(d, n.type));
-    if (bad) throw new UserError(`${bad} is not a ${n.type} direction`);
-    const cur = new Set(parseJson<D[]>(n.enabled_directions, []));
-    enable.forEach((d) => cur.add(d as D));
-    disable.forEach((d) => cur.delete(d as D));
-    const w = this.writes();
-    w.patchNote({ id: n.id, enabled_directions: JSON.stringify([...cur]) } as NU);
-    this.planReconcile(w, n.id, [...cur], await this.cardsOf(n.id));
-    await this.commit(w);
+    await this.changeDirections(noteId, enable, disable);
     return this.getNote(noteId);
   }
 
+  protected override checkNoteDirection(d: string, type: NoteType) {
+    if (!this.dirForType(d, type)) throw new UserError(`${d} is not a ${type} direction`);
+  }
+
   async deleteNotes(noteIds: string[], opts: { confirm?: boolean } = {}) {
-    if (opts.confirm !== true)
-      throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
-    if (!noteIds.length) throw new UserError("Give note_ids");
-    if (noteIds.length > 100) throw new UserError("At most 100 notes per call");
-    const ids = [...new Set(noteIds)];
-    const t = this.t;
-    const { results } = await this.db
-      .prepare(
-        `SELECT n.*, d.name AS deck_name,
-           (SELECT COUNT(*) FROM ${t.cards} c WHERE c.note_id = n.id) AS cards,
-           (SELECT COUNT(*) FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id WHERE c.note_id = n.id) AS reviews
-         FROM ${t.notes} n JOIN ${t.decks} d ON d.id = n.deck_id
-         WHERE n.user_id = ? AND n.id IN (SELECT value FROM json_each(?))`,
-      )
-      .bind(this.userId, JSON.stringify(ids))
-      .all<WordRowWithDeck & { cards: number; reviews: number }>();
-    if (results.length) {
-      await this.db
-        .prepare(`DELETE FROM ${t.notes} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-        .bind(this.userId, JSON.stringify(results.map((r) => r.id)))
-        .run();
-    }
-    const found = new Set(results.map((r) => r.id));
-    return {
-      deleted: results.map((r) => ({ ...this.brief(r), cards: r.cards, reviews: r.reviews })),
-      not_found: ids.filter((id) => !found.has(id)),
-    };
+    return this.removeNotes(noteIds, opts, (n) => this.brief(n as WordRowWithDeck));
   }
 
   /** Text search over lang.searchColumns and the folded word. */
-  private searchWhere(query?: string): SqlPart | null {
+  protected override searchWhere(query?: string): SqlPart | null {
     if (!query) return null;
     const pat = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const fold = `%${this.lang.matchKey(query).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -1340,48 +1208,9 @@ export class WordStore<
     return { ...page, notes: await this.presentNotes(ids) };
   }
 
-  async searchNotes(opts: {
-    query?: string;
-    deck?: string;
-    tag?: string;
-    type?: NoteType;
-    limit?: number;
-    offset?: number;
-    /** true: notes with a suspended card; false: notes with none. */
-    suspended?: boolean;
-  }) {
-    const where = ["n.user_id = ?"];
-    const vals: unknown[] = [this.userId];
-    const search = this.searchWhere(opts.query);
-    if (search) {
-      where.push(search.sql);
-      vals.push(...search.vals);
-    }
-    if (opts.deck) {
-      where.push(`d.name = ?`);
-      vals.push(opts.deck);
-    }
-    if (opts.tag) {
-      where.push(`EXISTS (SELECT 1 FROM ${this.t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`);
-      vals.push(opts.tag);
-    }
-    if (opts.type) {
-      where.push(`n.type = ?`);
-      vals.push(opts.type);
-    }
-    if (opts.suspended != null) {
-      where.push(
-        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM ${this.t.cards} c WHERE c.note_id = n.id AND c.suspended = 1)`,
-      );
-    }
-    vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
-    const { results } = await this.db
-      .prepare(
-        `SELECT n.id FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`,
-      )
-      .bind(...vals)
-      .all<{ id: string }>();
-    return this.presentNotes(results.map((r) => r.id));
+  async searchNotes(opts: SearchNotesOptions) {
+    const rows = await this.searchRows<{ id: string }>(opts, "n.id");
+    return this.presentNotes(rows.map((r) => r.id));
   }
 
   /**
@@ -1609,45 +1438,14 @@ export class WordStore<
 
   /** Reviews with teacher feedback, newest first (web UI inbox). */
   async feedbackInbox(opts: { unseen_only?: boolean; limit?: number } = {}) {
-    const t = this.t;
-    const unseenOnly = opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : "";
-    const [list, unseen] = await this.db.batch([
-      this.db
-        .prepare(
-          `SELECT n.*, r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at
-           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id JOIN ${t.notes} n ON n.id = c.note_id
-           WHERE r.user_id = ? AND r.feedback IS NOT NULL ${unseenOnly}
-           ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
-        )
-        .bind(this.userId, Math.min(opts.limit ?? 30, 100)),
-      this.unseenFeedbackStatement(),
-    ]);
-    const results = (list?.results ?? []) as (WordRow & {
-      review_id: string;
-      card_id: string;
-      direction: D;
-      rating: number;
-      answer: string | null;
-      feedback: string;
-      reviewed_at: number;
-      feedback_seen_at: number | null;
-    })[];
-    return {
-      unseen: (unseen?.results[0] as { n?: number } | undefined)?.n ?? 0,
-      items: results.map((r) => ({
-        review_id: r.review_id,
-        card_id: r.card_id,
-        note_id: r.id,
+    return this.feedbackItems(opts, (row) => {
+      const r = row as WordRow & { direction: D };
+      return {
         type: r.type,
         direction: r.direction,
         faces: r.type === "word" ? this.lang.dueFaces(r) : { front: r.front, back: r.back },
-        rating: RATING_NAMES[r.rating] ?? r.rating,
-        answer: r.answer,
-        feedback: r.feedback,
-        reviewed_at: iso(r.reviewed_at),
-        seen: r.feedback_seen_at != null,
-      })),
-    };
+      };
+    });
   }
 
   async pendingGrading(opts: { deck?: string; limit?: number } = {}) {
@@ -1761,55 +1559,8 @@ export class WordStore<
     return { ...found(ctx.register({ ...p, deck })), created: true };
   }
 
-  async sessionStart(opts: {
-    decks?: string[];
-    since?: string | number;
-    tz?: string;
-    kind?: "text" | "voice";
-    include_due?: boolean;
-    due_limit?: number;
-    ask_mode?: AskMode;
-    compact?: boolean;
-    include_held_cards?: boolean;
-  }) {
-    const now = this.clock();
-    const tz = this.tz(opts.tz);
-    const allDecks = await this.listDecks();
-    const wanted = opts.decks?.length ? opts.decks.map((d) => d.trim()) : null;
-    const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
-    const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
-    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns, extras } = await this.openSession(
-      { since: opts.since, tz, kind: opts.kind, decks: wanted },
-      now,
-    );
-    const perDeck = await this.deckOverview(decks, since, now, this.lang.defaultWordDirections);
-    const newToday = await this.newToday(now, tz);
-    const due =
-      !opts.compact && (opts.include_due ?? true)
-        ? await this.getDue({
-            decks: decks.map((d) => d.name),
-            limit: opts.due_limit ?? 20,
-            ask_mode: opts.ask_mode,
-            new_today: newToday,
-          })
-        : null;
-    return this.sessionBrief({
-      sessionId,
-      now,
-      tz,
-      since,
-      sinceSource,
-      unknown,
-      openSessions,
-      recentLessons,
-      patterns,
-      perDeck,
-      due,
-      compact: opts.compact,
-      includeHeldCards: opts.include_held_cards,
-      extras,
-      newToday,
-    });
+  async sessionStart(opts: SessionStartOptions & { ask_mode?: AskMode }) {
+    return this.startSession(opts, (q) => this.getDue({ ...q, ask_mode: opts.ask_mode }));
   }
 
   /**

@@ -26,7 +26,7 @@ example of a second language.
 | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | FSRS planning and replay (`planRatings`), `rate`, `setSchedule`                                                                                         | note columns, parsing (`parseWord`), validation of directions                            |
 | grade later (`gradeLater`, grading inside `planRatings`), `markFeedbackSeen`                                                                            | identity keys (`wordKey`, `basicKey`), `existingWords`, merge rules                      |
-| decks: `listDecks`, `getDeck`, `loadDecks`, `deckResolver`                                                                                              | `createDeck` / `updateDeck` (direction validation, apply_to_existing)                    |
+| decks: `listDecks`, `getDeck`, `loadDecks`, `deckResolver`, `insertDeck`, `updateDeck` (see "Shared with hooks")                                        | direction validation (`wordDirections`), default directions, `cardPlan`                  |
 | due rows, sibling-gap hold-back, due counts (`loadDue`, `dueRowsQuery`, `dueCounts`, `dueSummaryQuery`, `latestFeedback`)                               | prompts and grouping (`groupPrompts`), `acceptedAnswers`, furigana                       |
 | sessions: `openSession` (auto-close, open/recent, since, insert), `beginSessionEnd` (idempotent hash, append, guard), `savedReviewKeys`, `closeSession` | session_end content matching (`NoteIndex`), creating notes from reviews, `problems`      |
 | `deckOverview` (session_start per-deck counts, struggled_since, hardest_notes, sources, pending)                                                        | `getDue`, `sessionStart`, `sessionEnd`, `lookup`, `noteHistory` composed from core parts |
@@ -256,14 +256,29 @@ The steps below describe the lower-level route (a store directly on `StoreCore`)
      `rate`, `gradeLater`, `setSchedule`, `markFeedbackSeen`, `listDecks` and `stats` come
      with the core.
 
+## Shared with hooks (R4, 2026-12-02)
+
+Both `Store` (ja) and `WordStore` use these core pieces; the language supplies small hooks.
+All store SQL uses `this.t.*` (the schema's table names), the Japanese store included.
+
+| Core                                                                       | Hook / what the language passes                                                                   |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `insertDeck` (create_deck; description `clean`ed)                          | `wordDirections(dirs)` validation; the store returns `getDeck` (ja) or the `listDecks` entry      |
+| `updateDeck` (apply_to_existing writes enabled_directions only if changed) | `wordDirections`, `defaultWordDirections` (ja: `DEFAULT_WORD_DIRECTIONS`, word: the `WordLang`'s) |
+| `planReconcile` → `cardPlan(note, enabled, existing)`                      | ja: `planCards` (no card for a face the note lacks); default: one card per enabled direction      |
+| `changeDirections` (set_directions, one batch)                             | `checkNoteDirection(d, type)`                                                                     |
+| `removeNotes` (delete_notes)                                               | a `brief(note)` callback                                                                          |
+| `feedbackItems` (feedback inbox)                                           | a callback giving each item's `{type?, direction, faces}`                                         |
+| `searchWhere` (default: LIKE on `faceColumns` + notes, = ja), `searchRows` | word languages override `searchWhere` (searchColumns + folded word); ja adds its links filter     |
+| `startSession` (session_start)                                             | the language's `getDue` (with its ask_mode), `defaultWordDirections`                              |
+
+The public methods (`deleteNotes`, `feedbackInbox`, `searchNotes`, `browseNotes`, `sessionStart`,
+`setDirections`, `createDeck`) stay one-line wrappers in each store so their return types keep the
+language's note shapes.
+
 ## Not extracted (on purpose)
 
-- Note CRUD (`updateNotes`, `deleteNotes`, `searchNotes`, `presentNote`), `lookup`,
-  `bulkImport`, `pendingGrading` and `feedbackInbox` stay in the Japanese store. They're
-  mostly about note columns, identity rules or accept lists, and their shape for German isn't settled.
-  Their SQL still names the ja tables directly. They can move to the core once a second
-  language shows what is really common.
-- `getSettings` / `updateSettings` (`user_settings` is shared, but its only setting is
-  furigana).
-- `createDeck` / `updateDeck` validate word directions and `apply_to_existing` reconciles
-  word cards, so they are language-specific (they use the ja `decks` table name).
+- Note CRUD (`updateNotes`, `presentNote`), `lookup`, `bulkImport` and `pendingGrading` stay per
+  store: they're about note columns, identity rules or accept lists.
+- `endSession` (planned as R5).
+- `getSettings` / `updateSettings` (`user_settings` is shared, but the ja settings add furigana).

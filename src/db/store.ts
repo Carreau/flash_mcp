@@ -34,7 +34,6 @@ import {
 import { NoteIndex, lookupKeys, matchContains, normJa } from "../model/match";
 import {
   RATINGS,
-  RATING_NAMES,
   type RatingName,
   STATE_NAMES,
   type SchedState,
@@ -52,6 +51,8 @@ import {
   type ScheduleArg,
   type SeenResolution,
   type SqlPart,
+  type SearchNotesOptions,
+  type SessionStartOptions,
   StoreCore,
   UserError,
   clean,
@@ -72,8 +73,6 @@ import {
   nudgeOutcome,
   basicDirections,
   newBasicDirections,
-  NEW_ORDERS,
-  type NewOrder,
 } from "./core";
 import type { TeachingInput } from "./teaching";
 import { JA_SCHEMA } from "./schema";
@@ -689,105 +688,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     defaultDirections?: Direction[] | null,
     basicDirs?: string[] | null,
   ) {
-    name = name.trim();
-    if (!name) throw new UserError("Deck name is empty");
-    if (defaultDirections) this.wordDirections(defaultDirections);
-    const basic = basicDirs ? basicDirections(basicDirs) : null;
-    const id = this.id();
-    await this.db
-      .prepare(
-        `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, basic_directions, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
-      )
-      .bind(
-        id,
-        this.userId,
-        name,
-        description ?? null,
-        defaultDirections ? JSON.stringify(defaultDirections) : null,
-        basic ? JSON.stringify(basic) : null,
-        this.clock(),
-      )
-      .run();
-    return this.getDeck(name);
+    return this.getDeck(await this.insertDeck(name, description, defaultDirections, basicDirs));
   }
 
-  /**
-   * Change a deck's description / default directions. Defaults apply to notes
-   * added later; apply_to_existing also sets enabled_directions on every word
-   * note in the deck and reconciles its cards (suspends, never deletes).
-   */
-  async updateDeck(
-    name: string,
-    opts: {
-      default_directions?: Direction[] | null;
-      basic_directions?: string[] | null;
-      description?: string | null;
-      apply_to_existing?: boolean;
-      /** Order of new notes in get_due; null = back to the default (card due date, ≈ oldest first). */
-      new_order?: NewOrder | null;
-    },
-  ) {
-    const deck = await this.getDeck(name);
-    if (!deck) throw new UserError(`No deck "${name}"`);
-    if (opts.new_order != null && !NEW_ORDERS.includes(opts.new_order))
-      throw new UserError(`new_order must be one of ${NEW_ORDERS.join(", ")}`);
-    if (opts.default_directions) this.wordDirections(opts.default_directions);
-    const w = this.writes();
-    w.pre.push(
-      this.db
-        .prepare(
-          `UPDATE ${this.t.decks} SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
-             description = CASE WHEN ?3 THEN ?4 ELSE description END,
-             basic_directions = CASE WHEN ?7 THEN ?8 ELSE basic_directions END WHERE id = ?5 AND user_id = ?6`,
-        )
-        .bind(
-          opts.default_directions !== undefined ? 1 : 0,
-          opts.default_directions ? JSON.stringify(opts.default_directions) : null,
-          opts.description !== undefined ? 1 : 0,
-          clean(opts.description),
-          deck.id,
-          this.userId,
-          opts.basic_directions !== undefined ? 1 : 0,
-          opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
-        ),
-    );
-    if (opts.new_order !== undefined) w.pre.push(this.deckNewOrderStatement(deck.id, opts.new_order));
-    let applied: {
-      word_notes: number;
-      cards_created: number;
-      cards_suspended: number;
-      cards_reactivated: number;
-    } | null = null;
-    if (opts.apply_to_existing) {
-      const enabled = [...(opts.default_directions ?? deck.default_directions ?? DEFAULT_WORD_DIRECTIONS)];
-      const [notes, cards] = await Promise.all([
-        this.db
-          .prepare(`SELECT * FROM ${this.t.notes} WHERE user_id = ? AND deck_id = ? AND type = 'word'`)
-          .bind(this.userId, deck.id)
-          .all<NoteRow>(),
-        this.db
-          .prepare(
-            `SELECT c.* FROM ${this.t.cards} c JOIN ${this.t.notes} n ON n.id = c.note_id
-             WHERE c.user_id = ? AND n.deck_id = ? AND n.type = 'word'`,
-          )
-          .bind(this.userId, deck.id)
-          .all<CardRow>(),
-      ]);
-      const byNote = groupBy(cards.results, (c) => c.note_id);
-      applied = { word_notes: notes.results.length, cards_created: 0, cards_suspended: 0, cards_reactivated: 0 };
-      const enabledJson = JSON.stringify(enabled);
-      for (const n of notes.results) {
-        if (n.enabled_directions !== enabledJson) w.patchNote({ id: n.id, enabled_directions: enabledJson });
-        const plan = this.planReconcile(w, n, enabled, byNote.get(n.id) ?? []);
-        applied.cards_created += plan.create.length;
-        applied.cards_suspended += plan.suspend.length;
-        applied.cards_reactivated += plan.activate.length;
-      }
-    }
-    await this.commit(w);
-    const out = (await this.listDecks()).find((d) => d.id === deck.id);
-    return { ...out, applied_to_existing: applied };
+  protected override get defaultWordDirections(): readonly Direction[] {
+    return DEFAULT_WORD_DIRECTIONS;
   }
 
   private checkDirection(d: string): asserts d is Direction {
@@ -796,7 +701,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }
   }
 
-  private wordDirections(dirs: readonly string[]): Direction[] {
+  protected override wordDirections(dirs: readonly string[]): Direction[] {
     dirs.forEach((d) => this.checkDirection(d));
     const bad = dirs.filter((d) => !isDirectionForType(d as Direction, "word"));
     if (bad.length) throw new UserError(`Not word directions: ${bad.join(", ")}`);
@@ -1171,23 +1076,17 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     return { insert, cardIds };
   }
 
-  /** Create/suspend/reactivate cards (in `w`) so they match the note's faces and enabled directions. */
-  private planReconcile(
-    w: Writes,
+  /** Cards follow the enabled directions the note has the faces for (no kanji>… card on a kana-only word). */
+  protected override cardPlan(
     note: Parameters<typeof planCards>[0] & { id: string },
-    enabled: Direction[],
-    existing: CardRow[],
+    enabled: readonly Direction[],
+    existing: readonly CardRow[],
   ) {
-    const plan = planCards(
+    return planCards(
       note,
       enabled,
       existing.map((c) => ({ direction: c.direction, suspended: !!c.suspended })),
     );
-    const byDir = new Map(existing.map((c) => [c.direction, c.id]));
-    for (const d of plan.create) w.cards.push([this.id(), note.id, d]);
-    for (const d of plan.activate) w.cardFlags.push([byDir.get(d)!, 0]);
-    for (const d of plan.suspend) w.cardFlags.push([byDir.get(d)!, 1]);
-    return plan;
   }
 
   private async noteRow(noteId: string) {
@@ -1209,19 +1108,6 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       .bind(this.userId, JSON.stringify(ids))
       .all<NoteWithDeck>();
     return results;
-  }
-
-  /** Create/suspend/reactivate cards so they match the note's faces and enabled directions. */
-  private async reconcile(note: NoteRow) {
-    const w = this.writes();
-    const plan = this.planReconcile(
-      w,
-      note,
-      parseJson<Direction[]>(note.enabled_directions, []),
-      await this.cardsOf(note.id),
-    );
-    await this.commit(w);
-    return plan;
   }
 
   async getNote(noteId: string) {
@@ -1375,21 +1261,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   }
 
   async setDirections(noteId: string, enable: Direction[] = [], disable: Direction[] = []) {
-    const n = await this.noteRow(noteId);
-    [...enable, ...disable].forEach((d) => {
-      this.checkDirection(d);
-      if (!isDirectionForType(d, n.type)) throw new UserError(`${d} is not a ${n.type} direction`);
-    });
-    const cur = new Set(parseJson<Direction[]>(n.enabled_directions, []));
-    enable.forEach((d) => cur.add(d));
-    disable.forEach((d) => cur.delete(d));
-    n.enabled_directions = JSON.stringify([...cur]);
-    await this.db
-      .prepare(`UPDATE ${this.t.notes} SET enabled_directions = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
-      .bind(n.enabled_directions, this.clock(), noteId, this.userId)
-      .run();
-    await this.reconcile(n);
+    await this.changeDirections(noteId, enable, disable);
     return this.getNote(noteId);
+  }
+
+  protected override checkNoteDirection(d: string, type: NoteType) {
+    this.checkDirection(d);
+    if (!isDirectionForType(d, type)) throw new UserError(`${d} is not a ${type} direction`);
   }
 
   async deleteNote(noteId: string) {
@@ -1401,40 +1279,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /** Delete several notes (cascades to cards, tags, history); reports what was deleted. */
   async deleteNotes(noteIds: string[], opts: { confirm?: boolean } = {}) {
-    if (opts.confirm !== true)
-      throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
-    if (!noteIds.length) throw new UserError("Give note_ids");
-    if (noteIds.length > 100) throw new UserError("At most 100 notes per call");
-    const ids = [...new Set(noteIds)];
-    const { results } = await this.db
-      .prepare(
-        `SELECT n.id, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, d.name AS deck_name,
-           (SELECT COUNT(*) FROM ${this.t.cards} c WHERE c.note_id = n.id) AS cards,
-           (SELECT COUNT(*) FROM ${this.t.reviewLog} r JOIN ${this.t.cards} c ON c.id = r.card_id WHERE c.note_id = n.id) AS reviews
-         FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
-         WHERE n.user_id = ? AND n.id IN (SELECT value FROM json_each(?))`,
-      )
-      .bind(this.userId, JSON.stringify(ids))
-      .all<NoteWithDeck & { cards: number; reviews: number }>();
-    if (results.length) {
-      await this.db
-        .prepare(`DELETE FROM ${this.t.notes} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
-        .bind(this.userId, JSON.stringify(results.map((r) => r.id)))
-        .run();
-    }
-    const found = new Set(results.map((r) => r.id));
-    return {
-      deleted: results.map((r) => ({ ...brief(r), cards: r.cards, reviews: r.reviews })),
-      not_found: ids.filter((id) => !found.has(id)),
-    };
-  }
-
-  /** Text search on kanji, kana, meaning, front, back and notes (a LIKE per column). */
-  private searchWhere(query?: string): SqlPart | null {
-    if (!query) return null;
-    const pat = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const cols = ["kanji", "kana", "meaning", "front", "back", "notes"];
-    return { sql: `(${cols.map((c) => `n.${c} LIKE ? ESCAPE '\\'`).join(" OR ")})`, vals: cols.map(() => pat) };
+    return this.removeNotes(noteIds, opts, (n) => brief(n as NoteWithDeck));
   }
 
   /** Cards browser page: filtered, sorted notes (alphabetical = by kana, sentences by front). */
@@ -1449,54 +1294,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     return { ...page, notes: await this.presentNotes(ids) };
   }
 
-  async searchNotes(opts: {
-    query?: string;
-    deck?: string;
-    tag?: string;
-    type?: NoteType;
-    limit?: number;
-    offset?: number;
-    /** Only notes linking (furigana markup) to a word that has no note; each lists them in missing_links. */
-    missing_links?: boolean;
-    /** true: notes with a suspended card; false: notes with none. */
-    suspended?: boolean;
-  }) {
-    const where = ["n.user_id = ?"];
-    const vals: unknown[] = [this.userId];
-    const search = this.searchWhere(opts.query);
-    if (search) {
-      where.push(search.sql);
-      vals.push(...search.vals);
-    }
+  async searchNotes(
+    opts: SearchNotesOptions & {
+      /** Only notes linking (furigana markup) to a word that has no note; each lists them in missing_links. */
+      missing_links?: boolean;
+    },
+  ) {
     const links = opts.missing_links ? await this.linkFilter("missing") : null;
-    if (links) {
-      where.push(links.part.sql);
-      vals.push(...links.part.vals);
-    }
-    if (opts.deck) {
-      where.push(`d.name = ?`);
-      vals.push(opts.deck);
-    }
-    if (opts.tag) {
-      where.push(`EXISTS (SELECT 1 FROM ${this.t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`);
-      vals.push(opts.tag);
-    }
-    if (opts.type) {
-      where.push(`n.type = ?`);
-      vals.push(opts.type);
-    }
-    if (opts.suspended != null) {
-      where.push(
-        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM ${this.t.cards} c WHERE c.note_id = n.id AND c.suspended = 1)`,
-      );
-    }
-    const sql = `SELECT n.*, d.name AS deck_name FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
-               WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`;
-    vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
-    const { results } = await this.db
-      .prepare(sql)
-      .bind(...vals)
-      .all<NoteWithDeck>();
+    const results = await this.searchRows<NoteWithDeck>(opts, "n.*, d.name AS deck_name", links?.part ?? null);
     if (!results.length) return [];
     // One JSON parameter instead of an IN list: D1 allows at most 100 bound parameters.
     const ids = JSON.stringify(results.map((r) => r.id));
@@ -1975,51 +1780,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
 
   /** Teacher feedback on recent reviews (for the learner's inbox in the UI). */
   async feedbackInbox(opts: { unseen_only?: boolean; limit?: number } = {}) {
-    const [list, unseenRow] = await this.db.batch([
-      this.db
-        .prepare(
-          `SELECT r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at,
-                n.id AS note_id, n.type, n.kanji, n.kana, n.meaning, n.front, n.back
-         FROM ${this.t.reviewLog} r JOIN ${this.t.cards} c ON c.id = r.card_id JOIN ${this.t.notes} n ON n.id = c.note_id
-         WHERE r.user_id = ? AND r.feedback IS NOT NULL ${opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : ""}
-         ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
-        )
-        .bind(this.userId, Math.min(opts.limit ?? 30, 100)),
-      this.unseenFeedbackStatement(),
-    ]);
-    const results = (list?.results ?? []) as {
-      review_id: string;
-      card_id: string;
-      direction: Direction;
-      rating: number;
-      answer: string | null;
-      feedback: string;
-      reviewed_at: number;
-      feedback_seen_at: number | null;
-      note_id: string;
-      type: NoteType;
-      kanji: string | null;
-      kana: string | null;
-      meaning: string | null;
-      front: string | null;
-      back: string | null;
-    }[];
-    return {
-      unseen: (unseenRow?.results[0] as { n?: number } | undefined)?.n ?? 0,
-      items: results.map((r) => ({
-        review_id: r.review_id,
-        card_id: r.card_id,
-        note_id: r.note_id,
+    return this.feedbackItems(opts, (row) => {
+      const r = row as unknown as NoteRow & { direction: Direction };
+      return {
         direction: r.direction,
         faces:
           r.type === "word" ? { kanji: r.kanji, kana: r.kana, meaning: r.meaning } : { front: r.front, back: r.back },
-        rating: RATING_NAMES[r.rating],
-        answer: r.answer,
-        feedback: r.feedback,
-        reviewed_at: iso(r.reviewed_at),
-        seen: r.feedback_seen_at != null,
-      })),
-    };
+      };
+    });
   }
 
   // ---------- study sessions ----------
@@ -2028,56 +1796,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
    * Open a study session: per-deck overview since the last session (or `since`),
    * and optionally the first due prompts. The returned session_id goes to session_end.
    */
-  async sessionStart(opts: {
-    decks?: string[];
-    since?: string | number;
-    tz?: string;
-    kind?: "text" | "voice";
-    include_due?: boolean;
-    due_limit?: number;
-    ask_mode?: AskMode;
-    compact?: boolean;
-    include_held_cards?: boolean;
-  }) {
-    const now = this.clock();
-    const tz = this.tz(opts.tz);
-    const allDecks = await this.listDecks();
-    const wanted = opts.decks?.length ? opts.decks.map((d) => d.trim()) : null;
-    const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
-    const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
-
-    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns, extras } = await this.openSession(
-      { since: opts.since, tz, kind: opts.kind, decks: wanted },
-      now,
-    );
-    const perDeck = await this.deckOverview(decks, since, now, DEFAULT_WORD_DIRECTIONS);
-    const includeDue = !opts.compact && (opts.include_due ?? true);
-    const newToday = await this.newToday(now, tz);
-    const due = includeDue
-      ? await this.getDue({
-          decks: decks.map((d) => d.name),
-          limit: opts.due_limit ?? 20,
-          ask_mode: opts.ask_mode,
-          new_today: newToday,
-        })
-      : null;
-    return this.sessionBrief({
-      sessionId,
-      now,
-      tz,
-      since,
-      sinceSource,
-      unknown,
-      openSessions,
-      recentLessons,
-      patterns,
-      perDeck,
-      due,
-      compact: opts.compact,
-      includeHeldCards: opts.include_held_cards,
-      extras,
-      newToday,
-    });
+  async sessionStart(opts: SessionStartOptions & { ask_mode?: AskMode }) {
+    return this.startSession(opts, (q) => this.getDue({ ...q, ask_mode: opts.ask_mode }));
   }
 
   /**
