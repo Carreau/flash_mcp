@@ -107,6 +107,10 @@ refactors must keep them byte-identical (no tools_hash change, no reconnect). Ne
 - Schema: keep per-language tables; instead a generator for a new language's migration and a test that
   copied tables match across languages.
 
+Finding (R3): Portuguese lookup {lemma: "capital", meaning: "capitale"} is ambiguous between o capital
+and a capital: the meaning doesn't narrow homographs that differ only by article (check matchWord's
+meaning filter for article languages).
+
 Small findings: word-language updateDeck(apply_to_existing) rewrites enabled_directions on every note
 even when unchanged (Japanese only when changed); Japanese createDeck stores the description without
 clean(). (Fixed with R2: app.html faceLabel now names the language's meaning language.)
