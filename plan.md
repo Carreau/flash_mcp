@@ -50,16 +50,19 @@ fixed too). Left for later, highest priority first:
    skipped (why)"). session_start's hardest_notes leaves out notes already in struggled_since (the
    in_struggled_since flag is gone). update_note (single) still returns the whole note.
 3. **Small server items.**
-   - session_end dry_run: mark a nudge on a new card "would be skipped" instead of an "after" block.
+   - Done (with item 2): session_end dry_run shows a nudge on a new card as "would be skipped (why)".
    - A pending answer keeps the card's front as the learner saw it (cards edited before grading).
-   - Furigana auto-link: link only when the whole base matches a note's kanji (or a conjugated stem),
-     never a longer word ({私|わたし} was linked to 私たち).
-   - add_basic description: line breaks are allowed in fronts; when grading, ignore line breaks and
-     extra spaces in backs.
+   - Done: furigana auto-link only when the text after the span continues the word (okurigana in
+     full, its stem, or for 行く / 高い the next kana inflects the ending); per occurrence, so
+     {私|わたし}は stays unlinked while {私|わたし}たち links to 私たち. Side effect: {上|あ}がります now
+     links to 上がる (was ambiguous with 上げる).
+   - Done: line breaks in fronts were already shown (pre-wrap) and grading already ignored line
+     breaks, spaces and punctuation; now said in add_basic's description and the Japanese instructions.
    - Kana + kanji in one answer on meaning>kana (いぬ/犬, either order, / or ／): grade the kana, check
      the kanji against the note (homophones はし 橋/箸), report kanji_ok. Open question for Em: does a
      wrong kanji lower good to hard, or is it only shown?
-   - Kana faces: hiragana and katakana count as the same answer (キツネ for きつね = good).
+   - Done: kana faces already graded hiragana = katakana (normalizeJa); now said in the
+     instructions and rate's description.
    - Optional, question for Em: basic-note flag retire_after_good: 2 (suspend after two first-try good /
      easy, list "retired, write a replacement" in session_start). Manual rotation works today.
 4. **UI.**

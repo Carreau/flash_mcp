@@ -72,14 +72,40 @@ describe("word links in furigana markup", () => {
     ]);
     const note = await store.getNote(b!.note_id);
     // 行く: unique fit → linked (and the full-width bar normalised); 来る (くる ≠ き) is irregular: untouched;
-    // 上: 上がる and 上げる both fit → left unlinked and reported.
-    expect(note.back).toBe("{行|い|行く}きます、{来|き}ます、{上|あ}がります");
+    // 上: the が after the span fits 上がる, not 上げる → linked.
+    expect(note.back).toBe("{行|い|行く}きます、{来|き}ます、{上|あ|上がる}がります");
     expect(note.notes).toBe("{来|き|来る}ます / {見|み|見える}ます");
     expect(problemsOf(b).map((p) => [p.field, p.text, p.status])).toEqual([
-      ["back", "{上|あ}", "ambiguous_link"],
       ["notes", "{見|み|見える}", "unknown_link"],
     ]);
-    expect(problemsOf(b)[0]!.candidates!.map((c) => c.kanji)).toEqual(expect.arrayContaining(["上がる", "上げる"]));
+    // The text after the span fits two words (開け… is 開ける, or 開く's potential / imperative):
+    // left unlinked and reported.
+    await store.addWords("JP", [
+      { kanji: "開く", kana: "あく", meaning: "to open (intr.)" },
+      { kanji: "開ける", kana: "あける", meaning: "to open (tr.)" },
+    ]);
+    const [c] = await store.addBasic("S", [{ front: "open it", back: "{開|あ}けます" }]);
+    expect(problemsOf(c).map((p) => [p.text, p.status])).toEqual([["{開|あ}", "ambiguous_link"]]);
+    expect(problemsOf(c)[0]!.candidates!.map((x) => x.kanji)).toEqual(expect.arrayContaining(["開く", "開ける"]));
+  });
+
+  it("never links a span to a longer word that only starts with it ({私|わたし}は is not 私たち)", async () => {
+    await store.addWords("JP", [
+      { kanji: "私たち", kana: "わたしたち", meaning: "we" },
+      { kanji: "少し", kana: "すこし", meaning: "a little" },
+      { kanji: "高い", kana: "たかい", meaning: "high" },
+      { kanji: "食べる", kana: "たべる", meaning: "to eat" },
+    ]);
+    const [b] = await store.addBasic("S", [
+      {
+        front: "{私|わたし}は {私|わたし}たち、{少|すこ}し {高|たか}かった {食|た}べた {高|たか}",
+        back: "I, we, a little, it was high, ate",
+      },
+    ]);
+    // Each occurrence is decided by the text after it: {私|わたし}たち is the word written in full.
+    expect((await store.getNote(b!.note_id)).front).toBe(
+      "{私|わたし}は {私|わたし|私たち}たち、{少|すこ|少し}し {高|たか|高い}かった {食|た|食べる}べた {高|たか}",
+    );
   });
 
   it("links to a word added in the same call; a base that is itself a word isn't linked", async () => {

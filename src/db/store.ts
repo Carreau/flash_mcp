@@ -29,6 +29,7 @@ import {
   rubySpans,
   unmarkedKanji,
   type RubySpan,
+  type Segment,
   type Span,
 } from "../model/furigana";
 import { NoteIndex, lookupKeys, matchContains, normJa } from "../model/match";
@@ -368,6 +369,33 @@ function brief(n: {
  * Language-neutral tools (rate, gradeLater, setSchedule, markFeedbackSeen, listDecks,
  * stats) are inherited from StoreCore.
  */
+/**
+ * Kana a conjugated form can continue with right after the stem, per dictionary-form ending
+ * (verbs and i-adjectives): 行く → 行か/行き/行け/行こ/行い(て), 読む → 読ん(で), 高い → 高か(った)/高く/高さ.
+ */
+const INFLECTED_NEXT: Record<string, string> = {
+  う: "わいうえおっ",
+  く: "かきくけこい",
+  ぐ: "がぎぐげごい",
+  す: "さしすせそ",
+  つ: "たちつてとっ",
+  ぬ: "なにぬねのん",
+  ぶ: "ばびぶべぼん",
+  む: "まみむめもん",
+  る: "らりるれろっ",
+  い: "かくけさ",
+};
+
+/** Does the text after a span continue a word's okurigana `rest` (in full, or conjugated)? */
+function continuesOkurigana(rest: string, after: string) {
+  if (after.startsWith(rest)) return true;
+  const next = INFLECTED_NEXT[rest.slice(-1)];
+  if (!next) return false;
+  const stem = rest.slice(0, -1);
+  // 食べる → 食べ…: the stem is the evidence; 行く → 行き…: the next kana must inflect the ending.
+  return stem ? after.startsWith(stem) : !!after && next.includes(after[0]!);
+}
+
 export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   constructor(db: D1Database, userId: string, clock: () => number = Date.now, defaultTz: string = FALLBACK_TZ) {
     super(db, userId, clock, defaultTz, JA_SCHEMA);
@@ -475,18 +503,31 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }
     const readings = new Map<string, string>();
     for (const [k, list] of byKanji) if (list.length === 1 && list[0]!.kana) readings.set(k, list[0]!.kana);
-    /** Words a {base|reading} span conjugates: base + okurigana, kana starting with the reading. */
-    const linkCandidates = (base: string, reading: string) =>
+    /**
+     * Words a {base|reading} span conjugates: base + okurigana, kana starting with the reading, and
+     * the text after the span continues the word: the okurigana in full ({少|すこ}し), or its stem
+     * before an inflecting ending ({行|い}きます → 行く, {食|た}べた → 食べる, {高|たか}かった → 高い).
+     * A longer word that merely starts with the base is not linked ({私|わたし}は ≠ 私たち).
+     */
+    const linkCandidates = (base: string, reading: string, after: string) =>
       words.filter((w) => {
         const rest = w.kanji.slice(base.length);
-        return (
-          w.kanji.startsWith(base) && !!rest && isKana(rest) && !!w.kana && kanaKey(w.kana).startsWith(kanaKey(reading))
-        );
+        if (!w.kanji.startsWith(base) || !rest || !isKana(rest) || !w.kana) return false;
+        if (!kanaKey(w.kana).startsWith(kanaKey(reading))) return false;
+        return continuesOkurigana(rest, after);
       });
     locs.forEach((list, i) => {
       for (const l of list) {
         const text = l.obj[l.key] as string;
-        const segs = parseMarkup(text).filter((x) => "base" in x);
+        const all = parseMarkup(text);
+        const segs = all.filter((x) => "base" in x);
+        /** The plain text right after each span (what its okurigana must continue). */
+        const afterSpan = new Map(
+          all.map((x, j) => {
+            const next = all[j + 1];
+            return [x, next && "text" in next ? next.text : ""] as const;
+          }),
+        );
         for (const b of new Set(bareBases(text))) {
           if (readings.has(b)) continue;
           const cands = byKanji.get(b) ?? [];
@@ -516,7 +557,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           });
         }
         // Word links: validate explicit ones, add the unambiguous ones.
-        const links = new Map<string, string>();
+        // Per span occurrence (the text after each one decides).
+        const links = new Map<Segment, string>();
         const reported = new Set<string>();
         for (const x of segs) {
           if (!("base" in x) || !x.reading) continue;
@@ -534,9 +576,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
             continue;
           }
           if (byKanji.has(x.base)) continue;
-          const cands = linkCandidates(x.base, x.reading);
+          const cands = linkCandidates(x.base, x.reading, (afterSpan.get(x) ?? "").trimStart());
           const kanji = [...new Set(cands.map((c) => c.kanji))];
-          if (kanji.length === 1) links.set(`${x.base}\t${x.reading}`, kanji[0]!);
+          if (kanji.length === 1) links.set(x, kanji[0]!);
           else if (kanji.length > 1) {
             reported.add(markup);
             problems[i]!.push({
@@ -548,12 +590,15 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
             });
           }
         }
-        const fill = (x: Span): Span => {
+        const filled = segs.map((x): Span => {
           const reading = x.reading ?? readings.get(x.base) ?? null;
-          const word = x.word ?? (reading ? links.get(`${x.base}\t${reading}`) : undefined);
+          const word = x.word ?? links.get(x);
           return word ? { base: x.base, reading, word } : { base: x.base, reading };
-        };
-        if (segs.some((x) => "base" in x && spanMarkup(fill(x)) !== spanMarkup(x))) l.obj[l.key] = mapSpans(text, fill);
+        });
+        if (filled.some((x, k) => spanMarkup(x) !== spanMarkup(segs[k] as Span))) {
+          let k = 0;
+          l.obj[l.key] = mapSpans(text, () => filled[k++]!);
+        }
       }
     });
     return { items: copies as T[], problems };

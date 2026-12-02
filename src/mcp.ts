@@ -164,7 +164,7 @@ const INSTRUCTIONS = `Japanese flashcards with spaced repetition (FSRS). You are
 1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" in every result.
 2. Show only the prompt's "show" face; reveal the answer, trap and notes only AFTER the learner answered.
 3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
-4. Kana faces: only the reading matters; romaji and IME kanji are correct (verified: false when the reading couldn't be checked). Sentences: each {漢字|かな} segment of the answer may be typed in kanji or kana.
+4. Kana faces: only the reading matters; hiragana and katakana are the same answer (キツネ for きつね is right), romaji and IME kanji are correct (verified: false when the reading couldn't be checked). Sentences: each {漢字|かな} segment of the answer may be typed in kanji or kana; line breaks, spaces and punctuation are ignored.
 5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
 Model: a word note has kanji?, kana, meaning and one card per direction (default kanji>kana, kanji>meaning, kana>meaning, meaning>kana; kana-only words: kana>meaning, meaning>kana; decks may set default_directions). Basic notes (sentences, grammar): front>back, optionally back>front. Decks are named exactly (case-sensitive) and created on first use: call list_decks and reuse names.
@@ -844,6 +844,7 @@ function registerTools(server: McpServer, store: Store): void {
     {
       description:
         "Add free-form front/back notes (sentences, grammar, phrases). reversible adds a back>front card. " +
+        "Line breaks (\\n) are allowed and shown, e.g. an instruction on its own line under the sentence; answers are graded ignoring line breaks, spaces and punctuation. " +
         "A note with the same front and back as an existing one (compared without furigana markup) is not duplicated. accept: other correct answers. " +
         furiganaNote,
       inputSchema: z.object({
@@ -1032,7 +1033,7 @@ function registerTools(server: McpServer, store: Store): void {
         "after_answer {trap, notes, example?, feedback?}: show it only AFTER the learner answered, never with the prompt (the top-level `notes` is the same after-answer material; feedback = your last feedback on that card). " +
         "Furigana: fields with markup ({今日|きょう}) also come as display[field] (readings still needed, in brackets) and ruby[field] spans {text, reading, show}; show the asked face's display only after the answer. " +
         "ask entries: word faces list accept; front/back faces give answer (as written, with furigana markup), answer_display (all readings in brackets) and variants (other correct answers): each {kanji|kana} segment may be answered in kanji or kana, in any mix. " +
-        "Kana faces: only the reading matters; romaji (neko) and kanji from IME completion are correct (mention it briefly). accept_with_warning (e.g. the shown kanji itself for kanji>kana) is correct but unverified: rate it as correct with verified: false and say so in one sentence; same for another kanji with the same reading (見ず for 水). " +
+        "Kana faces: only the reading matters; hiragana and katakana are the same answer; romaji (neko) and kanji from IME completion are correct (mention it briefly). accept_with_warning (e.g. the shown kanji itself for kanji>kana) is correct but unverified: rate it as correct with verified: false and say so in one sentence; same for another kanji with the same reading (見ず for 水). " +
         "Cards waiting for grading (UI 'Grade later') are not returned. " +
         "include_not_due: practice ahead of schedule (not-yet-due cards after the due ones); rating such cards counts as an early review. " +
         "Counts: due_review_cards = due reviews askable now (all of them, also those beyond limit); held_back.cards lists due reviews held back by the sibling gap (with `until`; new cards held back are only counted in held_back.new_cards); " +
