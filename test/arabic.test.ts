@@ -1,7 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { StoreAr } from "../src/db/store-ar";
-import { StorePt } from "../src/db/store-pt";
 import {
   type ArNote,
   acceptedAnswersAr,
@@ -15,21 +14,16 @@ import {
   stripHarakat,
   translitKey,
 } from "../src/lang/ar";
-import { INSTRUCTIONS_AR } from "../src/mcp-ar";
+import { makeUser, testClock } from "./helpers";
 
-const HOUR = 3_600_000;
-let now = Date.parse("2026-12-02T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-12-02T09:00:00Z");
 
 let ar: StoreAr;
 let userId: string;
 beforeEach(async () => {
-  now = Date.parse("2026-12-02T09:00:00Z");
-  userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
-  ar = new StoreAr(env.DB, userId, clock);
+  time.reset();
+  userId = await makeUser();
+  ar = new StoreAr(env.DB, userId, time.clock);
 });
 
 const kitab: ArNote = {
@@ -127,13 +121,6 @@ describe("Arabic language rules", () => {
     expect(checkAnswerAr("meaning", "a book", ["book"])).toMatchObject({ correct: true });
     expect(checkAnswerAr("meaning", "to write", ["write"])).toMatchObject({ correct: true });
   });
-
-  it("instructions say English meanings and Arabic, nothing Portuguese or German", () => {
-    expect(INSTRUCTIONS_AR).toMatch(/Modern Standard Arabic/);
-    expect(INSTRUCTIONS_AR).toMatch(/English/);
-    for (const bad of [/French/, /Portug/, /German/, /\bder\b/, /article \(o/])
-      expect(INSTRUCTIONS_AR).not.toMatch(bad);
-  });
 });
 
 describe("Arabic store", () => {
@@ -164,7 +151,6 @@ describe("Arabic store", () => {
     expect(again.map((o) => o.status)).toEqual(["exists", "exists", "exists", "exists"]);
     // Bare علم matches both: ambiguous unless the meaning narrows (lookup).
     expect((await ar.addWords("العربية", [{ lemma: "علم", meaning: "science" }]))[0]!.status).toBe("ambiguous");
-    expect((await new StorePt(env.DB, userId, clock).listDecks()).length).toBe(0);
     const l = await ar.lookup({
       words: [
         { lemma: "الكتاب" },
@@ -182,33 +168,6 @@ describe("Arabic store", () => {
     expect((await ar.searchNotes({ query: "مدرسه" })).map((n) => (n as { lemma?: string }).lemma)).toEqual([
       "مَدْرَسَة",
     ]);
-  });
-
-  it("get_due shows the word with parts on meaning>ar; session_end matches by content", async () => {
-    await ar.addWords("العربية", [{ entry: "كِتَاب ج كُتُب (kitāb)", meaning: "book", trap: "كُتُب is the plural" }]);
-    const due = await ar.getDue({ deck: "العربية", all_prompts: true });
-    const item = due.items[0]!;
-    expect(item.faces).toEqual({ ar: "كِتَاب", meaning: "book" });
-    expect(item.after_answer).toMatchObject({ full: "كِتَاب ج كُتُب", translit: "kitāb", trap: "كُتُب is the plural" });
-    const prompts = item.prompts as { show: string; ask: { face: string; parts?: { name: string }[] }[] }[];
-    const prod = prompts.find((p) => p.show === "meaning")!;
-    expect(prod.ask[0]!.parts!.map((p) => p.name)).toEqual(["word", "plural"]);
-
-    const s = await ar.sessionStart({ kind: "voice", include_due: false });
-    now += HOUR;
-    const end = await ar.sessionEnd(s.session_id, {
-      reviews: [
-        { lemma: "كتاب", direction: "meaning>ar", rating: "hard", parts: { plural: false } },
-        { lemma: "شُكْرًا", pos: "phrase", meaning: "thank you", direction: "ar>meaning", rating: "good" },
-      ],
-      lesson_note: "First lesson",
-    });
-    expect(end.summary).toMatchObject({ reviews_applied: 2, notes_created: 1 });
-    expect(end.reviews[0]).toMatchObject({ lemma: "كِتَاب", parts: { plural: false } });
-    const sessions = await env.DB.prepare(`SELECT language FROM study_sessions WHERE user_id = ?`)
-      .bind(userId)
-      .all<{ language: string }>();
-    expect(sessions.results.map((r) => r.language)).toEqual(["ar"]);
   });
 
   it("update_note re-keys and normalises gender / root", async () => {

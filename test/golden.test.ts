@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
 import { checkAnswer } from "../src/model/grading";
+import { HOUR, makeUser, testClock } from "./helpers";
 
 // Golden tests: pin the Japanese output of the main store calls before the
 // store core / language adapter split, so refactors can't change it by accident.
@@ -9,9 +10,7 @@ import { checkAnswer } from "../src/model/grading";
 // deterministic (injected clock). Intervals stay short (no "easy", no long
 // review intervals) so FSRS fuzz never shows up.
 
-const HOUR = 3_600_000;
-let now = Date.parse("2026-11-20T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-20T09:00:00Z");
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
@@ -31,12 +30,8 @@ function byContent<T extends object>(xs: T[]): T[] {
   return [...xs].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
 
-async function makeUser() {
-  const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(id, `${id}@example.com`)
-    .run();
-  return new Store(env.DB, id, clock);
+async function makeStore() {
+  return new Store(env.DB, await makeUser(), time.clock);
 }
 
 let store: Store;
@@ -75,12 +70,12 @@ async function seed() {
   const inu = due.items.find((i) => i.faces.kanji === "犬")!;
   const kk = inu.prompts.flatMap((p) => p.ask).find((a) => a.direction === "kanji>kana")!;
   await store.rate([{ card_id: kk.card_id, rating: "good", answer: "いぬ" }]);
-  now += HOUR;
+  time.now += HOUR;
 }
 
 beforeEach(async () => {
-  now = Date.parse("2026-11-20T09:00:00Z");
-  store = await makeUser();
+  time.reset();
+  store = await makeStore();
 });
 
 describe("golden: get_due", () => {
@@ -109,7 +104,7 @@ describe("golden: sessions", () => {
   it("session_end with ambiguous / unmatched / not_applicable problems, then session_start overview", async () => {
     await seed();
     const s = await store.sessionStart({ kind: "voice", include_due: false });
-    now += HOUR;
+    time.now += HOUR;
     const res = await store.sessionEnd(s.session_id, {
       reviews: [
         { kanji: "犬", kana: "いぬ", direction: "kanji>meaning", rating: "good", reviewed_at: "2026-11-20 10:30" },
@@ -128,7 +123,7 @@ describe("golden: sessions", () => {
       add_basic: [{ front: "Good morning", back: "おはよう" }],
     });
     expect(norm(res)).toMatchSnapshot();
-    now += 2 * HOUR;
+    time.now += 2 * HOUR;
     // since = the lesson start: its untimed voice reviews were spread over the lesson, before its end.
     const next = await store.sessionStart({ include_due: false, since: "2026-11-20T09:00:00Z" });
     // hardest_notes / struggled_since order ties arbitrarily (same lapses, stability, time): sort them by content.

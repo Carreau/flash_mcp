@@ -4,32 +4,21 @@ import { Store } from "../src/db/store";
 import { acceptedAnswers } from "../src/model/directions";
 import { displayText, parseMarkup, plainText, readingText, rubySpans } from "../src/model/furigana";
 import { checkAnswer } from "../src/model/grading";
+import { DAY, HOUR, count, makeUser, testClock } from "./helpers";
 
 // Teacher feedback round 4: grade later, furigana, merge, per-row directions,
 // imported schedules, interval_days, enabled_directions, session retries.
 
-const DAY = 86_400_000;
-const HOUR = 3_600_000;
 const iso = (t: number) => new Date(t).toISOString();
-let now = Date.parse("2026-11-20T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-20T09:00:00Z");
 
-async function makeUser() {
-  const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(id, `${id}@example.com`)
-    .run();
-  return new Store(env.DB, id, clock);
+async function makeStore() {
+  return new Store(env.DB, await makeUser(), time.clock);
 }
-const count = async (sql: string, ...args: unknown[]) =>
-  (await env.DB.prepare(sql)
-    .bind(...args)
-    .first<{ n: number }>())!.n;
-
 let store: Store;
 beforeEach(async () => {
-  now = Date.parse("2026-11-20T09:00:00Z");
-  store = await makeUser();
+  time.reset();
+  store = await makeStore();
 });
 
 describe("furigana markup", () => {
@@ -128,12 +117,12 @@ describe("grade later", () => {
     const card = (await store.getNote(b!.note_id)).cards[0]!.card_id;
     expect((await store.getDue({})).items).toHaveLength(1);
 
-    const answeredAt = now;
+    const answeredAt = time.now;
     await store.gradeLater([{ card_id: card, answer: "すしをたべたい" }]);
     expect((await store.getDue({})).items).toHaveLength(0);
     expect((await store.listDecks())[0]).toMatchObject({ pending_grading: 1, new_cards: 0 });
 
-    now += 5 * HOUR;
+    time.now += 5 * HOUR;
     const s = await store.sessionStart({ include_due: false });
     expect(s.pending_grading).toBe(1);
     expect(s.decks[0]!.pending_grading).toBe(1);
@@ -169,7 +158,7 @@ describe("grade later", () => {
     expect(inbox.unseen).toBe(1);
     await store.markFeedbackSeen(inbox.items.map((i) => i.review_id));
     expect((await store.feedbackInbox({ unseen_only: true })).unseen).toBe(0);
-    now += 30 * DAY;
+    time.now += 30 * DAY;
     const due = await store.getDue({});
     expect(due.items[0]!.after_answer.feedback![0]).toMatchObject({
       feedback: "Use が with たい: すしがたべたい",
@@ -184,14 +173,14 @@ describe("grade later", () => {
     const [b] = await store.addBasic("S", [{ front: "Say: good morning", back: "おはようございます" }]);
     const card = (await store.getNote(b!.note_id)).cards[0]!.card_id;
     await store.gradeLater([{ card_id: card, answer: "おはよう" }]);
-    now += HOUR;
+    time.now += HOUR;
     const s = await store.sessionStart({ include_due: false });
     const res = await store.sessionEnd(s.session_id, {
       reviews: [{ front: "Say: good morning", rating: "good", feedback: "Polite form: ございます" }],
     });
     expect(res.reviews[0]).toMatchObject({
       graded_pending_answer: { answer: "おはよう" },
-      reviewed_at: iso(now - HOUR),
+      reviewed_at: iso(time.now - HOUR),
     });
     expect(res.summary).toMatchObject({ graded_pending: 1 });
     expect(
@@ -273,7 +262,7 @@ describe("bulk_import", () => {
     // A backdated review replays from the imported state, not from a new card.
     const card = densha.cards.find((c) => c.direction === "kanji>kana")!.card_id;
     await store.rate([{ card_id: card, rating: "good" }]);
-    const [r] = await store.rate([{ card_id: card, rating: "good", reviewed_at: iso(now - HOUR) }]);
+    const [r] = await store.rate([{ card_id: card, rating: "good", reviewed_at: iso(time.now - HOUR) }]);
     expect(r!.replayed_history).toBe(true);
     expect(r!.state).toBe("review");
     expect(r!.interval_days).toBeGreaterThan(20);
@@ -299,7 +288,7 @@ describe("bug fixes", () => {
   it("interval_days counts from reviewed_at, not from now", async () => {
     const [w] = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]);
     const card = (await store.getNote(w!.note_id)).cards[0]!.card_id;
-    const [r] = await store.rate([{ card_id: card, rating: "good", reviewed_at: iso(now - 4 * DAY) }]);
+    const [r] = await store.rate([{ card_id: card, rating: "good", reviewed_at: iso(time.now - 4 * DAY) }]);
     expect(r!.interval_days).toBeGreaterThanOrEqual(0);
     expect(r!.interval_days).toBeLessThan(1);
   });

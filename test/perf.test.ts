@@ -1,14 +1,13 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { hashPassword } from "../src/auth/password";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
+import { count, login, makeUser, workerFetch } from "./helpers";
 
 // Round trips to D1 per web API request (each .first/.all/.run outside a batch is one, a
 // db.batch is one), so the review path stays at: auth + reads (one batch) + writes (one batch).
 // Also the idempotent review_id contract of /rate and /grade-later.
 
-const worker = (exports as unknown as { default: { fetch: (r: Request) => Promise<Response> } }).default;
 let cookie = "";
 let counting = false;
 let trips = 0;
@@ -35,37 +34,23 @@ async function api(path: string, body?: unknown) {
   counting = true;
   trips = 0;
   try {
-    const res = await worker.fetch(
-      new Request(`http://localhost/api${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { Cookie: cookie, "Content-Type": "application/json", "X-Requested-With": "flash" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      }),
-    );
+    const res = await workerFetch(`/api${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json", "X-Requested-With": "flash" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
     return { status: res.status, json: (await res.json()) as any, trips };
   } finally {
     counting = false;
   }
 }
 
-const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
 const uuid = () => crypto.randomUUID();
 
 describe("web API round trips", () => {
   beforeAll(async () => {
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-perf', 'perf@example.com', ?, 0)`,
-    )
-      .bind(await hashPassword("pw perf"))
-      .run();
-    const login = await worker.fetch(
-      new Request("http://localhost/login", {
-        method: "POST",
-        body: new URLSearchParams({ email: "perf@example.com", password: "pw perf", next: "/app" }),
-        redirect: "manual",
-      }),
-    );
-    cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
+    await makeUser({ id: "u-perf", email: "perf@example.com", password: "pw perf" });
+    cookie = await login("perf@example.com", "pw perf");
     const ja = new Store(env.DB, "u-perf");
     await ja.addWords("Japanese", [
       { kanji: "犬", kana: "いぬ", meaning: "dog", notes: "{猫|ねこ} too" },

@@ -3,26 +3,21 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { type ResultRow, judge, proposeStatus } from "../src/model/teaching";
+import { DAY, makeUser, testClock } from "./helpers";
 
 // Teaching state (plan.md, teacher requests of 2026-12-02, item 1).
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-let now = Date.parse("2026-12-01T18:00:00Z");
-const clock = () => now;
+const time = testClock("2026-12-01T18:00:00Z");
 let ja: Store;
 let de: StoreDe;
 /** The optional `teaching` key of a session_start / session_end result. */
 const teach = (x: unknown) => (x as { teaching?: unknown }).teaching;
 
 beforeEach(async () => {
-  now = Date.parse("2026-12-01T18:00:00Z");
-  const userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
-  ja = new Store(env.DB, userId, clock);
-  de = new StoreDe(env.DB, userId, clock);
+  time.reset();
+  const userId = await makeUser();
+  ja = new Store(env.DB, userId, time.clock);
+  de = new StoreDe(env.DB, userId, time.clock);
 });
 
 const r = (session_id: string, result: ResultRow["result"], o: Partial<ResultRow> = {}): ResultRow => ({
@@ -123,7 +118,7 @@ describe("session_end and session_start", () => {
       problems: [{ field: "item_results", item_id: "nope" }],
     });
 
-    now += DAY;
+    time.now += DAY;
     const s2 = await ja.sessionStart({ include_due: false, compact: true });
     expect(teach(s2)).toMatchObject({
       plan: { scene: "post office and bank", steps: [{ item_ids: ["nihongo-de"], short_session: true }] },

@@ -1,17 +1,14 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { hashPassword } from "../src/auth/password";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { StoreEn } from "../src/db/store-en";
+import { DAY, apiGet, login, makeUser } from "./helpers";
 
 // GET /api/<lang>/browse: the cards browser's filters, sorts and paging, done in SQL.
 
-const worker = (exports as unknown as { default: { fetch: (r: Request) => Promise<Response> } }).default;
-const DAY = 86_400_000;
 let cookie = "";
-const get = (path: string) =>
-  worker.fetch(new Request("http://localhost/api" + path, { headers: { Cookie: cookie }, redirect: "manual" }));
+const get = (path: string) => apiGet(cookie, path);
 const browse = async (lang: string, params: string) => {
   const res = await get(`/${lang}/browse?${params}`);
   expect(res.status, params).toBe(200);
@@ -29,19 +26,8 @@ async function setCard(noteId: string, direction: string, c: Record<string, numb
 
 describe("cards browser API", () => {
   beforeAll(async () => {
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-br', 'br@example.com', ?, 0)`,
-    )
-      .bind(await hashPassword("pw for browse"))
-      .run();
-    const login = await worker.fetch(
-      new Request("http://localhost/login", {
-        method: "POST",
-        body: new URLSearchParams({ email: "br@example.com", password: "pw for browse", next: "/app" }),
-        redirect: "manual",
-      }),
-    );
-    cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
+    await makeUser({ id: "u-br", email: "br@example.com", password: "pw for browse" });
+    cookie = await login("br@example.com", "pw for browse");
 
     const now = Date.now();
     const s = new Store(env.DB, "u-br");
@@ -79,9 +65,7 @@ describe("cards browser API", () => {
     expect(neko).toBeTruthy();
 
     // Another user's notes never show up.
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-br2', 'br2@example.com', 'x', 0)`,
-    ).run();
+    await makeUser({ id: "u-br2", email: "br2@example.com" });
     await new Store(env.DB, "u-br2").addWords("Japanese", [{ kanji: "鳥", kana: "とり", meaning: "bird" }]);
   });
 

@@ -1,24 +1,21 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
+import { makeUser } from "./helpers";
 
 // Words linked from furigana markup: the note detail's `links`, the cards browser's
 // links=missing|any filter and search_notes missing_links.
 
 const clock = () => Date.parse("2026-11-20T09:00:00Z");
 
-async function makeUser() {
-  const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(id, `${id}@example.com`)
-    .run();
-  return new Store(env.DB, id, clock);
+async function makeStore() {
+  return new Store(env.DB, await makeUser(), clock);
 }
 
 let store: Store;
 let ids: Record<string, string>;
 beforeEach(async () => {
-  store = await makeUser();
+  store = await makeStore();
   const words = await store.addWords("JP", [
     { kanji: "今日", kana: "きょう", meaning: "today" },
     { kanji: "行く", kana: "いく", meaning: "to go" },

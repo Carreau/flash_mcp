@@ -3,37 +3,27 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { StoreEn } from "../src/db/store-en";
+import { DAY, HOUR, count, makeUser, testClock } from "./helpers";
 
 // "Seen in a lesson" marks (session_end seen), stale_words, the session_start stale list,
 // empty sessions left out of recent_lessons, and struggled_since review ids.
 
 /** Results checked loosely (optional and language-specific fields). */
 type Loose = any;
-const DAY = 86_400_000;
-const HOUR = 3_600_000;
 const T0 = Date.parse("2026-11-01T09:00:00Z");
-let now = T0;
-const clock = () => now;
+const time = testClock(T0);
 
 let userId: string;
 let ja: Store;
 let de: StoreDe;
 let en: StoreEn;
 beforeEach(async () => {
-  now = T0;
-  userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
-  ja = new Store(env.DB, userId, clock);
-  de = new StoreDe(env.DB, userId, clock);
-  en = new StoreEn(env.DB, userId, clock);
+  time.reset();
+  userId = await makeUser();
+  ja = new Store(env.DB, userId, time.clock);
+  de = new StoreDe(env.DB, userId, time.clock);
+  en = new StoreEn(env.DB, userId, time.clock);
 });
-
-const count = async (sql: string, ...args: unknown[]) =>
-  (await env.DB.prepare(sql)
-    .bind(...args)
-    .first<{ n: number }>())!.n;
 
 const cardsOf = async (table: string, noteId: string) =>
   (
@@ -57,7 +47,7 @@ describe("session_end seen (ja)", () => {
       words.find((w) => w.kana === kana && (!kanji || w.kanji === kanji))!.note_id;
     const before = await cardsOf("cards", id("ねこ"));
     const s = await ja.sessionStart({ kind: "voice", include_due: false });
-    now += HOUR;
+    time.now += HOUR;
     const out: Loose = await ja.sessionEnd(s.session_id, {
       seen: [
         "ねこ",
@@ -117,11 +107,11 @@ describe("session_end seen (ja)", () => {
   it("append keeps one mark per note and session, at the latest time", async () => {
     await ja.addWords("Japanese", [{ kana: "ねこ", meaning: "cat" }]);
     const s = await ja.sessionStart({ include_due: false });
-    now += HOUR;
+    time.now += HOUR;
     await ja.sessionEnd(s.session_id, { seen: [{ kana: "ねこ", at: new Date(T0).toISOString() }] });
     await ja.sessionEnd(s.session_id, { seen: ["ねこ"], append: true });
     const rows = (await env.DB.prepare(`SELECT seen_at FROM note_seen WHERE user_id = ?`).bind(userId).all()).results;
-    expect(rows).toEqual([{ seen_at: now }]);
+    expect(rows).toEqual([{ seen_at: time.now }]);
   });
 });
 
@@ -151,13 +141,13 @@ describe("stale_words", () => {
     // 牛: every card suspended.
     await env.DB.prepare(`UPDATE cards SET suspended = 1 WHERE note_id = ?`).bind(id("うし")).run();
     // 魚: a chat review 5 days later is its latest sighting.
-    now = T0 + 5 * DAY;
+    time.now = T0 + 5 * DAY;
     const fishCard = await env.DB.prepare(`SELECT id FROM cards WHERE note_id = ? LIMIT 1`)
       .bind(id("さかな"))
       .first<{ id: string }>();
     await ja.rate([{ card_id: fishCard!.id, rating: "good", source: "chat" }]);
 
-    now = T0 + 10 * DAY;
+    time.now = T0 + 10 * DAY;
     const r = await ja.staleWords();
     expect(r).toMatchObject({ days: 7, total: 2 });
     expect(r.words).toEqual([
@@ -235,7 +225,7 @@ describe("stale_words", () => {
     expect(await count(`SELECT COUNT(*) AS n FROM en_notes WHERE user_id = ? AND word = 'kettle'`, userId)).toBe(1);
     expect(await count(`SELECT COUNT(*) AS n FROM en_review_log WHERE user_id = ?`, userId)).toBe(0);
 
-    now = T0 + 8 * DAY;
+    time.now = T0 + 8 * DAY;
     const staleDe: Loose = await de.staleWords();
     expect(staleDe.words.map((w: Loose) => [w.lemma, w.article, w.via])).toEqual(
       expect.arrayContaining([
@@ -260,7 +250,7 @@ describe("recent_lessons", () => {
   it("leaves out empty sessions and counts them", async () => {
     await ja.addWords("Japanese", [{ kana: "ねこ", meaning: "cat" }]);
     for (let i = 0; i < 3; i++) {
-      now += HOUR;
+      time.now += HOUR;
       const s = await ja.sessionStart({ include_due: false });
       if (i === 0) await ja.sessionEnd(s.session_id, { lesson_note: "first" });
       if (i === 1) await ja.sessionEnd(s.session_id, { seen: ["ねこ"] });
@@ -269,13 +259,13 @@ describe("recent_lessons", () => {
     }
     // Two empty sessions ended by session_end, one auto-closed after 12 h.
     for (let i = 0; i < 2; i++) {
-      now += HOUR;
+      time.now += HOUR;
       const s = await ja.sessionStart({ include_due: false });
       await ja.sessionEnd(s.session_id, {});
     }
-    now += HOUR;
+    time.now += HOUR;
     await ja.sessionStart({ include_due: false });
-    now += 13 * HOUR;
+    time.now += 13 * HOUR;
     const st: Loose = await ja.sessionStart({ include_due: false, compact: true });
     expect(st.recent_lessons.map((l: Loose) => l.reviews)).toEqual([1, 0, 0]);
     expect(st.recent_lessons.at(-1)!.lesson_note).toBe("first");
@@ -303,7 +293,7 @@ describe("struggled_since", () => {
     await ja.sessionEnd(s.session_id, {
       reviews: [{ kanji: "猫", kana: "ねこ", direction: "kanji>kana", rating: "again", answer: "ねこ" }],
     });
-    now += HOUR;
+    time.now += HOUR;
     const st: Loose = await ja.sessionStart({ include_due: false, since: new Date(T0 - HOUR).toISOString() });
     const entry: { last_failed: { review_id: string } } = st.decks[0].struggled_since[0];
     const hist = await ja.noteHistory(w!.note_id);

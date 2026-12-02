@@ -1,17 +1,14 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { hashPassword } from "../src/auth/password";
 import { LANGUAGE_CODES } from "../src/languages";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { StorePt } from "../src/db/store-pt";
 import { StoreAr } from "../src/db/store-ar";
 import { StoreEn } from "../src/db/store-en";
+import { makeUser, workerFetch } from "./helpers";
 
-const BASE = "http://localhost";
-const worker = (exports as unknown as { default: { fetch: (r: Request) => Promise<Response> } }).default;
-const call = (path: string, init?: RequestInit) =>
-  worker.fetch(new Request(BASE + path, { redirect: "manual", ...init }));
+const call = (path: string, init?: RequestInit) => workerFetch(path, { redirect: "manual", ...init });
 
 let cookie = "";
 const api = (path: string, init: RequestInit = {}) =>
@@ -27,11 +24,7 @@ const api = (path: string, init: RequestInit = {}) =>
 
 describe("web ui", () => {
   beforeAll(async () => {
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-web', 'web@example.com', ?, 0)`,
-    )
-      .bind(await hashPassword("correct horse"))
-      .run();
+    await makeUser({ id: "u-web", email: "web@example.com", password: "correct horse" });
     await new Store(env.DB, "u-web").addWords("Japanese", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]);
   });
 
@@ -193,9 +186,7 @@ describe("web ui", () => {
     const noHeader = await call("/api/rate", { method: "POST", headers: { Cookie: cookie }, body: "{}" });
     expect(noHeader.status).toBe(403);
     const other = await new Store(env.DB, "u-web").searchNotes({});
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-x', 'x@example.com', 'x', 0)`,
-    ).run();
+    await makeUser({ id: "u-x", email: "x@example.com" });
     const theirs = await new Store(env.DB, "u-x").addWords("J", [{ kanji: "猫", kana: "ねこ", meaning: "cat" }]);
     expect((await api(`/ja/notes/${theirs[0]!.note_id}`)).status).toBe(400);
     expect(other).toHaveLength(1);
