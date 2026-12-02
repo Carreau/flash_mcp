@@ -129,7 +129,14 @@ export function listToolDefs(server: McpServer): ToolDef[] {
     .map(([name, t]) => ({
       name,
       description: t.description,
-      inputSchema: t.inputSchema ? z.toJSONSchema(t.inputSchema, { io: "input" }) : { type: "object", properties: {} },
+      inputSchema: !t.inputSchema
+        ? { type: "object", properties: {} }
+        : t.inputSchema instanceof z.ZodType
+          ? z.toJSONSchema(t.inputSchema, { io: "input" })
+          : // A plain JSON schema behind a Standard Schema (the all-language server, mcp-unified.ts).
+            (t.inputSchema as { "~standard": { jsonSchema: { input: () => unknown } } })[
+              "~standard"
+            ].jsonSchema.input(),
       annotations: t.annotations,
     }));
 }

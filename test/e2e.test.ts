@@ -112,15 +112,9 @@ describe("oauth + mcp end to end", () => {
     }
   });
 
-  it("bare /mcp is a 404 listing the language paths", async () => {
-    for (const method of ["GET", "POST"]) {
-      const res = await call("/mcp", { method, body: method === "POST" ? "{}" : undefined });
-      expect(res.status).toBe(404);
-      expect(await res.json()).toEqual({
-        error: "use a language path",
-        paths: ["/mcp/ja", "/mcp/de", "/mcp/en", "/mcp/pt", "/mcp/ar"],
-      });
-    }
+  it("bare /mcp (all languages) needs a token too", async () => {
+    const res = await call("/mcp", { method: "POST", body: "{}" });
+    expect(res.status).toBe(401);
   });
 
   it("registers, logs in, and uses the tools", async () => {
@@ -459,5 +453,55 @@ describe("oauth + mcp end to end", () => {
       (await mcp("tools/call", { name: "list_decks", arguments: {} }, "/mcp/pt")).result.content[0].text,
     );
     expect(ptDecks.map((d: { name: string }) => d.name)).not.toContain("العربية");
+  });
+
+  it("serves every language on /mcp with a language parameter", async () => {
+    const all = async (name: string, args: unknown) => {
+      const r = await mcp("tools/call", { name, arguments: args }, "/mcp");
+      expect(r.error).toBeUndefined();
+      return { isError: !!r.result.isError, text: r.result.content[0].text as string };
+    };
+    const init = await mcp(
+      "initialize",
+      {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+      "/mcp",
+    );
+    // Short instructions; the language's rules come with session_start.
+    expect(init.result.instructions.length).toBeLessThan(1200);
+    const tools = (await mcp("tools/list", {}, "/mcp")).result.tools as { name: string; inputSchema: any }[];
+    expect(tools).toHaveLength(26);
+    // Only the user's languages (earlier tests created ja, de, en, pt and ar decks).
+    expect(tools[0]!.inputSchema.properties.language.enum).toEqual(["ja", "de", "en", "pt", "ar"]);
+
+    const ja = await all("add_words", {
+      language: "ja",
+      deck: "All",
+      words: [{ kanji: "鳥", kana: "とり", meaning: "bird" }],
+    });
+    expect(JSON.parse(ja.text)[0]).toMatchObject({ status: "created", kanji: "鳥" });
+    const de = await all("add_words", {
+      language: "de",
+      deck: "All",
+      words: [{ lemma: "der Vogel, die Vögel", meaning: "bird" }],
+    });
+    expect(JSON.parse(de.text)[0]).toMatchObject({ status: "created", lemma: "Vogel", article: "der" });
+    // Each call is validated with its language's own schema.
+    const bad = await all("add_words", {
+      language: "de",
+      deck: "All",
+      words: [{ kanji: "鳥", kana: "とり", meaning: "bird" }],
+    });
+    expect(bad.isError).toBe(true);
+    expect((await all("add_words", { deck: "All", words: [] })).text).toMatch(/give language/);
+
+    const start = JSON.parse((await all("session_start", { language: "de", include_due: false })).text);
+    expect(start.language_rules).toMatch(/German/);
+    expect(start.tools_hash).toMatch(/^[0-9a-f]{12}$/);
+    const decks = JSON.parse((await all("list_decks", { language: "ja" })).text);
+    expect(decks.map((d: { name: string }) => d.name)).toContain("All");
   });
 });

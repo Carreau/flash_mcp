@@ -209,8 +209,25 @@ Feasible: servers are already built per request with the user's stores (connecto
    bulk_import → add_words, stats; stale_words / lesson_history only if the UI needs them (it
    uses /api, not MCP, so they're MCP-only and session_start already has both).
 
-Open question for the owner: are all connectors enabled in every chat, or can a project's chats
-enable just one? With one enabled, 2 saves nothing and only 1 and 3 matter.
+What claude.ai actually loads (the teacher, 2 Dec): tool schemas are deferred (names listed,
+a schema loads when the tool is first used and then stays in the chat); every connector's
+instructions are always loaded; connectors can be switched off per chat ("+" → Connectors), not
+per project. So the always-paid cost is instructions + tool names, and a lesson also pays for the
+few schemas it loads (session_start, session_end, teaching_items, rate ...).
+
+Prototype of 2, done: `/mcp` (src/mcp-unified.ts) serves the user's languages (those with a deck)
+in one connector, next to the unchanged /mcp/<code>. Tools are the per-language tools, merged:
+`language` required, fields of only some languages marked "[ja]", each call validated with the
+language's own zod schema. Instructions are one short paragraph; session_start returns the
+language's rules as `language_rules`. Snapshot: test/**snapshots**/tools-all.json.
+
+Measured: always-loaded cost drops (one short instruction text instead of 4–5 rule texts; 26 names
+instead of ~100), but merged schemas are bigger once loaded: session_end 4.8k → 7.8k tokens,
+rate 0.8k → 2.4k, session_start 1.1k → 1.6k, because tool descriptions embed each language's
+grading text and the merge keeps one paragraph per language. Next, before switching teachers to
+/mcp: make tool descriptions language-neutral (language specifics live in the instructions, i.e.
+language_rules), so the merge has one description per tool. That is step 1 above and helps
+/mcp/<code> too.
 
 ## Idea (not now): source and target language as a pair
 

@@ -64,3 +64,26 @@ describe("tool surface snapshots", () => {
     }
   });
 });
+
+// The all-language connector (/mcp): merged tool list, pinned like the per-language ones.
+describe("all-language connector", () => {
+  it("merges the languages' tools, each with a language parameter", async () => {
+    const { env } = await import("cloudflare:test");
+    const { LANGUAGE_CODES } = await import("../src/languages");
+    const { buildUnifiedServer } = await import("../src/mcp-unified");
+    const server = await buildUnifiedServer(env.DB, "nobody", LANGUAGE_CODES);
+    const defs = listToolDefs(server);
+    await expect(JSON.stringify(defs, null, 1)).toMatchFileSnapshot("./__snapshots__/tools-all.json");
+    const names = defs.map((d) => d.name);
+    expect(names).toEqual(expect.arrayContaining(["session_start", "session_end", "add_words", "teaching_items"]));
+    for (const d of defs) {
+      const schema = d.inputSchema as { properties: Record<string, { enum?: string[] }>; required: string[] };
+      expect(schema.required).toContain("language");
+      expect(schema.properties.language!.enum!.length).toBeGreaterThan(0);
+    }
+    // Fields only some languages have are marked.
+    const addWords = JSON.stringify(defs.find((d) => d.name === "add_words"));
+    expect(addWords).toContain("[ja]");
+    expect(addWords).toMatch(/\[de[^\]]*\]/);
+  });
+});
