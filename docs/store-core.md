@@ -226,7 +226,9 @@ would match unrelated short words.
 ## Adding a language
 
 For a word language, write a migration copying the `en_*` tables of `migrations/0001_init.sql`, a `LanguageSchema`, and a
-`WordLang` adapter + `WordStore` subclass (`src/db/store-en.ts` is the shortest example).
+`WordLang` adapter + `WordStore` subclass (`src/db/store-en.ts` is the shortest example). Wiring it
+into the MCP routes, web API, UI and icons: plan.md "Adding a word language" (`src/languages.ts`,
+`src/connectors.ts`).
 The steps below describe the lower-level route (a store directly on `StoreCore`).
 
 1. **Migration** creating `de_decks`, `de_notes`, `de_note_tags`, `de_cards`,

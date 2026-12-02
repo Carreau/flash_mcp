@@ -158,7 +158,7 @@ function asPtNote(n: WordRow, extra: Rec | null): PtNote {
 const pick = (n: WordRow, cols: readonly string[]) => Object.fromEntries(cols.map((c) => [c, n[c] ?? null]));
 const WORD_FIELDS = ["lemma", "article", "plural", "pos", "verb_forms", "meaning"] as const;
 
-const PORTUGUESE: WordLang<PtDirection> = {
+export const PORTUGUESE: WordLang<PtDirection> = {
   schema: PT_SCHEMA,
   name: "Portuguese",
   wordDirections: PT_WORD_DIRECTIONS,

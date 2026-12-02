@@ -1,5 +1,7 @@
 import appHtml from "../ui/app.html";
 import { checkLogin, formString } from "../auth/login";
+import { uiLanguages } from "../connectors";
+import { appLabel, LANGUAGE_CODES } from "../languages";
 import { handleApi } from "./api";
 import { ICON_COLORS, ICON_PNGS, ICON_SIZES } from "./icons.generated";
 import { createSession, destroySession, sessionUser } from "./session";
@@ -27,11 +29,7 @@ const html = (body: string, status = 200, extra: Record<string, string> = {}) =>
 const ICON_NAMES = Object.keys(ICON_PNGS);
 const ICON_LABELS: Record<string, string> = {
   app: "flash",
-  ja: "flash 日本語",
-  de: "flash Deutsch",
-  en: "flash English",
-  pt: "flash Português",
-  ar: "flash العربية",
+  ...Object.fromEntries(LANGUAGE_CODES.map((code) => [code, appLabel(code)])),
 };
 const iconName = (lang: string | null) => (lang && lang !== "app" && ICON_NAMES.includes(lang) ? lang : "app");
 const iconUrl = (name: string, px: number) => `/app/icon-${name}-${px}.png`;
@@ -86,10 +84,12 @@ function serveIconAsset(path: string): Response | null {
 // reload costs one small round trip instead of ~37 KB. One variant per icon name (?lang= picks the
 // home-screen icon and manifest); its ETag is a hash of the HTML, computed once per isolate.
 const appPages = new Map<string, Promise<{ body: string; etag: string }>>();
+/** The page's per-language config (a JSON script element: "<" escaped so it can't close the tag). */
+const uiConfigJson = () => JSON.stringify(uiLanguages()).replace(/</g, "\\u003c");
 function appPage(name: string) {
   let p = appPages.get(name);
   if (!p) {
-    const body = appHtml.replace("<!--home-screen-->", headLinks(name));
+    const body = appHtml.replace("<!--home-screen-->", headLinks(name)).replace("<!--languages-->", uiConfigJson());
     p = crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)).then((b) => ({
       body,
       etag: `"${[...new Uint8Array(b, 0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("")}"`,

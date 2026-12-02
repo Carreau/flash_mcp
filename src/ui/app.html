@@ -8,6 +8,8 @@
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
 <title>flash</title>
 <!--home-screen-->
+<!-- Per-language config (names, faces, note form), filled in by the server from src/languages.ts. -->
+<script type="application/json" id="languages"><!--languages--></script>
 <style>
 :root {
   --bg: #f6f5f2; --fg: #1d1d1f; --muted: #66666d; --card: #ffffff; --line: #e2e0da; --soft: #efede8;
@@ -150,7 +152,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .field input { font-size: 1.25rem; padding: 11px 14px; min-height: 52px; }
 [data-face="kanji"] { --fc: var(--face-kanji); }
 [data-face="kana"] { --fc: var(--face-kana); }
-[data-face="de"], [data-face="en"], [data-face="pt"], [data-face="ar"], [data-face="front"] { --fc: var(--face-word); }
+[data-face="front"] { --fc: var(--face-word); } /* and each word language's written word, see TARGET_FACE */
 [data-face="meaning"], [data-face="back"] { --fc: var(--face-meaning); }
 .field[data-face] label { color: var(--fc); font-weight: 600; }
 .field[data-face] input { border-left: 5px solid var(--fc); }
@@ -642,43 +644,41 @@ const isJaText = (s) => JA_RE.test(s || "");
 const JA_FACES = new Set(["kanji", "kana"]);
 
 /**
- * What differs per studied language. target: face names of the language itself; meaning: the
- * language glosses are written in; col: note column behind a face (for "needs …" hints).
+ * What differs per studied language, from the server (src/languages.ts + src/connectors.ts): name,
+ * label (English name), faceName, htmlLang, dir, meaning (the language glosses are written in),
+ * faces (the written word first), wordDirs, col (note column behind a face, for "needs …" hints),
+ * articles, kb (keyboard hint glyph), form (note form fields).
  */
-const LANGS = {
-  ja: { name: "日本語", label: "Japanese", meaning: "en",
-    wordDirs: ["kanji>kana", "kanji>meaning", "kana>meaning", "meaning>kana", "kana>kanji", "meaning>kanji"],
-    faces: ["kanji", "kana", "meaning"], col: {} },
-  de: { name: "Deutsch", label: "German", meaning: "en", wordDirs: ["de>meaning", "meaning>de"],
-    faces: ["de", "meaning"], col: { de: "lemma" } },
-  en: { name: "English", label: "English", meaning: "fr", wordDirs: ["en>meaning", "meaning>en"],
-    faces: ["en", "meaning"], col: { en: "word" } },
-  pt: { name: "Português", label: "Portuguese (Brazil)", meaning: "fr", wordDirs: ["pt>meaning", "meaning>pt"],
-    faces: ["pt", "meaning"], col: { pt: "lemma" } },
-  ar: { name: "العربية", label: "Arabic", meaning: "en", wordDirs: ["ar>meaning", "meaning>ar"],
-    faces: ["ar", "meaning"], col: { ar: "lemma" } },
-};
+const LANGS = JSON.parse(document.getElementById("languages").textContent);
 const L = () => LANGS[LANG] || LANGS.ja;
-const LANG_NAME = { en: "English", fr: "French", de: "German", ja: "Japanese", pt: "Portuguese", ar: "Arabic" };
-const AR_RE = /[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]/;
+/** Face of the written word in a word language ("de") → its language code. Japanese has kanji/kana faces. */
+const TARGET_FACE = Object.fromEntries(Object.entries(LANGS).filter(([c]) => c !== "ja").map(([c, l]) => [l.faces[0], c]));
+// The written word takes the word colour, like a sentence's front.
+document.head.append(Object.assign(document.createElement("style"), {
+  textContent: Object.keys(TARGET_FACE).map((f) => `[data-face="${f}"]`).join(", ") + " { --fc: var(--face-word); }",
+}));
+const LANG_NAME = { en: "English", fr: "French", ...Object.fromEntries(Object.entries(LANGS).map(([c, l]) => [c, l.faceName])) };
+const AR_RE = /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/;
+/** "rtl" for a right-to-left language tag, else null. */
+const dirFor = (tag) => (Object.values(LANGS).some((l) => l.htmlLang === tag && l.dir === "rtl") ? "rtl" : null);
 
 /** BCP 47 tag for text on a face, so fonts, spellcheck and screen readers pick the right language. */
 function langFor(face, text) {
   if (JA_FACES.has(face) || isJaText(text)) return "ja";
-  if (face === "pt") return "pt-BR";
-  if (face === "ar" || (LANG === "ar" && AR_RE.test(text || ""))) return "ar";
-  if (face === "de" || face === "en") return face;
+  if (TARGET_FACE[face]) return LANGS[TARGET_FACE[face]].htmlLang;
+  if (LANG === "ar" && AR_RE.test(text || "")) return "ar";
   if (face === "meaning" && LANG !== "ja") return L().meaning;
   return null;
 }
 
-const FACE_LABEL = { kana: "reading (kana)", meaning: "meaning", kanji: "kanji", back: "answer", front: "question", de: "German", en: "English", pt: "Portuguese", ar: "Arabic" };
-const FACE_NOUN = { kana: "Reading", meaning: "meaning", kanji: "kanji", back: "answer", front: "question", de: "German", en: "English", pt: "Portuguese", ar: "Arabic" };
-const faceLabel = (f) => (f === "meaning" && L().meaning === "fr" ? "meaning (French)" : FACE_LABEL[f] || f);
+const FACE_LABEL = { kana: "reading (kana)", meaning: "meaning", kanji: "kanji", back: "answer", front: "question" };
+const FACE_NOUN = { kana: "Reading", meaning: "meaning", kanji: "kanji", back: "answer", front: "question" };
+for (const [f, c] of Object.entries(TARGET_FACE)) FACE_LABEL[f] = FACE_NOUN[f] = LANGS[c].faceName;
+const faceLabel = (f) => (f === "meaning" && L().meaning !== "en" ? `meaning (${LANG_NAME[L().meaning]})` : FACE_LABEL[f] || f);
 function askLabel(faces) {
   const words = faces.map((f, i) => {
     const w = FACE_NOUN[f] || f;
-    return i === 0 ? w[0].toUpperCase() + w.slice(1) : f === "de" || f === "en" || f === "pt" || f === "ar" ? w : w.toLowerCase();
+    return i === 0 ? w[0].toUpperCase() + w.slice(1) : TARGET_FACE[f] ? w : w.toLowerCase();
   });
   return words.length > 1 ? words.slice(0, -1).join(", ") + " & " + words[words.length - 1] : words[0];
 }
@@ -688,29 +688,28 @@ const BASIC_DIRS = ["front>back", "back>front"];
 const DIR_SHORT = {
   "kanji>kana": "漢→か", "kanji>meaning": "漢→意", "kana>meaning": "か→意", "meaning>kana": "意→か",
   "kana>kanji": "か→漢", "meaning>kanji": "意→漢", "front>back": "表→裏", "back>front": "裏→表",
-  "de>meaning": "DE→M", "meaning>de": "M→DE", "en>meaning": "EN→M", "meaning>en": "M→EN",
-  "pt>meaning": "PT→M", "meaning>pt": "M→PT", "ar>meaning": "AR→M", "meaning>ar": "M→AR",
 };
 const DIR_NAME = {
   "kanji>kana": "kanji → kana (reading)", "kanji>meaning": "kanji → meaning (recognition)",
   "kana>meaning": "kana → meaning (comprehension)", "meaning>kana": "meaning → kana (production)",
   "kana>kanji": "kana → kanji (writing)", "meaning>kanji": "meaning → kanji (writing from meaning)",
   "front>back": "front → back", "back>front": "back → front",
-  "de>meaning": "German → meaning (recognition)", "meaning>de": "meaning → German (production)",
-  "en>meaning": "English → meaning (recognition)", "meaning>en": "meaning → English (production)",
-  "pt>meaning": "Portuguese → meaning (recognition)", "meaning>pt": "meaning → Portuguese (production)",
-  "ar>meaning": "Arabic → meaning (recognition)", "meaning>ar": "meaning → Arabic (production)",
 };
+// Word languages: "DE→M" / "German → meaning (recognition)" and back.
+for (const [f, c] of Object.entries(TARGET_FACE)) {
+  const F = f.toUpperCase(), name = LANGS[c].faceName;
+  Object.assign(DIR_SHORT, { [`${f}>meaning`]: `${F}→M`, [`meaning>${f}`]: `M→${F}` });
+  Object.assign(DIR_NAME, { [`${f}>meaning`]: `${name} → meaning (recognition)`, [`meaning>${f}`]: `meaning → ${name} (production)` });
+}
 // The front/back shorthands are Japanese only in the Japanese UI.
 const dirShortText = (d) => (LANG !== "ja" && d === "front>back" ? "F→B" : LANG !== "ja" && d === "back>front" ? "B→F" : DIR_SHORT[d] || d);
 const dirShort = (d) => h("span", { lang: isJaText(dirShortText(d)) ? "ja" : null, title: DIR_NAME[d] || d }, dirShortText(d));
 
 /** The written word of a word note as listed: 猫 / der Schlüssel / give up. */
 function wordHead(n) {
-  if (LANG === "de" || LANG === "pt") return (n.article ? n.article + " " : "") + (n.lemma || "");
-  if (LANG === "en") return n.word || "";
-  if (LANG === "ar") return n.lemma || "";
-  return n.kanji || n.kana || "";
+  if (LANG === "ja") return n.kanji || n.kana || "";
+  const l = L();
+  return (l.articles && n.article ? n.article + " " : "") + (n[l.col[l.faces[0]]] || "");
 }
 
 function relTime(iso) {
@@ -1403,7 +1402,7 @@ function askForm(p) {
     const inLang = ja ? "ja" : langFor(a.face, "");
     const last = i === p.ask.length - 1;
     const id = "ans-" + a.card_id;
-    const inp = h("input", { id, type: "text", lang: inLang, dir: inLang === "ar" ? "rtl" : null, autocapitalize: "off", autocomplete: "off",
+    const inp = h("input", { id, type: "text", lang: inLang, dir: dirFor(inLang), autocapitalize: "off", autocomplete: "off",
       autocorrect: "off", spellcheck: "false", enterkeyhint: last ? "done" : "next", value: R.answers[a.card_id] || "",
       oninput: (e) => (R.answers[a.card_id] = e.target.value),
       onkeydown: (e) => {
@@ -1414,7 +1413,7 @@ function askForm(p) {
     // Browsers can't switch the keyboard for us, so say which one this box expects.
     const kbLang = (inLang || "en").split("-")[0];
     const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
-      ja ? "あ" : kbLang === "ar" ? "ع" : kbLang.toUpperCase());
+      ja ? "あ" : LANGS[kbLang]?.kb || kbLang.toUpperCase());
     return h("div", { class: "field", "data-face": a.face }, h("label", { for: id }, faceLabel(a.face), " ", kb), inp);
   });
   return h("div", null, inputs, h("div", { class: "actions ask-actions" },
@@ -1581,10 +1580,10 @@ function fullNote(item, p) {
   const aa = item.after_answer || {};
   // German/English: the full form (plural, verb forms) unless it is just the word already on screen.
   const tf = L().faces[0];
-  if (aa.full && aa.full !== f[tf] && !p.ask.some((a) => a.face === tf)) dl.append(h("dt", null, "full form"), h("dd", { lang: LANG, class: "pre" }, aa.full));
+  if (aa.full && aa.full !== f[tf] && !p.ask.some((a) => a.face === tf)) dl.append(h("dt", null, "full form"), h("dd", { lang: L().htmlLang, class: "pre" }, aa.full));
   if (aa.ipa) dl.append(h("dt", null, "IPA"), h("dd", null, aa.ipa));
   if (item.notes) dl.append(h("dt", null, "notes"), h("dd", { class: "pre" }, rich(item, "notes", item.notes, R.furi)));
-  if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: LANG }, rich(item, "example", aa.example, R.furi)));
+  if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: L().htmlLang }, rich(item, "example", aa.example, R.furi)));
   return [dl.children.length ? h("div", { class: "fullnote" }, dl) : null,
     h("div", { class: "editlink" }, h("a", { class: "hit", href: href("cards/") + encodeURIComponent(item.note_id) }, "Edit note"))];
 }
@@ -1802,7 +1801,7 @@ async function viewFeedback(tok) {
   const faceLine = (f, item) => f.type === "basic" || f.front != null
     ? h("div", { class: "face", lang: langFor("front", plain(f.front)) }, item ? rich(item, "front", f.front) : plain(f.front))
     : LANG !== "ja"
-    ? h("div", { class: "face" }, h("span", { lang: LANG }, f[L().faces[0]] || ""), h("span", { class: "muted", lang: L().meaning }, " · " + (f.meaning || "")))
+    ? h("div", { class: "face" }, h("span", { lang: L().htmlLang }, f[L().faces[0]] || ""), h("span", { class: "muted", lang: L().meaning }, " · " + (f.meaning || "")))
     : h("div", { class: "face", lang: "ja" }, f.kanji ? `${f.kanji} ` : "", f.kana || "", h("span", { class: "muted" }, " · " + (f.meaning || "")));
   const fbItems = (fb.items || []).map((x) => h("div", { class: "feed-item" },
     h("div", { class: "rv-meta" }, h("span", null, relTime(x.reviewed_at)), h("span", { class: "badge", "data-r": x.rating }, x.rating),
@@ -1949,9 +1948,9 @@ function noteRow(n, compact) {
     ? h("div", { class: "line col" }, h("div", { lang: langFor("front", n.front) }, plain(n.front)),
         h("div", { class: "mean", lang: langFor("back", n.back) }, "→ " + plain(n.back)))
     : LANG !== "ja"
-    ? h("div", { class: "line" }, h("span", { class: "k", lang: LANG }, wordHead(n)),
-        n.plural && n.plural !== "–" ? h("span", { class: "muted", lang: LANG }, n.plural) : null,
-        n.verb_forms ? h("span", { class: "muted", lang: LANG }, n.verb_forms) : null,
+    ? h("div", { class: "line" }, h("span", { class: "k", lang: L().htmlLang }, wordHead(n)),
+        n.plural && n.plural !== "–" ? h("span", { class: "muted", lang: L().htmlLang }, n.plural) : null,
+        n.verb_forms ? h("span", { class: "muted", lang: L().htmlLang }, n.verb_forms) : null,
         h("span", { class: "mean", lang: L().meaning }, n.meaning || ""))
     : h("div", { class: "line" }, n.kanji ? h("span", { class: "k", lang: "ja" }, n.kanji) : null,
         h("span", { lang: "ja", class: n.kanji ? null : "k" }, n.kana || ""), h("span", { class: "mean" }, n.meaning || ""));
@@ -2134,8 +2133,8 @@ function drawDetail(note) {
   const fields = {};
   const inp = (name, label, opts = {}) => {
     const el = opts.area
-      ? h("textarea", { name, lang: opts.lang, dir: opts.lang === "ar" || AR_RE.test(note[name] ?? "") ? "auto" : null, value: note[name] ?? "" })
-      : h("input", { name, type: "text", lang: opts.lang, dir: opts.lang === "ar" ? "rtl" : null, autocomplete: "off", spellcheck: opts.lang === "ja" ? "false" : null, value: opts.value ?? note[name] ?? "" });
+      ? h("textarea", { name, lang: opts.lang, dir: dirFor(opts.lang) || AR_RE.test(note[name] ?? "") ? "auto" : null, value: note[name] ?? "" })
+      : h("input", { name, type: "text", lang: opts.lang, dir: dirFor(opts.lang), autocomplete: "off", spellcheck: opts.lang === "ja" ? "false" : null, value: opts.value ?? note[name] ?? "" });
     fields[name] = el;
     return h("label", { class: opts.wide ? "wide" : null }, label, el);
   };
@@ -2143,30 +2142,21 @@ function drawDetail(note) {
   if (note.deck && !decks.some((d) => d.name === note.deck)) deckSel.append(h("option", { value: note.deck }, note.deck));
   deckSel.value = note.deck || "";
   const meaningLang = LANG === "ja" ? null : L().meaning;
-  // Article: a select, so only valid articles (or none) can be sent.
-  const articleSel = () => {
-    const articles = LANG === "pt" ? ["", "o", "a", "os", "as"] : ["", "der", "die", "das"];
-    const el = h("select", { name: "article" }, articles.map((a) => h("option", { value: a }, a || "(none)")));
-    el.value = note.article || "";
-    fields.article = el;
-    return h("label", null, "Article", el);
+  // A word note's own fields come from the language's form (src/languages.ts), then its meaning.
+  const formField = (f) => {
+    // Article: a select, so only valid articles (or none) can be sent.
+    if (f.kind === "article") {
+      const el = h("select", { name: f.name }, ["", ...(L().articles || [])].map((a) => h("option", { value: a }, a || "(none)")));
+      el.value = note[f.name] || "";
+      fields[f.name] = el;
+      return h("label", null, f.label, el);
+    }
+    return inp(f.name, f.label, { lang: f.target ? L().htmlLang : undefined, value: f.kind === "list" ? (note[f.name] || []).join(", ") : undefined });
   };
   const faceInputs = !isWord
     ? [inp("front", "Front", { area: true, wide: true, lang: langFor("front", note.front) }), inp("back", "Back", { area: true, wide: true, lang: langFor("back", note.back) })]
-    : LANG === "de" ? [inp("lemma", "Word (without article)", { lang: "de" }), articleSel(), inp("plural", "Plural (die …, or –)", { lang: "de" }),
-        inp("pos", "Part of speech"), inp("verb_forms", "Verb forms (er liest, hat gelesen)", { lang: "de" }), inp("separable", "Separable prefix", { lang: "de" }),
-        inp("meaning", "Meaning", { wide: true, lang: meaningLang })]
-    : LANG === "pt" ? [inp("lemma", "Word (without article)", { lang: "pt-BR" }), articleSel(), inp("plural", "Plural (os …, or –)", { lang: "pt-BR" }),
-        inp("pos", "Part of speech"), inp("verb_forms", "Verb forms (eu falo, ele fala)", { lang: "pt-BR" }),
-        inp("meaning", "Meaning (French)", { wide: true, lang: meaningLang })]
-    : LANG === "ar" ? [inp("lemma", "Word (harakat optional)", { lang: "ar" }), inp("pos", "Part of speech"),
-        inp("gender", "Gender (m / f)"), inp("plural", "Plural (or –)", { lang: "ar" }), inp("present", "Present (verbs)", { lang: "ar" }),
-        inp("root", "Root (ك ت ب)", { lang: "ar" }), inp("translit", "Transliteration"),
-        inp("meaning", "Meaning", { wide: true, lang: meaningLang })]
-    : LANG === "en" ? [inp("word", "Word", { lang: "en" }), inp("pos", "Part of speech"), inp("ipa", "IPA"), inp("verb_forms", "Verb forms (went, gone)", { lang: "en" }),
-        inp("particle", "Particle (phrasal verbs)", { lang: "en" }), inp("variants", "Other spellings (comma-separated)", { lang: "en", value: (note.variants || []).join(", ") }),
-        inp("meaning", "Meaning (French)", { wide: true, lang: meaningLang })]
-    : [inp("kanji", "Kanji", { lang: "ja" }), inp("kana", "Kana", { lang: "ja" }), inp("meaning", "Meaning", { wide: true })];
+    : [...L().form.map(formField),
+        inp("meaning", L().meaning === "en" ? "Meaning" : `Meaning (${LANG_NAME[L().meaning]})`, { wide: true, lang: meaningLang })];
   const tagsIn = h("input", { type: "text", autocomplete: "off", value: (note.tags || []).join(", ") });
   const saveBtn = h("button", { class: "primary", type: "submit" }, "Save");
   const form = h("form", { class: "form panel", onsubmit: async (e) => {
@@ -2243,7 +2233,7 @@ function drawDetail(note) {
       } }, "Delete")),
     waiting,
     h("div", { class: "dt-title" },
-      isWord ? h("span", { class: "k", lang: LANG }, LANG === "ja" ? note.kanji || note.kana || "" : wordHead(note))
+      isWord ? h("span", { class: "k", lang: L().htmlLang }, LANG === "ja" ? note.kanji || note.kana || "" : wordHead(note))
         : h("span", { lang: langFor("front", note.front) }, LANG === "ja" ? linkedRuby(note.front, note.links) : plain(note.front)),
       isWord && LANG === "ja" && note.kanji ? h("span", { lang: "ja" }, note.kana || "") : null,
       h("span", { class: "muted", lang: isWord ? meaningLang : langFor("back", note.back) }, isWord ? note.meaning || "" : plain(note.back))),
