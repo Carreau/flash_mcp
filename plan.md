@@ -82,9 +82,15 @@ refactors must keep them byte-identical (no tools_hash change, no reconnect). Ne
   path + server, display names, html lang, dir rtl/ltr, meaning language, faces, articles, edit
   fields) used by index.ts, web/api.ts (UI_LANGUAGES, TABLES, WORD_EDIT_FIELDS, makeWordStore),
   routes.ts / make-icons.ts names, and the UI (served via /api/languages instead of hard-coded LANGS).
-- **R1 word-connector factory** `registerWordTools(server, store, cfg)`: mcp-de/en/pt share the same
-  24 tools; only texts, directions, word fields and parts differ. ~850 lines less; a new word language
-  ≈150 lines. Japanese (src/mcp.ts) stays separate.
+- **R1 word-connector factory: done.** `src/mcp-word.ts` registers the 24 shared tools from a
+  `WordConnectorConfig`; `src/mcp-{de,en,pt,ar}.ts` are ~120-line configs (2652 → 1176 lines, tool
+  surface snapshots unchanged). Japanese (src/mcp.ts) stays separate. New word language: copy
+  `src/mcp-pt.ts` (article languages) or `src/mcp-ar.ts` / `src/mcp-en.ts` (pos identity) to
+  `src/mcp-xx.ts`, then set code / language / meaningLanguage, INSTRUCTIONS, the store's direction and
+  ask-mode constants, rules, parts, and the word-field shapes spliced into each tool (wordFields,
+  noteEdit, review, seen, bulk, lookupWord, nudge) plus the description fragments; export
+  `buildServerXx = xx.build` (and TOOLS_HASH_XX / SERVER_VERSION_XX), route it in index.ts, and add
+  `buildServerXx` to the snapshot test (`vitest -u` once to create `tools-xx.json`).
 - **R3 test helpers** (`test/helpers.ts`: clock, count, makeUser, worker + login) and a
   `describe.each` contract suite for word languages.
 - **R4** Japanese store on `this.t.*` (32 hard-coded table names), then move sessionStart, decks /
