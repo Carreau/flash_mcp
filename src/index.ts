@@ -6,19 +6,21 @@ import { authHandler } from "./auth/authorize";
 import { Store } from "./db/store";
 import { StoreDe } from "./db/store-de";
 import { StoreEn } from "./db/store-en";
+import { StorePt } from "./db/store-pt";
 import { buildServer } from "./mcp";
 import { buildServerDe } from "./mcp-de";
 import { buildServerEn } from "./mcp-en";
+import { buildServerPt } from "./mcp-pt";
 
 type Props = { userId: string };
 
 const resource = env.MCP_RESOURCE;
 if (!URL.canParse(resource) || resource.includes("<")) {
   throw new Error(
-    `MCP_RESOURCE must be the public base /mcp URL (the language servers live at /mcp/ja, /mcp/de and /mcp/en) (wrangler.jsonc vars), got "${resource}"`,
+    `MCP_RESOURCE must be the public base /mcp URL (the language servers live at /mcp/ja, /mcp/de, /mcp/en and /mcp/pt) (wrangler.jsonc vars), got "${resource}"`,
   );
 }
-const LANGUAGE_PATHS = ["/mcp/ja", "/mcp/de", "/mcp/en"];
+const LANGUAGE_PATHS = ["/mcp/ja", "/mcp/de", "/mcp/en", "/mcp/pt"];
 
 function mcpHandler<S>(
   route: string,
@@ -44,6 +46,7 @@ export default new OAuthProvider<Env>({
     "/mcp/ja": mcpHandler("/mcp/ja", (db, u) => new Store(db, u), buildServer),
     "/mcp/de": mcpHandler("/mcp/de", (db, u) => new StoreDe(db, u), buildServerDe),
     "/mcp/en": mcpHandler("/mcp/en", (db, u) => new StoreEn(db, u), buildServerEn),
+    "/mcp/pt": mcpHandler("/mcp/pt", (db, u) => new StorePt(db, u), buildServerPt),
   },
   defaultHandler: {
     fetch(request: Request, env: Env) {

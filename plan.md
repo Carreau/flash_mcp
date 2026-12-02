@@ -469,3 +469,11 @@ They still need a memory schedule, to know _when_ to practise them again.
 5. Second user: `npm run add-user -- them@example.com "Name"` (interactive password prompt; piped input doesn't work), then run the printed `wrangler d1 execute … --remote` command.
 6. German import: `npm run import:de -- <kuliko-dump.json> import/german-bulk.json`, review the warnings, send it through `bulk_import` on the German connector, then `scripts/data/german-21-nov.json` the same way.
 7. Smoke test per connector: `session_start` returns its own `server_version`; `list_decks`; one `get_due`.
+
+### Brazilian Portuguese (/mcp/pt) status (2026-12-02)
+
+For a French native learning Brazilian Portuguese (meanings in French), for a second user.
+
+- `migrations/0018_portuguese.sql` (additive): `pt_*` tables shaped like `de_*` (lemma, article o/a/os/as, plural "os pães", pos, verb_forms, meaning in French; directions pt>meaning / meaning>pt). Sessions, nudges, seen marks: shared tables with language 'pt'.
+- `src/lang/pt/`: folding (accents and case ignored in match and identity keys; the article keeps o avô / a avó apart), a small phonetic key, teacher-entry parsing ("o pão, os pães", "a flor, -es", "uma mesa", "fazer (fiz, feito)"), noun parts article / word / plural (plural only when the note has one), accents not graded but reported. French glosses reuse the English connector's checks.
+- `src/db/store-pt.ts` (`StorePt`), `src/mcp-pt.ts` (own INSTRUCTIONS and tools hash), route `/mcp/pt`, web UI language "Português".

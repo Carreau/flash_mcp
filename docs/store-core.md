@@ -12,6 +12,7 @@ src/db/store.ts    Store extends StoreCore: the Japanese store (unchanged public
 src/db/store-word.ts WordStore extends StoreCore: shared store for word languages + WordLang adapter
 src/db/store-de.ts StoreDe extends WordStore: the German adapter (de_* tables, DE_SCHEMA)
 src/db/store-en.ts StoreEn extends WordStore: the English adapter (en_* tables, EN_SCHEMA)
+src/db/store-pt.ts StorePt extends WordStore: the Brazilian Portuguese adapter (pt_* tables, PT_SCHEMA)
 ```
 
 Japanese behaviour is pinned by `test/golden.test.ts` (snapshots in `test/__snapshots__/`).
@@ -79,7 +80,7 @@ class StoreCore<D extends string, NI extends BaseNoteInsert, NU extends BaseNote
 
 ## Daily new-note budget and Easy sibling pushes (2026-11-29, issue #3)
 
-Both live in the core, so ja, de and en behave the same.
+Both live in the core, so every language behaves the same.
 
 **Budget** (`newToday`, `pickDueNotes`, settings `getNewCardSettings` / `updateNewCardSettings`):
 
@@ -180,7 +181,7 @@ enabled_directions, notes, extra, external_id, trap) plus `faceColumns`.
 
 ## Word languages: `WordStore` + `WordLang`
 
-German and English share one store, `WordStore<D, NI, NU, WI, RI, BR, UI, LQ>`
+German, English and Portuguese share one store, `WordStore<D, NI, NU, WI, RI, BR, UI, LQ>`
 (`src/db/store-word.ts`): word notes are one written form (the _word column_: `lemma` / `word`)
 plus grammar columns, and basic notes are front/back. Everything the two languages
 did identically lives there: decks (create/update, apply_to_existing), add_words

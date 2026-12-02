@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/password";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
+import { StorePt } from "../src/db/store-pt";
 import { StoreEn } from "../src/db/store-en";
 
 const BASE = "http://localhost";
@@ -159,7 +160,7 @@ describe("web ui", () => {
   it("German: languages, due, check by parts, rate with parts, edit", async () => {
     await new StoreDe(env.DB, "u-web").addWords("Deutsch", [{ lemma: "der Schlüssel, die Schlüssel", meaning: "key" }]);
     const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
-    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ ja: 1, de: 1, en: 0 });
+    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ ja: 1, de: 1, en: 0, pt: 0 });
     const me = await (await api("/me")).json<any>();
     expect(me).toMatchObject({ email: "web@example.com", version: { commit: null, deployed_at: null } });
     // Every language route needs its prefix now.
@@ -210,6 +211,17 @@ describe("web ui", () => {
     for (const path of ["/de/decks", "/de/stats", "/de/feedback", "/de/pending", "/de/due_forecast?days=7"])
       expect((await api(path)).status, path).toBe(200);
     expect((await api("/de/settings")).status).toBe(404);
+  });
+
+  it("Portuguese: notes and due via the pt API", async () => {
+    await new StorePt(env.DB, "u-web").addWords("Português", [{ lemma: "o gato, -s", meaning: "chat" }]);
+    const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
+    expect(Object.fromEntries(langs.map((l) => [l.language, l.notes]))).toMatchObject({ pt: 1 });
+    const notes = await (await api("/pt/notes")).json<any[]>();
+    expect(notes.map((n) => n.lemma)).toEqual(["gato"]);
+    const due = await (await api("/pt/due")).json<any>();
+    expect(due.items[0].faces.pt).toBe("o gato");
+    expect((await api("/pt/notes")).status).toBe(200);
   });
 
   it("English: verb parts and French meanings", async () => {

@@ -56,7 +56,7 @@ npx wrangler kv namespace create OAUTH_KV   # -> kv_namespaces[0].id
 
 # 2. Set MCP_RESOURCE in wrangler.jsonc to https://flash-mcp.<your-subdomain>.workers.dev/mcp
 #    (your workers.dev subdomain is shown in the Cloudflare dashboard, Workers & Pages).
-#    This is the base resource; the connectors live under it (/mcp/ja, /mcp/de, /mcp/en).
+#    This is the base resource; the connectors live under it (/mcp/ja, /mcp/de, /mcp/en, /mcp/pt).
 
 # 3. Create the tables and deploy
 npx wrangler d1 migrations apply flash-mcp --remote
@@ -74,13 +74,13 @@ descendants of it.
 
 There is one connector per language, each with its own URL under `MCP_RESOURCE` (`…/mcp`):
 Japanese is `…/mcp/ja`, German is `…/mcp/de`, English (for French speakers: meanings in French) is
-`…/mcp/en`. Each has its own decks, tools and instructions. Bare `/mcp` is not a connector URL
+`…/mcp/en`, Brazilian Portuguese (for French speakers too) is `…/mcp/pt`. Each has its own decks, tools and instructions. Bare `/mcp` is not a connector URL
 (it returns 404). Add one connector per language you study; they share the same login.
 
 1. Go to **Settings → Connectors → Add custom connector**.
 2. Name it `Flashcards (Japanese)` and set the URL to
    `https://flash-mcp.<your-subdomain>.workers.dev/mcp/ja`. Leave the advanced OAuth client ID
-   and secret empty. Repeat with `…/mcp/de` for German or `…/mcp/en` for English.
+   and secret empty. Repeat with `…/mcp/de` for German, `…/mcp/en` for English or `…/mcp/pt` for Portuguese.
 3. Click **Connect**. Our login page opens. Sign in with the email and password from step 4.
 4. In a chat, enable the connector and try _"quiz me on my due Japanese cards"_ or
    _"add 犬 いぬ dog to my Japanese deck"_.

@@ -179,3 +179,43 @@ export const EN_SCHEMA: LanguageSchema = {
   sessionLanguage: "en",
   reviewParts: true,
 };
+
+const ptFaces = (n: { type: string } & Record<string, unknown>) =>
+  n.type === "word" ? { lemma: n.lemma, article: n.article ?? null, meaning: n.meaning } : { front: n.front };
+
+/** Brazilian Portuguese (French glosses): pt_* tables (migrations/0018_portuguese.sql), sessions shared with language 'pt'. */
+export const PT_SCHEMA: LanguageSchema = {
+  language: "pt",
+  tables: {
+    decks: "pt_decks",
+    notes: "pt_notes",
+    noteTags: "pt_note_tags",
+    cards: "pt_cards",
+    reviewLog: "pt_review_log",
+    pendingAnswers: "pt_pending_answers",
+    studySessions: "study_sessions",
+  },
+  notes: {
+    faceColumns: [
+      "lemma",
+      "lemma_fold",
+      "lemma_phon",
+      "form_key",
+      "article",
+      "plural",
+      "pos",
+      "verb_forms",
+      "meaning",
+      "front",
+      "back",
+    ],
+    summaryColumns: ["lemma", "article", "meaning", "front"],
+    summaryFaces: ptFaces,
+    uniqueReason: (msg) =>
+      msg.includes("form_key") || msg.includes("pt_notes_word_form")
+        ? "Another Portuguese word with the same article and spelling already exists"
+        : null,
+  },
+  sessionLanguage: "pt",
+  reviewParts: true,
+};
