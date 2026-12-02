@@ -768,5 +768,27 @@ describe("unclosed sessions", () => {
     expect(await count(`SELECT COUNT(*) AS n FROM review_log WHERE session_id = ?`, a.session_id)).toBe(2);
     const s2 = await store.sessionStart({ include_due: false });
     expect(s2.recent_lessons[0]).toMatchObject({ session_id: a.session_id, ended_by: "session_end" });
+    // The append kept the lesson's own end (lesson_history shows lesson length).
+    const row = await env.DB.prepare(`SELECT started_at, ended_at, appended_at FROM study_sessions WHERE id = ?`)
+      .bind(a.session_id)
+      .first<{ started_at: number; ended_at: number; appended_at: number }>();
+    expect(row!.ended_at).toBe(row!.started_at);
+    expect(row!.appended_at).toBe(row!.started_at + HOUR);
+  });
+
+  it("an empty session doesn't move the next session_start's since", async () => {
+    const [w] = await store.addWords("JP", [{ kanji: "犬", kana: "いぬ", meaning: "dog" }]);
+    const card = (await store.getNote(w!.note_id)).cards[0]!.card_id;
+    const t0 = now;
+    const lesson = await store.sessionStart({ include_due: false });
+    now += 10 * 60_000;
+    await store.sessionEnd(lesson.session_id, { reviews: [{ card_id: card, rating: "again" }] });
+    now += HOUR;
+    const look = await store.sessionStart({ include_due: false });
+    await store.sessionEnd(look.session_id, {}); // opened and closed, nothing saved
+    now += HOUR;
+    const next = await store.sessionStart({ include_due: false });
+    expect(next.since).toBe(iso(t0));
+    expect(JSON.stringify(next.decks)).toContain(w!.note_id);
   });
 });

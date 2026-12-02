@@ -20,6 +20,70 @@ Proposed next work, in this order:
 3. Progress summary returned by session_end and by a `lesson_history` tool: per session retention, new/stable/lapsed counts, notes that left or entered the struggling list.
 4. Accept `nudges` inside session_end so a voice lesson can write everything in one atomic call.
 
+## Teacher requests of 2026-12-02 (from the Japanese teacher's request document)
+
+The teacher keeps a request document in its claude.ai project ("flash_MCP: requests for the
+implementing agent"); the owner pastes it here. Done in this round: session bookkeeping (append keeps
+the lesson's `ended_at`, stored `appended_at`; empty sessions don't set `since`), `search_notes
+suspended`, `word_candidates` when `front_contains` / `back_contains` finds no basic note, per-deck
+`new_order`, and one home-screen icon + manifest per language with a due-count badge (issue #5 wording
+fixed too). Left for later, highest priority first:
+
+1. **Teaching state on the server** (Em agreed). Today the lesson state lives in 4–5 prose documents the
+   teacher reads (~60 KB) and rewrites at every lesson; they drift from the cards. Move the state, not
+   the teaching rules, into tables shared by all languages (language column, like study_sessions):
+   - `items`: teachable points that are not one word card: id (teacher-chosen slug), kind (grammar |
+     phrase_em | phrase_teacher | listening | word_check), title, rule (one line), examples (furigana
+     markup), status (new | queue | confirm_once | solid | first_slip | demoted), priority,
+     next_action, note_ids, tags.
+   - `item_results`: one per item per exercise: result (right | right_after_hint | wrong | unprompted |
+     typed | with_screen), hint_step 0–4, by_ear, first_try, note, at, session_id.
+   - Status rules the server proposes (teacher confirms in session_end): production solid = first try
+     at hint step ≤ 1, by ear, no screen, in two sessions, no first-try slip in the latest; listening
+     solid = right in two sessions; Em's phrase solid = unprompted in two sessions; a solid item that
+     slips → first_slip, a second slip in another session → demoted. typed / with_screen never promote.
+   - `plan`: the next-session plan written by session_end (scene, ordered steps {text, item_ids,
+     short_session}, notes); session_start returns it with the top of the queue (status, latest
+     result, next_action) and the red-thread phrases.
+   - `exercises` (optional, replaces the daily log): prompt (ja + en), answer, result, hint step, by ear
+     or screen; searchable so a prompt is never reused.
+   - Word status from existing data: "new" until seen or reviewed in lessons of two different sessions.
+   - `teaching_export`: compact markdown views (queue + plan, solid items + well-known words, word notes
+     by topic tag) so the project documents can be regenerated or dropped.
+   - All written in session_end's atomic batch; a one-off bulk call to create items from the handoff.
+   - Count item_results / plan writes as "not empty" in `emptySessionSql`.
+2. **Shorter results.** `compact` (or a lean default) on: get_pending_grading (card_id, shown face
+   text, expected, accept, trap, answer, answered_at; no ruby / display), rate (card_id, rating,
+   next_due), update_notes (note_id, changed fields, furigana_problems), session_end dry_run nudges (one
+   line each), search_notes (note_id, faces, tags, one line per card: direction, state, due,
+   suspended). session_start: drop hardest_notes already flagged in_struggled_since.
+3. **Small server items.**
+   - session_end dry_run: mark a nudge on a new card "would be skipped" instead of an "after" block.
+   - A pending answer keeps the card's front as the learner saw it (cards edited before grading).
+   - Furigana auto-link: link only when the whole base matches a note's kanji (or a conjugated stem),
+     never a longer word ({私|わたし} was linked to 私たち).
+   - add_basic description: line breaks are allowed in fronts; when grading, ignore line breaks and
+     extra spaces in backs.
+   - Kana + kanji in one answer on meaning>kana (いぬ/犬, either order, / or ／): grade the kana, check
+     the kanji against the note (homophones はし 橋/箸), report kanji_ok. Open question for Em: does a
+     wrong kanji lower good to hard, or is it only shown?
+   - Kana faces: hiragana and katakana count as the same answer (キツネ for きつね = good).
+   - Optional, question for Em: basic-note flag retire_after_good: 2 (suspend after two first-try good /
+     easy, list "retired, write a replacement" in session_start). Manual rotation works today.
+4. **UI.**
+   - Card faces: show `\n` in fronts as line breaks (white-space: pre-line; test cards in deck "Test",
+     tag test-newline); move sentence-card instructions to Japanese on their own line (content, teacher).
+   - After answering: the back and accepted answers (extra.alt_backs) as a list, one per line.
+   - 🔊 text-to-speech (speechSynthesis, lang ja-JP), speaking readings built from furigana markup and
+     kana (never the kanji), Japanese only, spaces kept. Always on the answer side; on the question side
+     only when sound doesn't give the answer away (kana>meaning, Japanese>English; optional "listen
+     only" mode hiding the text). Slow toggle (rate ≈ 0.7); message when no Japanese voice exists.
+   - Review progress (position, count left) in the nav bar instead of its own line above the card.
+   - Still open from 22 Nov: accept IME kanji on kana-only notes, mixed kana / kanji spellings,
+     extra.alt_*, small meaning typos, an "I was right" button; a shared saved filter (tag + directions)
+     for kanji / katakana reading practice.
+5. **Possibly drop**: set_schedule (migration only), ask_mode "grouped" if the UI doesn't need it.
+
 ## Context
 
 Kuliko stores each card as a flat question/answer pair ("Read: 妻 → つま: (my) wife"). That doesn't fit Japanese, where one word has three faces (kanji, kana, meaning) and each face→face link is a separate skill to schedule. The original brief asked for a personal flashcard service on Cloudflare (Workers + McpAgent + D1 + ts-fsrs) that works as a claude.ai custom connector. Scope for this project: **storage, scheduling and recall over MCP**. The review web UI is a later, separate project, so the data model must already support it (show 犬, the user types `いぬ, dog`, and each part gets its own grade).

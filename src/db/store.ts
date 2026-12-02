@@ -72,6 +72,8 @@ import {
   nudgeOutcome,
   basicDirections,
   newBasicDirections,
+  NEW_ORDERS,
+  type NewOrder,
 } from "./core";
 import { JA_SCHEMA } from "./schema";
 import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from "./writes";
@@ -721,10 +723,14 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       basic_directions?: string[] | null;
       description?: string | null;
       apply_to_existing?: boolean;
+      /** Order of new notes in get_due; null = back to the default (card due date, ≈ oldest first). */
+      new_order?: NewOrder | null;
     },
   ) {
     const deck = await this.getDeck(name);
     if (!deck) throw new UserError(`No deck "${name}"`);
+    if (opts.new_order != null && !NEW_ORDERS.includes(opts.new_order))
+      throw new UserError(`new_order must be one of ${NEW_ORDERS.join(", ")}`);
     if (opts.default_directions) this.wordDirections(opts.default_directions);
     const w = this.writes();
     w.pre.push(
@@ -745,6 +751,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
         ),
     );
+    if (opts.new_order !== undefined) w.pre.push(this.deckNewOrderStatement(deck.id, opts.new_order));
     let applied: {
       word_notes: number;
       cards_created: number;
@@ -1445,6 +1452,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     offset?: number;
     /** Only notes linking (furigana markup) to a word that has no note; each lists them in missing_links. */
     missing_links?: boolean;
+    /** true: notes with a suspended card; false: notes with none. */
+    suspended?: boolean;
   }) {
     const where = ["n.user_id = ?"];
     const vals: unknown[] = [this.userId];
@@ -1469,6 +1478,11 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     if (opts.type) {
       where.push(`n.type = ?`);
       vals.push(opts.type);
+    }
+    if (opts.suspended != null) {
+      where.push(
+        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM cards c WHERE c.note_id = n.id AND c.suspended = 1)`,
+      );
     }
     const sql = `SELECT n.*, d.name AS deck_name FROM notes n JOIN decks d ON d.id = n.deck_id
                WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`;
@@ -2402,7 +2416,16 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
             : index.matchBasic({ front: r.front!, deck: r.deck });
       if (p.kind === "contains" && m.status === "not_found") {
         // A fragment can't create a note.
-        problems.push({ index: p.i, status: "unmatched", reason: "no basic note contains this text", input: echo(r) });
+        const words = await this.wordsContaining(r.front_contains ?? r.back_contains ?? "");
+        problems.push({
+          index: p.i,
+          status: "unmatched",
+          reason: words.length
+            ? "no basic note contains this text; word notes do (word_candidates): rate them by kana (+kanji) or card_id"
+            : "no basic note contains this text",
+          input: echo(r),
+          ...(words.length ? { word_candidates: words } : {}),
+        });
         continue;
       }
       if (m.status === "ambiguous") {
@@ -2607,7 +2630,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         nudges: nudged,
       });
     }
-    this.closeSession(w, session, summary, requestHash, now, input);
+    this.closeSession(w, session, summary, requestHash, now, input, appending);
     await this.commit(w);
 
     const base = {

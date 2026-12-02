@@ -264,7 +264,7 @@ describe("English review", () => {
     await expect(de.sessionEnd(se.session_id, {})).rejects.toThrow(/No study session/);
     await expect(en.sessionEnd(sd.session_id, {})).rejects.toThrow(/No study session/);
     now += HOUR;
-    await en.sessionEnd(se.session_id, {});
+    await en.sessionEnd(se.session_id, { lesson_note: "short check" });
     expect((await en.sessionStart({ include_due: false })).since_source).toBe("last_session_start");
     expect((await de.sessionStart({ include_due: false })).since_source).toBe("default_7_days");
   });

@@ -74,6 +74,36 @@ describe("web ui", () => {
     expect((await call("/app", { headers: { "If-None-Match": etag } })).status).toBe(303);
   });
 
+  it("home-screen icon and manifest per language", async () => {
+    // ?lang= picks the head links; each variant has its own ETag.
+    const plain = await call("/app", { headers: { Cookie: cookie } });
+    const ja = await call("/app?lang=ja", { headers: { Cookie: cookie } });
+    expect(await plain.text()).toContain('href="/app/manifest-app.webmanifest"');
+    const jaHtml = await ja.text();
+    expect(jaHtml).toContain('href="/app/manifest-ja.webmanifest"');
+    expect(jaHtml).toContain('rel="apple-touch-icon" href="/app/icon-ja-180.png"');
+    expect(ja.headers.get("ETag")).not.toBe(plain.headers.get("ETag"));
+    // Unknown languages fall back to the neutral icon.
+    expect(await (await call("/app?lang=xx", { headers: { Cookie: cookie } })).text()).toContain("manifest-app");
+    // The login keeps the shortcut's language.
+    expect((await call("/app?lang=de")).headers.get("Location")).toBe("/login?next=%2Fapp%3Flang%3Dde");
+
+    // Public assets (phones fetch them without the cookie).
+    const man = await call("/app/manifest-pt.webmanifest");
+    expect(man.headers.get("Content-Type")).toBe("application/manifest+json");
+    const m = (await man.json()) as any;
+    expect(m.start_url).toBe("/app?lang=pt#/pt/review");
+    expect(m.id).toBe("/app?lang=pt");
+    expect(m.icons.map((i: any) => i.sizes)).toEqual(["192x192", "512x512"]);
+    for (const lang of ["app", "ja", "de", "en", "pt"]) {
+      const png = await call(`/app/icon-${lang}-180.png`);
+      expect(png.headers.get("Content-Type")).toBe("image/png");
+      expect([...new Uint8Array(await png.arrayBuffer()).slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]); // "PNG"
+    }
+    expect((await call("/app/icon-ja-64.png")).status).toBe(404);
+    expect((await call("/app/manifest-xx.webmanifest")).status).toBe(404);
+  });
+
   it("review flow: due → check → rate", async () => {
     const due = (await (await api("/ja/due")).json()) as any;
     const prompt = due.items[0].prompts[0];

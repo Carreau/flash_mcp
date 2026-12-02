@@ -1,6 +1,7 @@
 import appHtml from "../ui/app.html";
 import { checkLogin, formString } from "../auth/login";
 import { handleApi } from "./api";
+import { ICON_COLORS, ICON_PNGS, ICON_SIZES } from "./icons.generated";
 import { createSession, destroySession, sessionUser } from "./session";
 
 // Browser routes: /login, /logout, /app (single-page UI), /api/* (JSON).
@@ -21,22 +22,89 @@ const html = (body: string, status = 200, extra: Record<string, string> = {}) =>
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...extra },
   });
 
-// The app page: revalidated on every load (no-cache) but answered with 304 when unchanged, so a
-// reload costs one small round trip instead of ~37 KB. The ETag is a hash of the HTML, computed
-// once per isolate.
-let appEtag: Promise<string> | undefined;
-const etagOfApp = () =>
-  (appEtag ??= crypto.subtle
-    .digest("SHA-256", new TextEncoder().encode(appHtml))
-    .then((b) => `"${[...new Uint8Array(b, 0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("")}"`));
+// Home-screen icons and web app manifests, one per language (scripts/make-icons.ts). Public:
+// phones may fetch them without the session cookie.
+const ICON_NAMES = Object.keys(ICON_PNGS);
+const ICON_LABELS: Record<string, string> = {
+  app: "flash",
+  ja: "flash 日本語",
+  de: "flash Deutsch",
+  en: "flash English",
+  pt: "flash Português",
+};
+const iconName = (lang: string | null) => (lang && lang !== "app" && ICON_NAMES.includes(lang) ? lang : "app");
+const iconUrl = (name: string, px: number) => `/app/icon-${name}-${px}.png`;
 
-async function serveApp(request: Request) {
-  const etag = await etagOfApp();
+function manifest(name: string) {
+  const lang = name === "app" ? null : name;
+  const start = lang ? `/app?lang=${lang}#/${lang}/review` : "/app";
+  return JSON.stringify({
+    id: lang ? `/app?lang=${lang}` : "/app",
+    name: ICON_LABELS[name] ?? "flash",
+    short_name: ICON_LABELS[name]?.replace(/^flash /, "") ?? "flash",
+    start_url: start,
+    scope: "/",
+    display: "standalone",
+    background_color: ICON_COLORS[name],
+    theme_color: ICON_COLORS[name],
+    icons: ICON_SIZES.filter((px) => px !== 180).map((px) => ({
+      src: iconUrl(name, px),
+      sizes: `${px}x${px}`,
+      type: "image/png",
+      purpose: "any maskable",
+    })),
+  });
+}
+
+/** The <head> links for one language's icon and manifest (also switched by the page on language change). */
+const headLinks = (name: string) =>
+  `<link rel="manifest" href="/app/manifest-${name}.webmanifest">` +
+  `<link rel="apple-touch-icon" href="${iconUrl(name, 180)}">` +
+  `<link rel="icon" type="image/png" href="${iconUrl(name, 192)}">` +
+  `<meta name="apple-mobile-web-app-title" content="${escape(ICON_LABELS[name]?.replace(/^flash /, "") ?? "flash")}">`;
+
+/** /app/icon-<name>-<px>.png and /app/manifest-<name>.webmanifest, or null. */
+function serveIconAsset(path: string): Response | null {
+  const cache = { "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" };
+  const icon = /^\/app\/icon-([a-z]+)-(\d+)\.png$/.exec(path);
+  const png = icon && ICON_PNGS[icon[1]!]?.[Number(icon[2])];
+  if (png)
+    return new Response(
+      Uint8Array.from(atob(png), (c) => c.charCodeAt(0)),
+      {
+        headers: { "Content-Type": "image/png", ...cache },
+      },
+    );
+  const man = /^\/app\/manifest-([a-z]+)\.webmanifest$/.exec(path);
+  if (man && ICON_PNGS[man[1]!])
+    return new Response(manifest(man[1]!), { headers: { "Content-Type": "application/manifest+json", ...cache } });
+  return null;
+}
+
+// The app page: revalidated on every load (no-cache) but answered with 304 when unchanged, so a
+// reload costs one small round trip instead of ~37 KB. One variant per icon name (?lang= picks the
+// home-screen icon and manifest); its ETag is a hash of the HTML, computed once per isolate.
+const appPages = new Map<string, Promise<{ body: string; etag: string }>>();
+function appPage(name: string) {
+  let p = appPages.get(name);
+  if (!p) {
+    const body = appHtml.replace("<!--home-screen-->", headLinks(name));
+    p = crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)).then((b) => ({
+      body,
+      etag: `"${[...new Uint8Array(b, 0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("")}"`,
+    }));
+    appPages.set(name, p);
+  }
+  return p;
+}
+
+async function serveApp(request: Request, lang: string | null) {
+  const { body, etag } = await appPage(iconName(lang));
   const extra = { "Cache-Control": "private, no-cache", ETag: etag };
   const inm = request.headers.get("If-None-Match");
   if (inm && inm.split(",").some((t) => t.trim().replace(/^W\//, "") === etag || t.trim() === "*"))
     return new Response(null, { status: 304, headers: { ...SECURITY_HEADERS, ...extra } });
-  return html(appHtml, 200, extra);
+  return html(body, 200, extra);
 }
 
 /** Only same-site paths, never "//host" or a scheme. */
@@ -103,9 +171,20 @@ export async function handleWeb(request: Request, env: Env): Promise<Response | 
     return redirect("/login", { "Set-Cookie": await destroySession(env, request) });
   }
 
+  if (path.startsWith("/app/") && request.method === "GET") {
+    const asset = serveIconAsset(path);
+    if (asset) return asset;
+  }
+
   if (path === "/app" || path.startsWith("/api/")) {
     const user = await sessionUser(env, request);
-    if (path === "/app") return user ? serveApp(request) : redirect(`/login?next=${encodeURIComponent("/app")}`);
+    if (path === "/app") {
+      const lang = url.searchParams.get("lang");
+      if (user) return serveApp(request, lang);
+      // Keep ?lang= through the login, so a home-screen shortcut comes back to its language.
+      const back = lang && ICON_PNGS[lang] && lang !== "app" ? `/app?lang=${lang}` : "/app";
+      return redirect(`/login?next=${encodeURIComponent(back)}`);
+    }
     if (!user)
       return new Response(JSON.stringify({ error: "unauthenticated" }), {
         status: 401,

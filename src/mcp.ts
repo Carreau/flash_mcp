@@ -697,6 +697,12 @@ function registerTools(server: McpServer, store: Store): void {
           .describe("Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only"),
         description: text().nullish(),
         apply_to_existing: z.boolean().optional(),
+        new_order: z
+          .enum(["oldest", "newest", "random"])
+          .nullish()
+          .describe(
+            "Order of the deck's new notes in get_due and the UI (after due reviews, within the daily new budget): oldest / newest note first, or random (a fixed shuffle). null: back to the default (by card creation, oldest first)",
+          ),
       }),
       annotations: rw,
     },
@@ -811,6 +817,10 @@ function registerTools(server: McpServer, store: Store): void {
         deck: short().optional(),
         tag: z.string().optional(),
         type: z.enum(["word", "basic"]).optional(),
+        suspended: z
+          .boolean()
+          .optional()
+          .describe("true: only notes with a suspended (retired) card; false: only notes with none suspended"),
         missing_links: z
           .boolean()
           .optional()

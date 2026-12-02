@@ -389,3 +389,70 @@ describe("early reviews", () => {
     expect(dres.reviews[0]).toMatchObject({ early: true, interval_days: null });
   });
 });
+
+// Teacher requests of 2026-12-01: search filters, session bookkeeping.
+describe("teacher requests 2026-12-01", () => {
+  it("front_contains with no basic note suggests word notes that contain the text", async () => {
+    await ja.addWords("Japanese", [
+      { kanji: "まだ 思い出せません", kana: "まだ おもいだせません", meaning: "I still can't recall" },
+    ]);
+    const s = await ja.sessionStart({ include_due: false });
+    const res = await ja.sessionEnd(s.session_id, {
+      reviews: [{ front_contains: "still can't recall", rating: "good" }],
+    });
+    expect(res.problems[0]).toMatchObject({
+      status: "unmatched",
+      word_candidates: [{ kana: "まだ おもいだせません", meaning: "I still can't recall" }],
+    });
+    // German too.
+    await de.addWords("Deutsch", [{ lemma: "Hund", article: "der", meaning: "dog" }]);
+    const sd = await de.sessionStart({ include_due: false });
+    const dres = await de.sessionEnd(sd.session_id, { reviews: [{ front_contains: "dog", rating: "good" }] });
+    expect(dres.problems[0]).toMatchObject({ status: "unmatched", word_candidates: [{ lemma: "Hund" }] });
+  });
+
+  it("search_notes filters suspended notes", async () => {
+    const [a, b] = await ja.addWords("Japanese", [
+      { kanji: "犬", kana: "いぬ", meaning: "dog" },
+      { kanji: "猫", kana: "ねこ", meaning: "cat" },
+    ]);
+    await ja.setDirections(a!.note_id, [], ["kanji>kana"]);
+    const ids = async (suspended?: boolean) =>
+      (await ja.searchNotes({ suspended })).map((n: { note_id: string }) => n.note_id).sort();
+    expect(await ids(true)).toEqual([a!.note_id]);
+    expect(await ids(false)).toEqual([b!.note_id]);
+    expect((await ids()).length).toBe(2);
+    await de.addWords("Deutsch", [{ lemma: "Hund", article: "der", meaning: "dog" }]);
+    expect(await de.searchNotes({ suspended: true })).toEqual([]);
+  });
+});
+
+describe("new_order per deck", () => {
+  it("orders new notes oldest, newest or shuffled; listed by list_decks", async () => {
+    for (const [kanji, kana] of [
+      ["一", "いち"],
+      ["二", "に"],
+      ["三", "さん"],
+    ] as const) {
+      await ja.addWords("Japanese", [{ kanji, kana, meaning: kana }]);
+      now += HOUR;
+    }
+    const order = async () => (await ja.getDue({ deck: "Japanese", new_limit: 10 })).items.map((i) => i.faces.kana);
+    expect(await order()).toEqual(["いち", "に", "さん"]);
+    await ja.updateDeck("Japanese", { new_order: "newest" });
+    expect(await order()).toEqual(["さん", "に", "いち"]);
+    expect((await ja.listDecks())[0]).toMatchObject({ new_order: "newest" });
+    await ja.updateDeck("Japanese", { new_order: "random" });
+    expect((await order()).sort()).toEqual(["いち", "さん", "に"]);
+    await ja.updateDeck("Japanese", { new_order: null });
+    expect(await order()).toEqual(["いち", "に", "さん"]);
+    expect((await ja.listDecks())[0]).not.toHaveProperty("new_order");
+    await expect(ja.updateDeck("Japanese", { new_order: "sideways" as never })).rejects.toThrow(/new_order/);
+    // German decks too.
+    await de.addWords("Deutsch", [{ lemma: "Hund", article: "der", meaning: "dog" }]);
+    now += HOUR;
+    await de.addWords("Deutsch", [{ lemma: "Katze", article: "die", meaning: "cat" }]);
+    await de.updateDeck("Deutsch", { new_order: "newest" });
+    expect(JSON.stringify((await de.getDue({ deck: "Deutsch" })).items[0]!.faces)).toContain("Katze");
+  });
+});

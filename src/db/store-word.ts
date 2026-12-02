@@ -37,6 +37,8 @@ import {
   nudgeOutcome,
   basicDirections,
   newBasicDirections,
+  NEW_ORDERS,
+  type NewOrder,
 } from "./core";
 import { unwrapParens } from "../model/parens";
 import type { LanguageSchema } from "./schema";
@@ -549,10 +551,14 @@ export class WordStore<
       basic_directions?: string[] | null;
       description?: string | null;
       apply_to_existing?: boolean;
+      /** Order of new notes in get_due; null = back to the default (card due date, ≈ oldest first). */
+      new_order?: NewOrder | null;
     },
   ) {
     const deck = await this.getDeck(name);
     if (!deck) throw new UserError(`No deck "${name}"`);
+    if (opts.new_order != null && !NEW_ORDERS.includes(opts.new_order))
+      throw new UserError(`new_order must be one of ${NEW_ORDERS.join(", ")}`);
     if (opts.default_directions) this.wordDirections(opts.default_directions);
     const w = this.writes();
     w.pre.push(
@@ -573,6 +579,7 @@ export class WordStore<
           opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
         ),
     );
+    if (opts.new_order !== undefined) w.pre.push(this.deckNewOrderStatement(deck.id, opts.new_order));
     let applied: {
       word_notes: number;
       cards_created: number;
@@ -1328,6 +1335,8 @@ export class WordStore<
     type?: NoteType;
     limit?: number;
     offset?: number;
+    /** true: notes with a suspended card; false: notes with none. */
+    suspended?: boolean;
   }) {
     const where = ["n.user_id = ?"];
     const vals: unknown[] = [this.userId];
@@ -1347,6 +1356,11 @@ export class WordStore<
     if (opts.type) {
       where.push(`n.type = ?`);
       vals.push(opts.type);
+    }
+    if (opts.suspended != null) {
+      where.push(
+        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM ${this.t.cards} c WHERE c.note_id = n.id AND c.suspended = 1)`,
+      );
     }
     vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
     const { results } = await this.db
@@ -2119,16 +2133,21 @@ export class WordStore<
       } else if (p.kind === "contains") {
         const m = matchContains(basicPool, r);
         if (m.status !== "found") {
-          // A fragment can't create a note.
+          // A fragment can't create a note; word notes that contain it are suggested.
+          const words =
+            m.status === "ambiguous" ? [] : await this.wordsContaining(r.front_contains ?? r.back_contains ?? "");
           problems.push({
             index: p.i,
             status: m.status === "ambiguous" ? "ambiguous" : "unmatched",
             reason:
               m.status === "ambiguous"
                 ? "several basic notes contain this text; retry with a longer fragment, deck or card_id"
-                : "no basic note contains this text",
+                : words.length
+                  ? "no basic note contains this text; word notes do (word_candidates): rate them by word or card_id"
+                  : "no basic note contains this text",
             input: echo(r),
             ...(m.candidates.length ? { candidates: m.candidates.map((n) => this.brief(n)) } : {}),
+            ...(words.length ? { word_candidates: words } : {}),
           });
           continue;
         }
@@ -2342,7 +2361,7 @@ export class WordStore<
         nudges: nudged,
       });
     }
-    this.closeSession(w, session, summary, requestHash, now, input);
+    this.closeSession(w, session, summary, requestHash, now, input, appending);
     await this.commit(w);
 
     const base = {

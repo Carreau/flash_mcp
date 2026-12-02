@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
 <title>flash</title>
+<!--home-screen-->
 <style>
 :root {
   --bg: #f6f5f2; --fg: #1d1d1f; --muted: #66666d; --card: #ffffff; --line: #e2e0da; --soft: #efede8;
@@ -746,6 +747,7 @@ function enterLang(l) {
   if (!languages.length) loadLanguages().then(() => syncNav(true, curTab())).catch(() => {});
   LANG = l;
   document.documentElement.dataset.lang = l;
+  homeScreenLinks(l);
   R.loaded = false; R.fc = null; R.fcKey = null; R.seen.clear(); R.screen = "home";
   tagsCache = null; C = freshC();
   decksLang = l;
@@ -753,6 +755,32 @@ function enterLang(l) {
   decksP = loadTopBar().then(() => {
     if (LANG === l && curDeck() !== deck && curTab() === "review") { R.loaded = false; route(); }
   });
+}
+
+/**
+ * Point the manifest and home-screen icon at this language (the server serves each language's icon
+ * and manifest, see src/web/routes.ts), so "Add to Home Screen" makes a shortcut for the language on
+ * screen. iOS saves the current URL: put ?lang= in it so a shortcut keeps its language through a login.
+ */
+function homeScreenLinks(l) {
+  const set = (sel, attr, v) => { const e = document.head.querySelector(sel); if (e) e.setAttribute(attr, v); };
+  set('link[rel="manifest"]', "href", `/app/manifest-${l}.webmanifest`);
+  set('link[rel="apple-touch-icon"]', "href", `/app/icon-${l}-180.png`);
+  set('link[rel="icon"]', "href", `/app/icon-${l}-192.png`);
+  set('meta[name="apple-mobile-web-app-title"]', "content", LANGS[l].name);
+  const u = new URL(location.href);
+  if (u.searchParams.get("lang") !== l) { u.searchParams.set("lang", l); history.replaceState(null, "", u); }
+}
+
+/**
+ * Due count on the home-screen icon (Badging API: installed web apps on Android, and on iOS 16.4+
+ * once notifications are allowed). Updated whenever the review counts load; it can't change while
+ * the app is closed.
+ */
+function updateBadge() {
+  if (!("setAppBadge" in navigator) || R.practice) return;
+  const n = totalDue();
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 
 async function loadLanguages() {
@@ -1073,8 +1101,16 @@ const SIZES = [10, 20, 50];
 const pickedSize = () => store.get("sessionSize", "20"); // "10" | "20" | "50" | "all"
 const totalDue = () => (R.counts?.due_review_cards ?? 0) + (R.counts?.new_cards_available ?? 0);
 const newCounts = () => ({ again: 0, hard: 0, good: 0, easy: 0, later: 0, skipped: 0 });
-/** " · 3 of 8 new today" from get_due's new_today (the daily new-note budget). */
-const newTodayText = (c) => c.new_today ? ` · ${c.new_today.introduced} of ${c.new_today.budget} new today` : "";
+/**
+ * " · 3 new started today (limit 8)" from get_due's new_today (this language's daily new-note
+ * budget). Left out when this language has nothing new, where "0 of 8" read as a count of cards
+ * waiting (issue #5).
+ */
+const newTodayText = (c) => {
+  const t = c.new_today;
+  if (!t || (!t.introduced && !c.new_cards_available)) return "";
+  return ` · ${t.introduced} new started today (limit ${t.budget})`;
+};
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 // R.screen: "home" (pick a size) | "run" (reviewing) | "summary". R.target = cards in this session.
 R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = null; R.fcSel = 0;
@@ -1113,6 +1149,7 @@ async function fetchDue(n, refill = false) {
     R.counts = d || {};
     R.pending = R.dueCounts ? d.pending : pend ? pend.pending : 0;
     R.unseen = typeof d?.unseen === "number" ? d.unseen : fb ? fb.unseen : 0;
+    updateBadge();
   }
   return items.slice(0, lim);
 }
@@ -1673,6 +1710,17 @@ async function viewSettings(tok) {
     inLang ? group("Teacher",
       h("a", { class: "set-row", href: href("feedback") }, h("span", { class: "lbl" }, "Feedback & answers to grade",
         h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))) : null,
+    inLang && "setAppBadge" in navigator ? group("Home screen",
+      h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Due count on the app icon",
+        h("small", null, "Add this page to your home screen (Share › Add to Home Screen) for a " + L().label +
+          " shortcut. Its icon shows the cards due, updated when you open it. iOS needs notifications allowed for the count.")),
+        "Notification" in window && Notification.permission === "default"
+          ? h("button", { type: "button", onclick: async (e) => {
+              try { await Notification.requestPermission(); } catch {}
+              e.target.replaceWith(h("span", { class: "muted small" }, Notification.permission === "granted" ? "On" : "Not allowed"));
+              updateBadge();
+            } }, "Allow")
+          : h("span", { class: "muted small" }, "Notification" in window && Notification.permission === "denied" ? "Not allowed" : "On"))) : null,
     group("Languages",
       h("a", { class: "set-row", href: "#/" }, h("span", { class: "lbl" }, "All languages",
         h("small", null, "Switch between the languages you study")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))),
@@ -2342,6 +2390,10 @@ async function viewStats(tok) {
 if (store.get("deck") && !store.get("deck.ja")) { store.set("deck.ja", store.get("deck")); store.set("deck", ""); }
 store.set("lang", "");
 api("/api/me").then((m) => { me = m; obLoad(); }).catch(() => {});
+{
+  const l = new URLSearchParams(location.search).get("lang");
+  if (LANGS[l] && !LANGS[hashParts()[0]]) history.replaceState(null, "", `#/${l}/review`);
+}
 route();
 </script>
 </body>

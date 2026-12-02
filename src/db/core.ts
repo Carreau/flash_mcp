@@ -77,6 +77,10 @@ export interface NewToday {
   reserve: number;
 }
 
+/** Order of a deck's new notes in get_due (decks.new_order); unset = by card due date (≈ oldest). */
+export const NEW_ORDERS = ["oldest", "newest", "random"] as const;
+export type NewOrder = (typeof NEW_ORDERS)[number];
+
 /** A row of the cards table. D: this language's direction names. */
 export interface CoreCardRow<D extends string = string> extends SchedState {
   id: string;
@@ -337,6 +341,8 @@ export interface SessionRow {
   closed_by: string | null;
   summary: string | null;
   end_request_hash: string | null;
+  /** Time of the last session_end append (ended_at stays the lesson's own end). */
+  appended_at?: number | null;
 }
 
 /** Filters shared by every language's get_due. */
@@ -745,7 +751,7 @@ export class StoreCore<
     const t = this.t;
     const { results } = await this.db
       .prepare(
-        `SELECT d.id, d.name, d.description, d.default_directions, d.basic_directions,
+        `SELECT d.id, d.name, d.description, d.default_directions, d.basic_directions, d.new_order,
            (SELECT COUNT(*) FROM ${t.notes} n WHERE n.deck_id = d.id) AS notes,
            (SELECT COUNT(*) FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
               WHERE n.deck_id = d.id AND c.suspended = 0) AS cards,
@@ -764,15 +770,24 @@ export class StoreCore<
         description: string | null;
         default_directions: string | null;
         basic_directions: string | null;
+        new_order: string | null;
       }>();
-    return results.map(({ basic_directions, ...d }) => {
+    return results.map(({ basic_directions, new_order, ...d }) => {
       const basic = parseJson<BasicDirection[] | null>(basic_directions, null);
       return {
         ...d,
         default_directions: parseJson<D[] | null>(d.default_directions, null),
         ...(basic ? { basic_directions: basic } : {}),
+        ...(new_order ? { new_order } : {}),
       };
     });
+  }
+
+  /** update_deck's new_order: the statement setting it (null = back to the default order). */
+  protected deckNewOrderStatement(deckId: string, order: NewOrder | null) {
+    return this.db
+      .prepare(`UPDATE ${this.t.decks} SET new_order = ? WHERE id = ? AND user_id = ?`)
+      .bind(order, deckId, this.userId);
   }
 
   protected async getDeck(name: string): Promise<DeckInfo<D> | null> {
@@ -1982,8 +1997,10 @@ export class StoreCore<
    * rows and rows held back by the sibling gap. A card is held back if a sibling was reviewed
    * within the gap *and after this card's own last review*: siblings rated together with it
    * (same prompt) don't block its short-term relearning steps.
-   * Order: overdue reviews (most overdue first), new cards in creation order, then
-   * (practice ahead only) not-yet-due cards by due date.
+   * Order: overdue reviews (most overdue first), then new cards in the deck's new_order (default:
+   * by the card's due date, which for a new card is its creation time, so oldest first; 'oldest' /
+   * 'newest' by note creation; 'random' a fixed shuffle by note id), then (practice ahead only)
+   * not-yet-due cards by due date.
    */
   protected dueRowsQuery<F extends object = Record<string, string | null>>(
     opts: DueQuery<D>,
@@ -2028,7 +2045,10 @@ export class StoreCore<
                 ${noteCols}, c.last_review AS held_after
          FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
          WHERE ${where.join(" AND ")}
-         ORDER BY (c.state != 0 AND c.due > ?), (c.state = 0), c.due, n.created_at, c.direction
+         ORDER BY (c.state != 0 AND c.due > ?), (c.state = 0),
+           CASE WHEN c.state = 0 AND d.new_order = 'random' THEN n.id END,
+           CASE WHEN c.state != 0 OR d.new_order IS NULL THEN c.due WHEN d.new_order = 'newest' THEN -n.created_at ELSE n.created_at END,
+           c.due, n.created_at, c.direction
          LIMIT 2000`,
         )
         .bind(...vals, now),
@@ -2466,14 +2486,17 @@ export class StoreCore<
       if (Number.isNaN(since)) throw new UserError(`Bad since: ${opts.since}`);
       sinceSource = "given";
     } else {
-      // From the START of the last closed session, so that lesson's own reviews are included
-      // (voice reviews are timed inside the session, before its end).
+      // From the START of the last closed session that saved something, so that lesson's own
+      // reviews are included (voice reviews are timed inside the session, before its end). An
+      // empty session (opened and closed to look around) doesn't move it.
+      const langL = this.sessLang("s.");
       const last = await this.db
         .prepare(
-          `SELECT started_at AS t FROM ${t.studySessions} WHERE user_id = ? AND ended_at IS NOT NULL${lang.sql}
-           ORDER BY ended_at DESC, started_at ASC LIMIT 1`,
+          `SELECT s.started_at AS t FROM ${t.studySessions} s WHERE s.user_id = ? AND s.ended_at IS NOT NULL${langL.sql}
+             AND NOT ${this.emptySessionSql("s")}
+           ORDER BY s.ended_at DESC, s.started_at ASC LIMIT 1`,
         )
-        .bind(this.userId, ...lang.vals)
+        .bind(this.userId, ...langL.vals)
         .first<{ t: number | null }>();
       since = last?.t ?? now - 7 * DAY;
       sinceSource = last?.t != null ? "last_session_start" : "default_7_days";
@@ -2734,15 +2757,44 @@ export class StoreCore<
    * are left out and counted in empty_sessions_skipped, over the time the kept lessons cover
    * (all time when every lesson is shown). `keep` filters the lessons further (session_start).
    */
+  /**
+   * Word notes whose faces (meaning, word, kana / kanji) contain `fragment`, case-insensitive, up to
+   * `limit`: suggestions when front_contains / back_contains finds no basic note (a lesson phrase
+   * may be stored as a word note, e.g. まだ 思い出せません).
+   */
+  protected async wordsContaining(fragment: string, limit = 3) {
+    const cols = this.schema.notes.summaryColumns.filter((c) => c !== "front");
+    if (!fragment.trim() || !cols.length) return [];
+    const { results } = await this.db
+      .prepare(
+        `SELECT * FROM ${this.t.notes} WHERE user_id = ? AND type = 'word'
+           AND (${cols.map((c) => `instr(lower(COALESCE(${c}, '')), lower(?2)) > 0`).join(" OR ")})
+         ORDER BY created_at DESC LIMIT ?3`,
+      )
+      .bind(this.userId, fragment.trim(), limit)
+      .all<{ id: string; type: string } & Record<string, unknown>>();
+    return results.map((n) => ({ note_id: n.id, ...this.schema.notes.summaryFaces(n) }));
+  }
+
+  /**
+   * SQL condition: session `s` (an alias of study_sessions) saved nothing: no review, seen mark,
+   * lesson_note or next_steps. Such sessions don't count as lessons (lesson_history) and don't set
+   * session_start's since.
+   */
+  protected emptySessionSql(s: string) {
+    const t = this.t;
+    return `(NOT EXISTS (SELECT 1 FROM ${t.reviewLog} r WHERE r.session_id = ${s}.id AND r.user_id = ${s}.user_id)
+      AND ${s}.lesson_note IS NULL AND ${s}.next_steps IS NULL
+      AND NOT EXISTS (SELECT 1 FROM note_seen ns WHERE ns.session_id = ${s}.id AND ns.user_id = ${s}.user_id AND ns.language = '${this.schema.language}'))`;
+  }
+
   protected async recentLessons(
     limit: number,
     keep: (l: { ended_at: string | null }, i: number) => boolean = () => true,
   ) {
     const t = this.t;
     const lang = this.sessLang("s.");
-    const empty = `(NOT EXISTS (SELECT 1 FROM ${t.reviewLog} r WHERE r.session_id = s.id AND r.user_id = s.user_id)
-      AND s.lesson_note IS NULL AND s.next_steps IS NULL
-      AND NOT EXISTS (SELECT 1 FROM note_seen ns WHERE ns.session_id = s.id AND ns.user_id = s.user_id AND ns.language = '${this.schema.language}'))`;
+    const empty = this.emptySessionSql("s");
     const { results } = await this.db
       .prepare(
         `SELECT s.id, s.kind, s.started_at, s.ended_at, s.closed_by, s.lesson_note, s.next_steps,
@@ -3171,6 +3223,7 @@ export class StoreCore<
     requestHash: string,
     now: number,
     lesson: LessonInput = {},
+    appending = false,
   ) {
     const t = this.t;
     const note = lessonText(lesson.lesson_note, "lesson_note");
@@ -3179,12 +3232,15 @@ export class StoreCore<
     w.first.push(
       this.db
         .prepare(
+          // An append keeps the lesson's own end (lesson_history shows lesson length) and records
+          // its time in appended_at; the request-hash guard keeps two concurrent appends apart.
           `UPDATE ${t.studySessions} SET ended_at = ?1, summary = ?2, closed_by = 'session_end', end_request_hash = ?3,
-             lesson_note = COALESCE(?8, lesson_note), next_steps = COALESCE(?9, next_steps)
-           WHERE id = ?4 AND user_id = ?5 AND COALESCE(ended_at, -1) = ?6 AND COALESCE(closed_by, '') = ?7`,
+             lesson_note = COALESCE(?8, lesson_note), next_steps = COALESCE(?9, next_steps), appended_at = ?11
+           WHERE id = ?4 AND user_id = ?5 AND COALESCE(ended_at, -1) = ?6 AND COALESCE(closed_by, '') = ?7
+             AND COALESCE(end_request_hash, '') = ?10`,
         )
         .bind(
-          now,
+          appending && session.ended_at != null ? session.ended_at : now,
           JSON.stringify(summary),
           requestHash,
           session.id,
@@ -3193,6 +3249,8 @@ export class StoreCore<
           session.closed_by ?? "",
           note,
           next,
+          session.end_request_hash ?? "",
+          appending ? now : (session.appended_at ?? null),
         ),
       this.db
         .prepare(

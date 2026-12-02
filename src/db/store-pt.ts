@@ -244,7 +244,7 @@ const PORTUGUESE: WordLang<PtDirection> = {
   },
   splitQuery(q, qualifier) {
     const parsed = /^(o|a|os|as|um|uma|uns|umas)\s+(.+)$/i.exec(q.trim());
-    let article: PtArticle | null = null;
+    let article: PtArticle | null;
     try {
       article = normArticle(qualifier) ?? (parsed ? definiteArticle(parsed[1]!) : null);
     } catch {
