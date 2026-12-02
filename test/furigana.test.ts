@@ -12,24 +12,20 @@ import {
   rubySpans,
 } from "../src/model/furigana";
 import { checkAnswer } from "../src/model/grading";
+import { makeUser, testClock } from "./helpers";
 
 // Furigana word links ({行|い|行く}) and the one-answer display of sentence cards.
 
-let now = Date.parse("2026-11-20T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-20T09:00:00Z");
 
-async function makeUser() {
-  const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(id, `${id}@example.com`)
-    .run();
-  return new Store(env.DB, id, clock);
+async function makeStore() {
+  return new Store(env.DB, await makeUser(), time.clock);
 }
 
 let store: Store;
 beforeEach(async () => {
-  now = Date.parse("2026-11-20T09:00:00Z");
-  store = await makeUser();
+  time.reset();
+  store = await makeStore();
 });
 
 type Problem = { field: string; text: string; status: string; candidates?: { kanji: string | null }[] };

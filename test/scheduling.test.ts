@@ -2,24 +2,19 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
+import { DAY, HOUR, makeUser, testClock } from "./helpers";
 
 // Scheduling requests of 2026-11-29 (issue #3): a daily new-note budget with a floor under a
 // review backlog, new notes interleaved in every batch, and Easy pushing a note's siblings.
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-let now = Date.parse("2026-11-20T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-20T09:00:00Z");
 
 let ja: Store;
 let userId: string;
 beforeEach(async () => {
-  now = Date.parse("2026-11-20T09:00:00Z");
-  userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
-  ja = new Store(env.DB, userId, clock);
+  time.reset();
+  userId = await makeUser();
+  ja = new Store(env.DB, userId, time.clock);
 });
 
 async function cards(store: Store, noteId: string) {
@@ -43,9 +38,9 @@ async function backlog(n: number) {
     ids.map((card_id) => ({
       card_id,
       schedule: {
-        due: new Date(now - DAY).toISOString(),
+        due: new Date(time.now - DAY).toISOString(),
         stability: 5,
-        last_review: new Date(now - 6 * DAY).toISOString(),
+        last_review: new Date(time.now - 6 * DAY).toISOString(),
       },
     })),
   );
@@ -58,7 +53,7 @@ describe("daily new-note budget", () => {
     const [a] = await ja.addWords("JP", kanaWords("か", 5));
     const tokyo = "Asia/Tokyo";
     // 23:30 in Tokyo on Nov 20.
-    now = Date.parse("2026-11-20T14:30:00Z");
+    time.now = Date.parse("2026-11-20T14:30:00Z");
     const first = await ja.getDue({ tz: tokyo });
     expect(first.new_today).toEqual({ introduced: 0, budget: 3, remaining: 3 });
     expect(first.items.filter((i) => i.is_new)).toHaveLength(3);
@@ -69,7 +64,7 @@ describe("daily new-note budget", () => {
     await ja.rate([{ card_id: c["meaning>kana"]!.card_id, rating: "good" }]);
     expect((await ja.getDue({ tz: tokyo })).new_today.introduced).toBe(1);
     // 00:30 in Tokyo on Nov 21: a new day there, still Nov 20 in Paris.
-    now = Date.parse("2026-11-20T15:30:00Z");
+    time.now = Date.parse("2026-11-20T15:30:00Z");
     expect((await ja.getDue({ tz: tokyo })).new_today).toEqual({ introduced: 0, budget: 3, remaining: 3 });
     expect((await ja.getDue({ tz: "Europe/Paris" })).new_today.introduced).toBe(1);
     // Remaining budget limits the new notes served, new_limit caps it further.
@@ -145,7 +140,7 @@ describe("daily new-note budget", () => {
       new_min: 0,
       furigana_known_days: 7,
     });
-    const de = new StoreDe(env.DB, userId, clock);
+    const de = new StoreDe(env.DB, userId, time.clock);
     expect(await de.getNewCardSettings()).toEqual({ new_per_day: 8, new_min: 3 });
     expect(await de.updateNewCardSettings({ new_per_day: 2, new_min: 2 })).toEqual({ new_per_day: 2, new_min: 2 });
     expect(await ja.getSettings()).toMatchObject({ new_per_day: 5, new_min: 0 });
@@ -174,20 +169,20 @@ describe("Easy pushes siblings forward", () => {
     const after = await cards(ja, id);
     for (const dir of ["kanji>meaning", "kana>meaning", "meaning>kana"]) {
       expect(after[dir]!.state).toBe("review");
-      const days = (Date.parse(after[dir]!.due!) - now) / DAY;
+      const days = (Date.parse(after[dir]!.due!) - time.now) / DAY;
       expect(days).toBeGreaterThan(1);
-      expect(days).toBeLessThan((Date.parse(after["kanji>kana"]!.due!) - now) / DAY);
+      expect(days).toBeLessThan((Date.parse(after["kanji>kana"]!.due!) - time.now) / DAY);
     }
     const hist = await ja.noteHistory(id);
     expect(hist.nudges).toHaveLength(3);
     expect(hist.nudges![0]).toMatchObject({ action: "later", weight: 0.5, reason: "sibling rated easy (kanji>kana)" });
     // A later backdated review of a pushed card replays from the push: deterministic.
-    now += 3 * DAY;
+    time.now += 3 * DAY;
     const pushed = after["meaning>kana"]!.card_id;
     await ja.rate([{ card_id: pushed, rating: "good" }]);
-    now += HOUR;
+    time.now += HOUR;
     const [late] = await ja.rate([
-      { card_id: pushed, rating: "good", reviewed_at: new Date(now - 2 * HOUR).toISOString() },
+      { card_id: pushed, rating: "good", reviewed_at: new Date(time.now - 2 * HOUR).toISOString() },
     ]);
     expect(late).toMatchObject({ replayed_history: true, state: "review" });
   });
@@ -197,7 +192,7 @@ describe("Easy pushes siblings forward", () => {
     const c = await cards(ja, id);
     await ja.setDirections(id, [], ["meaning>kana"]);
     await ja.rate([{ card_id: c["kana>meaning"]!.card_id, rating: "good" }]);
-    now += HOUR;
+    time.now += HOUR;
     // early and verified: false push nothing.
     const [early] = await ja.rate([{ card_id: c["kanji>kana"]!.card_id, rating: "easy", early: true }]);
     expect(early).not.toHaveProperty("siblings_pushed");
@@ -240,7 +235,7 @@ describe("Easy pushes siblings forward", () => {
     const c = await cards(ja, id);
     await ja.rate([{ card_id: c["kanji>kana"]!.card_id, rating: "easy" }]);
     const reviewId = (await ja.noteHistory(id)).history[0]!.review_id;
-    now += HOUR;
+    time.now += HOUR;
     const [down] = await ja.regradeReviews([{ review_id: reviewId, rating: "good" }]);
     expect(down!.siblings_restored).toBe(3);
     let after = await cards(ja, id);
@@ -260,7 +255,7 @@ describe("Easy pushes siblings forward", () => {
 
 describe("German (word-language store)", () => {
   it("budget in get_due / session_start and Easy pushes in session_end", async () => {
-    const de = new StoreDe(env.DB, userId, clock);
+    const de = new StoreDe(env.DB, userId, time.clock);
     await de.updateNewCardSettings({ new_per_day: 2, new_min: 1 });
     await de.addWords("German", [
       { entry: "der Tisch, die Tische", meaning: "table" },

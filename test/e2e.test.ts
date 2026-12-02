@@ -1,14 +1,11 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { hashPassword } from "../src/auth/password";
+import { BASE, makeUser, workerFetch as call } from "./helpers";
 
 // Full flow a claude.ai connector goes through: register, log in on /authorize,
 // exchange the code, then call MCP tools with the bearer token.
 
-const BASE = "http://localhost";
 const REDIRECT = "https://claude.example/api/mcp/auth_callback";
-const worker = (exports as unknown as { default: { fetch: (r: Request) => Promise<Response> } }).default;
-const call = (path: string, init?: RequestInit) => worker.fetch(new Request(BASE + path, init));
 
 const b64url = (buf: ArrayBuffer) =>
   btoa(String.fromCharCode(...new Uint8Array(buf)))
@@ -80,11 +77,7 @@ const tool = async (name: string, args: unknown) => {
 
 describe("oauth + mcp end to end", () => {
   beforeAll(async () => {
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-e2e', 'me@example.com', ?, 0)`,
-    )
-      .bind(await hashPassword("correct horse"))
-      .run();
+    await makeUser({ id: "u-e2e", email: "me@example.com", password: "correct horse" });
   });
 
   it("locks out an (email, IP) pair after 10 failures but not other IPs", async () => {

@@ -3,14 +3,13 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { StoreCore, UserError } from "../src/db/core";
 import type { LanguageSchema } from "../src/db/schema";
 import type { BaseNoteInsert } from "../src/db/writes";
+import { HOUR, count, makeUser, testClock } from "./helpers";
 
 // The language-neutral core runs against another language's tables (here a
 // throwaway "xx" language with faces word/meaning and its own study sessions
 // table with a language column), without touching the Japanese tables.
 
-const HOUR = 3_600_000;
-let now = Date.parse("2026-11-20T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-20T09:00:00Z");
 
 const XX: LanguageSchema = {
   language: "xx",
@@ -41,7 +40,7 @@ interface XxNote extends BaseNoteInsert {
 /** A minimal language store: the core plus a way to add a word. */
 class XxStore extends StoreCore<"word>meaning" | "meaning>word", XxNote> {
   constructor(db: D1Database, userId: string) {
-    super(db, userId, clock, "Europe/Paris", XX);
+    super(db, userId, time.clock, "Europe/Paris", XX);
   }
   async addWord(deck: string, word: string, meaning: string) {
     const w = this.writes();
@@ -67,13 +66,13 @@ class XxStore extends StoreCore<"word>meaning" | "meaning>word", XxNote> {
     return { id, cards };
   }
   due(opts: { deck?: string } = {}) {
-    return this.dueRows<{ word: string | null; meaning: string | null }>(opts, clock()).then((d) => ({
+    return this.dueRows<{ word: string | null; meaning: string | null }>(opts, time.clock()).then((d) => ({
       ...d,
-      counts: this.dueCounts(d, clock()),
+      counts: this.dueCounts(d, time.clock()),
     }));
   }
   start() {
-    return this.openSession({ tz: "Europe/Paris", decks: null, kind: "text" }, clock());
+    return this.openSession({ tz: "Europe/Paris", decks: null, kind: "text" }, time.clock());
   }
   async end(sessionId: string, cardId: string) {
     const b = await this.beginSessionEnd(sessionId, { cardId }, false);
@@ -81,14 +80,22 @@ class XxStore extends StoreCore<"word>meaning" | "meaning>word", XxNote> {
     const w = this.writes();
     const card = (await this.cardsByIds([cardId]))[0]!;
     await this.planRatings(w, [
-      { card, rating: 1, at: clock(), timeGiven: false, defaultSource: "chat", answer: "x", session_id: sessionId },
+      {
+        card,
+        rating: 1,
+        at: time.clock(),
+        timeGiven: false,
+        defaultSource: "chat",
+        answer: "x",
+        session_id: sessionId,
+      },
     ]);
-    this.closeSession(w, b.session, { reviews: 1 }, b.requestHash, clock());
+    this.closeSession(w, b.session, { reviews: 1 }, b.requestHash, time.clock());
     await this.commit(w);
     return { ok: true };
   }
   overview(since: number) {
-    return this.listDecks().then((decks) => this.deckOverview(decks, since, clock(), ["word>meaning"]));
+    return this.listDecks().then((decks) => this.deckOverview(decks, since, time.clock(), ["word>meaning"]));
   }
 }
 
@@ -117,18 +124,10 @@ beforeAll(async () => {
 let store: XxStore;
 let userId: string;
 beforeEach(async () => {
-  now = Date.parse("2026-11-20T09:00:00Z");
-  userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
+  time.reset();
+  userId = await makeUser();
   store = new XxStore(env.DB, userId);
 });
-
-const count = async (sql: string, ...args: unknown[]) =>
-  (await env.DB.prepare(sql)
-    .bind(...args)
-    .first<{ n: number }>())!.n;
 
 describe("store core on another language's tables", () => {
   it("writes, rates, holds back siblings, grades later and reports stats only in its own tables", async () => {
@@ -141,7 +140,7 @@ describe("store core on another language's tables", () => {
 
     const [r] = await store.rate([{ card_id: cards["word>meaning"], rating: "good" }]);
     expect(r).toMatchObject({ direction: "word>meaning", state: "learning" });
-    now += HOUR;
+    time.now += HOUR;
     const due = await store.due({ deck: "Deutsch" });
     // The sibling (meaning>word, new) is held back after word>meaning was just reviewed.
     expect(due.results.map((x) => [x.direction, x.word])).toEqual([["word>meaning", "Hund"]]);
@@ -167,7 +166,7 @@ describe("store core on another language's tables", () => {
       await count(`SELECT COUNT(*) AS n FROM xx_study_sessions WHERE id = ? AND language = 'xx'`, s.sessionId),
     ).toBe(1);
     expect(await count(`SELECT COUNT(*) AS n FROM study_sessions WHERE user_id = ?`, userId)).toBe(0);
-    now += HOUR;
+    time.now += HOUR;
     expect(await store.end(s.sessionId, cards["word>meaning"])).toEqual({ ok: true });
     expect(await store.end(s.sessionId, cards["word>meaning"])).toMatchObject({
       duplicate_request: true,

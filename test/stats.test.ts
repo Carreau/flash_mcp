@@ -1,16 +1,13 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { hashPassword } from "../src/auth/password";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
 import { StoreEn } from "../src/db/store-en";
+import { DAY, HOUR, apiGet, login, makeUser } from "./helpers";
 
 // The learner UI's Stats page: store.statsView (local days, runs, stability bins, retention)
 // and GET /api/<lang>/stats, which adds the due forecast.
 
-const worker = (exports as unknown as { default: { fetch: (r: Request) => Promise<Response> } }).default;
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 /** Friday 2026-11-20 15:00 in Paris (UTC+1). */
 const NOW = Date.parse("2026-11-20T15:00:00+01:00");
 const paris = (s: string) => Date.parse(s + "+01:00");
@@ -65,12 +62,8 @@ describe("stats view (store)", () => {
   let inu = "";
 
   beforeAll(async () => {
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-st', 'st@example.com', 'x', 0)`,
-    ).run();
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-st2', 'st2@example.com', 'x', 0)`,
-    ).run();
+    await makeUser({ id: "u-st", email: "st@example.com" });
+    await makeUser({ id: "u-st2", email: "st2@example.com" });
     const [a, b] = await s.addWords("Japanese", [
       { kanji: "犬", kana: "いぬ", meaning: "dog" },
       { kanji: "赤", kana: "あか", meaning: "red" },
@@ -186,23 +179,11 @@ describe("stats view (store)", () => {
 
 describe("GET /api/<lang>/stats", () => {
   let cookie = "";
-  const get = (path: string) =>
-    worker.fetch(new Request("http://localhost/api" + path, { headers: { Cookie: cookie }, redirect: "manual" }));
+  const get = (path: string) => apiGet(cookie, path);
 
   beforeAll(async () => {
-    await env.DB.prepare(
-      `INSERT INTO users (id, email, password_hash, created_at) VALUES ('u-stw', 'stw@example.com', ?, 0)`,
-    )
-      .bind(await hashPassword("pw for stats"))
-      .run();
-    const login = await worker.fetch(
-      new Request("http://localhost/login", {
-        method: "POST",
-        body: new URLSearchParams({ email: "stw@example.com", password: "pw for stats", next: "/app" }),
-        redirect: "manual",
-      }),
-    );
-    cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
+    await makeUser({ id: "u-stw", email: "stw@example.com", password: "pw for stats" });
+    cookie = await login("stw@example.com", "pw for stats");
     const now = Date.now();
     const [neko] = await new Store(env.DB, "u-stw").addWords("Japanese", [
       { kanji: "猫", kana: "ねこ", meaning: "cat" },

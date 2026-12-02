@@ -3,33 +3,23 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { compactSessionEnd } from "../src/db/core";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
+import { DAY, HOUR, count, makeUser, testClock } from "./helpers";
 
 // Teacher requests of 2026-11-27: session_end dry_run, basic notes by content
 // (front_contains / back_contains), nudges by content, compact results, voice
 // review times, early reviews without an interval.
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-let now = Date.parse("2026-11-20T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-20T09:00:00Z");
 
 let ja: Store;
 let de: StoreDe;
 let userId: string;
 beforeEach(async () => {
-  now = Date.parse("2026-11-20T09:00:00Z");
-  userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
-  ja = new Store(env.DB, userId, clock);
-  de = new StoreDe(env.DB, userId, clock);
+  time.reset();
+  userId = await makeUser();
+  ja = new Store(env.DB, userId, time.clock);
+  de = new StoreDe(env.DB, userId, time.clock);
 });
-
-const count = async (sql: string, ...args: unknown[]) =>
-  (await env.DB.prepare(sql)
-    .bind(...args)
-    .first<{ n: number }>())!.n;
 
 async function cardOf(store: Store, kana: string, direction: string) {
   const n = (await store.lookup({ verbose: true, words: [{ kana }] })).words[0]!;
@@ -322,9 +312,9 @@ describe("voice sessions: untimed reviews spread over the lesson", () => {
       { kanji: "猫", kana: "ねこ", meaning: "cat" },
       { kanji: "犬", kana: "いぬ", meaning: "dog" },
     ]);
-    const start = now;
+    const start = time.now;
     const s = await ja.sessionStart({ kind: "voice", include_due: false });
-    now += HOUR;
+    time.now += HOUR;
     const res = await ja.sessionEnd(s.session_id, {
       reviews: [
         { kana: "ねこ", direction: "kanji>kana", rating: "good" },
@@ -342,20 +332,20 @@ describe("voice sessions: untimed reviews spread over the lesson", () => {
     ]);
 
     const t = await ja.sessionStart({ kind: "text", include_due: false });
-    now += HOUR;
+    time.now += HOUR;
     const text = await ja.sessionEnd(t.session_id, {
       reviews: [{ kana: "ねこ", direction: "kana>meaning", rating: "good" }],
     });
-    expect(Date.parse(text.reviews[0]!.reviewed_at!)).toBe(now);
+    expect(Date.parse(text.reviews[0]!.reviewed_at!)).toBe(time.now);
   });
 
   it("an auto-closed voice session spreads up to its close time (German)", async () => {
     await de.addWords("German", [{ lemma: "Hund", article: "der", meaning: "dog" }]);
     const s = await de.sessionStart({ kind: "voice", include_due: false });
-    const start = now;
-    now += 13 * HOUR;
+    const start = time.now;
+    time.now += 13 * HOUR;
     await de.sessionStart({ include_due: false }); // auto-closes s at its start (no reviews logged)
-    now += HOUR;
+    time.now += HOUR;
     const res = await de.sessionEnd(s.session_id, {
       reviews: [
         { lemma: "Hund", direction: "de>meaning", rating: "good" },
@@ -372,7 +362,7 @@ describe("early reviews", () => {
   it("interval_days is null (schedule unchanged), in rate and session_end", async () => {
     await ja.addWords("JP", [{ kanji: "猫", kana: "ねこ", meaning: "cat" }]);
     const card = await cardOf(ja, "ねこ", "kanji>kana");
-    now += 3 * DAY;
+    time.now += 3 * DAY;
     const [r] = await ja.rate([{ card_id: card, rating: "good", early: true }]);
     expect(r).toMatchObject({ early: true, schedule_changed: false, interval_days: null });
     const s = await ja.sessionStart({ include_due: false });
@@ -435,7 +425,7 @@ describe("new_order per deck", () => {
       ["三", "さん"],
     ] as const) {
       await ja.addWords("Japanese", [{ kanji, kana, meaning: kana }]);
-      now += HOUR;
+      time.now += HOUR;
     }
     const order = async () => (await ja.getDue({ deck: "Japanese", new_limit: 10 })).items.map((i) => i.faces.kana);
     expect(await order()).toEqual(["いち", "に", "さん"]);
@@ -450,7 +440,7 @@ describe("new_order per deck", () => {
     await expect(ja.updateDeck("Japanese", { new_order: "sideways" as never })).rejects.toThrow(/new_order/);
     // German decks too.
     await de.addWords("Deutsch", [{ lemma: "Hund", article: "der", meaning: "dog" }]);
-    now += HOUR;
+    time.now += HOUR;
     await de.addWords("Deutsch", [{ lemma: "Katze", article: "die", meaning: "cat" }]);
     await de.updateDeck("Deutsch", { new_order: "newest" });
     expect(JSON.stringify((await de.getDue({ deck: "Deutsch" })).items[0]!.faces)).toContain("Katze");

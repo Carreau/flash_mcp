@@ -2,23 +2,20 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
 import { StoreEn } from "../src/db/store-en";
+import { makeUser, testClock } from "./helpers";
 
 // Teacher request of 2026-11-29: back>front-only basic notes without extra set_directions calls,
 // per note (add_basic / session_end directions) or per deck (basic_directions).
 
-let now = Date.parse("2026-11-29T09:00:00Z");
-const clock = () => now;
+const time = testClock("2026-11-29T09:00:00Z");
 let ja: Store;
 let en: StoreEn;
 let userId: string;
 beforeEach(async () => {
-  now = Date.parse("2026-11-29T09:00:00Z");
-  userId = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, 'x', 0)`)
-    .bind(userId, `${userId}@example.com`)
-    .run();
-  ja = new Store(env.DB, userId, clock);
-  en = new StoreEn(env.DB, userId, clock);
+  time.reset();
+  userId = await makeUser();
+  ja = new Store(env.DB, userId, time.clock);
+  en = new StoreEn(env.DB, userId, time.clock);
 });
 
 const dirs = async (table: string, noteId: string) =>

@@ -93,8 +93,13 @@ refactors must keep them byte-identical (no tools_hash change, no reconnect). Ne
   noteEdit, review, seen, bulk, lookupWord, nudge) plus the description fragments; export
   `buildServerXx = xx.build` (and TOOLS_HASH_XX / SERVER_VERSION_XX), route it in index.ts, and add
   `buildServerXx` to the snapshot test (`vitest -u` once to create `tools-xx.json`).
-- **R3 test helpers** (`test/helpers.ts`: clock, count, makeUser, worker + login) and a
-  `describe.each` contract suite for word languages.
+- **R3 test helpers and word-language contract: done.** `test/helpers.ts` (`testClock`, `count`,
+  `makeUser`, `workerFetch` / `login` / `apiGet`, HOUR / DAY) replaces the per-file copies.
+  `test/word-languages.test.ts` runs one `describe.each` over the registry's word languages (decks and
+  default directions, homographs, table / deck isolation, bulk_import schedules, get_due faces and parts,
+  session_end by content, session isolation, instructions) with a per-language fixture table (a missing
+  language is a type error); german / english / portuguese / arabic.test.ts keep only language-specific
+  rules. New word language: add its fixture there.
 - **R4** Japanese store on `this.t.*` (32 hard-coded table names), then move sessionStart, decks /
   directions, deleteNotes, feedbackInbox, search / browse into core.
 - **R5 (optional, high risk)** one endSession skeleton with hooks, after R4.
