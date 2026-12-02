@@ -224,10 +224,14 @@ language's rules as `language_rules`. Snapshot: test/**snapshots**/tools-all.jso
 Measured: always-loaded cost drops (one short instruction text instead of 4–5 rule texts; 26 names
 instead of ~100), but merged schemas are bigger once loaded: session_end 4.8k → 7.8k tokens,
 rate 0.8k → 2.4k, session_start 1.1k → 1.6k, because tool descriptions embed each language's
-grading text and the merge keeps one paragraph per language. Next, before switching teachers to
-/mcp: make tool descriptions language-neutral (language specifics live in the instructions, i.e.
-language_rules), so the merge has one description per tool. That is step 1 above and helps
-/mcp/<code> too.
+grading text and the merge keeps one paragraph per language. Fixed in /mcp only (the
+per-language connectors are unchanged): each merged tool takes the most common description with
+the language's names made generic; a language whose own description says more keeps that text as
+tool notes, read on demand with the `tool_notes(language, tools)` tool (session_start lists them in
+`tool_notes_for`). Result: all five languages ~21k tokens (ja alone today ~18k); session_start 0.9k
+(ja 1.1k), rate 0.9k (ja 0.8k), session_end 5.8k (ja 4.8k: its review fields cover every language).
+Tool notes per language if all read: ja ~4.5k, others 1–2k. Next: one lesson with only /mcp on,
+and the teacher's report.
 
 ## Idea (not now): source and target language as a pair
 

@@ -89,16 +89,42 @@ function mergeSchema(langs: readonly string[], schemas: readonly Json[], all: re
   return first;
 }
 
-/** Tool descriptions: one text when every language agrees, else one paragraph per group of languages. */
-function mergeDescription(langs: readonly string[], texts: readonly (string | undefined)[]) {
-  const groups = new Map<string, string[]>();
-  texts.forEach((t, i) => groups.set(t ?? "", [...(groups.get(t ?? "") ?? []), langs[i]!]));
-  if (groups.size === 1) return texts[0] ?? "";
-  return [...groups].map(([t, ls]) => tag(ls) + t).join("\n");
+const MEANING_NAME = { en: "English", fr: "French" } as const;
+
+/** A language's description with its own names made generic, to compare across languages. */
+function generic(text: string, lang: LangCode) {
+  const m = LANGUAGE_META[lang];
+  return text
+    .replaceAll(
+      `${m.label} front → ${MEANING_NAME[m.meaning]} back`,
+      "front in the language → back in the meaning language",
+    )
+    .replaceAll(m.label, "the language")
+    .replaceAll(MEANING_NAME[m.meaning], "the meaning language");
+}
+
+/**
+ * Tool descriptions: the most common generic text (ties: the shortest) is the merged tool's
+ * description; a language whose own description says something else gets it in its tool notes
+ * (returned with its session_start's language_rules), so the schema carries no language's details.
+ */
+function mergeDescription(langs: readonly LangCode[], texts: readonly (string | undefined)[]) {
+  const gen = texts.map((t, i) => generic(t ?? "", langs[i]!));
+  const counts = new Map<string, number>();
+  for (const g of gen) counts.set(g, (counts.get(g) ?? 0) + 1);
+  const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0]![0];
+  const notes = new Map<LangCode, string>();
+  gen.forEach((g, i) => {
+    if (g !== best) notes.set(langs[i]!, texts[i] ?? "");
+  });
+  return { description: best, notes };
 }
 
 /** The merged tool list of these languages (JSON schemas with `language`), cached per language set. */
-const mergedCache = new Map<string, { defs: ToolDef[]; hash: Promise<string> }>();
+const mergedCache = new Map<
+  string,
+  { defs: ToolDef[]; hash: Promise<string>; toolNotes: Map<LangCode, Map<string, string>> }
+>();
 function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string, McpServer>>) {
   const key = langs.join(",");
   const hit = mergedCache.get(key);
@@ -108,8 +134,9 @@ function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string
   const language = {
     type: "string",
     enum: [...langs],
-    description: `The language studied: ${langs.map((l) => `${l} = ${LANGUAGE_META[l].name}`).join(", ")}`,
+    description: `The language studied: ${langs.map((l) => `${l} = ${LANGUAGE_META[l].label}`).join(", ")}`,
   };
+  const toolNotes = new Map<LangCode, Map<string, string>>();
   const defs = names.map((name): ToolDef => {
     const has = perLang.map((m, i) => [langs[i]!, m.get(name)] as const).filter(([, t]) => t);
     const ls = has.map(([l]) => l);
@@ -118,14 +145,14 @@ function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string
       has.map(([, t]) => t!.inputSchema as Json),
       langs,
     );
+    const { description, notes } = mergeDescription(
+      ls,
+      has.map(([, t]) => t!.description),
+    );
+    for (const [l, text] of notes) toolNotes.set(l, (toolNotes.get(l) ?? new Map<string, string>()).set(name, text));
     return {
       name,
-      description:
-        (ls.length < langs.length ? tag(ls) : "") +
-        mergeDescription(
-          ls,
-          has.map(([, t]) => t!.description),
-        ),
+      description: (ls.length < langs.length ? tag(ls) : "") + description,
       inputSchema: {
         ...schema,
         properties: { language: { ...language, enum: ls }, ...(schema.properties as Json) },
@@ -134,7 +161,22 @@ function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string
       annotations: has[0]![1]!.annotations,
     };
   });
-  const entry = { defs, hash: hashToolDefs(defs) };
+  defs.push({
+    name: "tool_notes",
+    description:
+      "A language's own notes on tools (its grading and writing details beyond the shared descriptions). session_start lists the tools that have notes for its language; read the ones you use.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        language,
+        tools: { type: "array", items: { type: "string" }, maxItems: 30, description: "Tool names; default all" },
+      },
+      required: ["language"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  });
+  const entry = { defs, hash: hashToolDefs(defs), toolNotes };
   mergedCache.set(key, entry);
   return entry;
 }
@@ -167,9 +209,9 @@ async function userLanguages(db: D1Database, userId: string): Promise<LangCode[]
  */
 function unifiedInstructions(langs: readonly LangCode[]) {
   return (
-    `Flashcards with spaced repetition (FSRS) for ${langs.map((l) => `${LANGUAGE_META[l].name} (${l})`).join(", ")}. ` +
+    `Flashcards with spaced repetition (FSRS) for ${langs.map((l) => `${LANGUAGE_META[l].label} (${l})`).join(", ")}. ` +
     "You are the learner's teacher for one language: pass it as `language` on every call (the same one for the whole conversation). " +
-    "Start each lesson with session_start: its language_rules are the teaching and grading rules for that language; follow them. " +
+    "Start each lesson with session_start: its language_rules are the teaching and grading rules for that language; follow them. Its tool_notes_for lists tools with notes for that language: read those you use with tool_notes. " +
     "End with one session_end. A field marked [ja] or [de, en] exists only in those languages. " +
     "If server_version / tools_hash from session_start changes during the conversation, or a tool is missing, ask the user to reconnect the connector."
   );
@@ -183,10 +225,11 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
     const c = CONNECTORS[l] as { makeStore(db: D1Database, u: string): unknown; buildServer(s: unknown): McpServer };
     servers[l] = c.buildServer(c.makeStore(db, userId));
   }
-  const { defs, hash } = mergedTools(use, servers);
+  const { defs, hash, toolNotes } = mergedTools(use, servers);
   const toolsHash = await hash;
   const version = `${SERVER_DATE}+${toolsHash}`;
-  const rules = (l: string) => (servers[l]!.server as unknown as { _instructions?: string })._instructions ?? "";
+  /** The language's /mcp/<code> instructions. */
+  const rules = (l: LangCode) => (servers[l]!.server as unknown as { _instructions?: string })._instructions ?? "";
   const instructions = unifiedInstructions(use);
   const server = new McpServer({ name: "flash-mcp", version }, { instructions });
   for (const def of defs) {
@@ -199,6 +242,16 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
       },
       async (raw: unknown, ctx: unknown) => {
         const { language, ...rest } = raw as Json;
+        if (def.name === "tool_notes") {
+          if (typeof language !== "string" || !servers[language])
+            return errorResult(`tool_notes: give language, one of ${Object.keys(servers).join(", ")}`);
+          const mine = toolNotes.get(language as LangCode) ?? new Map<string, string>();
+          const want = Array.isArray(rest.tools) ? (rest.tools as string[]) : [...mine.keys()];
+          const notes = Object.fromEntries(
+            want.map((t) => [t, mine.get(t) ?? "(no notes: the shared description says it all)"]),
+          );
+          return { content: [{ type: "text" as const, text: JSON.stringify(notes, null, 1) }] };
+        }
         const tool =
           typeof language === "string"
             ? registry(servers[language] ?? new McpServer({ name: "x", version: "0" }))[def.name]
@@ -219,7 +272,13 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
             const body = JSON.parse(res.content[0].text) as Json;
             if ("tools_hash" in body) {
               res.content[0].text = JSON.stringify(
-                { ...body, server_version: version, tools_hash: toolsHash, language_rules: rules(String(language)) },
+                {
+                  ...body,
+                  server_version: version,
+                  tools_hash: toolsHash,
+                  language_rules: rules(language as LangCode),
+                  tool_notes_for: [...(toolNotes.get(language as LangCode)?.keys() ?? [])],
+                },
                 null,
                 1,
               );

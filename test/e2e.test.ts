@@ -473,7 +473,7 @@ describe("oauth + mcp end to end", () => {
     // Short instructions; the language's rules come with session_start.
     expect(init.result.instructions.length).toBeLessThan(1200);
     const tools = (await mcp("tools/list", {}, "/mcp")).result.tools as { name: string; inputSchema: any }[];
-    expect(tools).toHaveLength(26);
+    expect(tools).toHaveLength(27); // the languages' 26 + tool_notes
     // Only the user's languages (earlier tests created ja, de, en, pt and ar decks).
     expect(tools[0]!.inputSchema.properties.language.enum).toEqual(["ja", "de", "en", "pt", "ar"]);
 
@@ -500,6 +500,15 @@ describe("oauth + mcp end to end", () => {
 
     const start = JSON.parse((await all("session_start", { language: "de", include_due: false })).text);
     expect(start.language_rules).toMatch(/German/);
+    expect(start.tool_notes_for).toEqual(expect.arrayContaining(["session_end"]));
+    expect(start.tool_notes_for).not.toContain("add_basic");
+    // Language details live in tool_notes, not in the shared descriptions.
+    const notes = JSON.parse(
+      (await all("tool_notes", { language: "ja", tools: ["add_basic", "teaching_items"] })).text,
+    );
+    expect(notes.add_basic).toMatch(/Furigana/);
+    expect(notes.teaching_items).toMatch(/no notes/);
+    expect(JSON.stringify(tools.find((t) => t.name === "add_basic"))).not.toMatch(/Furigana/);
     expect(start.tools_hash).toMatch(/^[0-9a-f]{12}$/);
     const decks = JSON.parse((await all("list_decks", { language: "ja" })).text);
     expect(decks.map((d: { name: string }) => d.name)).toContain("All");
