@@ -100,8 +100,17 @@ refactors must keep them byte-identical (no tools_hash change, no reconnect). Ne
   session_end by content, session isolation, instructions) with a per-language fixture table (a missing
   language is a type error); german / english / portuguese / arabic.test.ts keep only language-specific
   rules. New word language: add its fixture there.
-- **R4** Japanese store on `this.t.*` (32 hard-coded table names), then move sessionStart, decks /
-  directions, deleteNotes, feedbackInbox, search / browse into core.
+- **R4: done.** The Japanese store uses `this.t.*` everywhere. Moved into StoreCore with hooks
+  (docs/store-core.md "Shared with hooks"): createDeck's insert (`insertDeck`), `updateDeck`,
+  `planReconcile` (hook `cardPlan`: ja keeps `planCards`, which skips directions whose face the note
+  lacks), set_directions (`changeDirections`, hook `checkNoteDirection`), delete_notes (`removeNotes`),
+  the feedback inbox (`feedbackItems`), `searchWhere` / `searchRows`, session_start (`startSession`,
+  hook `defaultWordDirections`). Public methods stay as one-line wrappers per store so their return
+  types keep each language's note shape (presentNote, brief faces). browseNotes stays per store
+  (ja adds the furigana-links filter; both use core `browseIds`). Not moved: note CRUD, lookup,
+  bulkImport, pendingGrading (note columns / identity rules), endSession (R5). Fixed on the way:
+  word-language updateDeck(apply_to_existing) now rewrites enabled_directions only where it changes,
+  and Japanese createDeck `clean()`s the description (test/r4-fixes.test.ts).
 - **R5 (optional, high risk)** one endSession skeleton with hooks, after R4.
 - Not recommended: Japanese as a WordStore subclass (two written faces, no fold columns, furigana).
 - Schema: keep per-language tables; instead a generator for a new language's migration and a test that
@@ -111,9 +120,7 @@ Finding (R3): Portuguese lookup {lemma: "capital", meaning: "capitale"} is ambig
 and a capital: the meaning doesn't narrow homographs that differ only by article (check matchWord's
 meaning filter for article languages).
 
-Small findings: word-language updateDeck(apply_to_existing) rewrites enabled_directions on every note
-even when unchanged (Japanese only when changed); Japanese createDeck stores the description without
-clean(). (Fixed with R2: app.html faceLabel now names the language's meaning language.)
+(Fixed with R2: app.html faceLabel now names the language's meaning language.)
 
 ### Adding a word language (as of R2)
 

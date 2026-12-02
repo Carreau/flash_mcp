@@ -80,7 +80,7 @@ export interface NewToday {
 }
 
 /** Order of a deck's new notes in get_due (decks.new_order); unset = by card due date (≈ oldest). */
-export const NEW_ORDERS = ["oldest", "newest", "random"] as const;
+const NEW_ORDERS = ["oldest", "newest", "random"] as const;
 export type NewOrder = (typeof NEW_ORDERS)[number];
 
 /** A row of the cards table. D: this language's direction names. */
@@ -177,6 +177,30 @@ export interface BrowseOptions {
   limit?: number;
   offset?: number;
   tz?: string;
+}
+
+/** search_notes filters. */
+export interface SearchNotesOptions {
+  query?: string;
+  deck?: string;
+  tag?: string;
+  type?: "word" | "basic";
+  limit?: number;
+  offset?: number;
+  /** true: notes with a suspended card; false: notes with none. */
+  suspended?: boolean;
+}
+
+/** session_start options shared by every language (ask_mode is the language's). */
+export interface SessionStartOptions {
+  decks?: string[];
+  since?: string | number;
+  tz?: string;
+  kind?: "text" | "voice";
+  include_due?: boolean;
+  due_limit?: number;
+  compact?: boolean;
+  include_held_cards?: boolean;
 }
 
 /** A WHERE fragment with its positional bindings. */
@@ -823,6 +847,358 @@ export class StoreCore<
       }
       return d;
     };
+  }
+
+  // ---------- shared deck / note operations (language hooks first) ----------
+
+  /** Word directions of a deck without its own default_directions (session_start overview, apply_to_existing). */
+  protected get defaultWordDirections(): readonly D[] {
+    return [];
+  }
+
+  /** Checks word directions given for a deck (throws a UserError); returns the list to use. */
+  protected wordDirections(dirs: readonly string[]): D[] {
+    return [...dirs] as D[];
+  }
+
+  /** Throws a UserError when `d` can't be switched on or off on a note of this type (set_directions). */
+  protected checkNoteDirection(d: string, type: "word" | "basic") {
+    const basic = (BASIC_DIRECTIONS as readonly string[]).includes(d);
+    if (type === "basic" ? !basic : basic) throw new UserError(`${d} is not a ${type} direction`);
+  }
+
+  /** Which cards to create, reactivate and suspend so a note has exactly its enabled directions. */
+  protected cardPlan(
+    _note: { id: string },
+    enabled: readonly D[],
+    existing: readonly CoreCardRow<D>[],
+  ): { create: D[]; activate: D[]; suspend: D[] } {
+    const have = new Map(existing.map((c) => [c.direction, c]));
+    const plan = { create: [] as D[], activate: [] as D[], suspend: [] as D[] };
+    for (const d of enabled) {
+      const c = have.get(d);
+      if (!c) plan.create.push(d);
+      else if (c.suspended) plan.activate.push(d);
+    }
+    for (const c of existing) if (!enabled.includes(c.direction) && !c.suspended) plan.suspend.push(c.direction);
+    return plan;
+  }
+
+  /** Create/suspend/reactivate cards (in `w`) so they match the note's enabled directions (cardPlan). */
+  protected planReconcile(
+    w: Writes<NI, NU>,
+    note: { id: string },
+    enabled: readonly D[],
+    existing: readonly CoreCardRow<D>[],
+  ) {
+    const plan = this.cardPlan(note, enabled, existing);
+    const byDir = new Map(existing.map((c) => [c.direction, c.id]));
+    for (const d of plan.create) w.cards.push([this.id(), note.id, d]);
+    for (const d of plan.activate) w.cardFlags.push([byDir.get(d)!, 0]);
+    for (const d of plan.suspend) w.cardFlags.push([byDir.get(d)!, 1]);
+    return plan;
+  }
+
+  /** create_deck: inserts the deck unless it exists (nothing changes then); returns the trimmed name. */
+  protected async insertDeck(
+    name: string,
+    description?: string | null,
+    defaultDirections?: readonly string[] | null,
+    basicDirs?: readonly string[] | null,
+  ) {
+    name = name.trim();
+    if (!name) throw new UserError("Deck name is empty");
+    if (defaultDirections) this.wordDirections(defaultDirections);
+    const basic = basicDirs ? basicDirections(basicDirs) : null;
+    await this.db
+      .prepare(
+        `INSERT INTO ${this.t.decks} (id, user_id, name, description, default_directions, basic_directions, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO NOTHING`,
+      )
+      .bind(
+        this.id(),
+        this.userId,
+        name,
+        clean(description),
+        defaultDirections ? JSON.stringify(defaultDirections) : null,
+        basic ? JSON.stringify(basic) : null,
+        this.clock(),
+      )
+      .run();
+    return name;
+  }
+
+  /**
+   * Change a deck's description / default directions / new-note order. Defaults apply to notes
+   * added later; apply_to_existing also sets enabled_directions on every word note in the deck
+   * (only where it differs) and reconciles its cards (suspends, never deletes).
+   */
+  async updateDeck(
+    name: string,
+    opts: {
+      default_directions?: readonly string[] | null;
+      basic_directions?: readonly string[] | null;
+      description?: string | null;
+      apply_to_existing?: boolean;
+      /** Order of new notes in get_due; null = back to the default (card due date, ≈ oldest first). */
+      new_order?: NewOrder | null;
+    },
+  ) {
+    const deck = await this.getDeck(name);
+    if (!deck) throw new UserError(`No deck "${name}"`);
+    if (opts.new_order != null && !NEW_ORDERS.includes(opts.new_order))
+      throw new UserError(`new_order must be one of ${NEW_ORDERS.join(", ")}`);
+    if (opts.default_directions) this.wordDirections(opts.default_directions);
+    const w = this.writes();
+    w.pre.push(
+      this.db
+        .prepare(
+          `UPDATE ${this.t.decks} SET default_directions = CASE WHEN ?1 THEN ?2 ELSE default_directions END,
+             description = CASE WHEN ?3 THEN ?4 ELSE description END,
+             basic_directions = CASE WHEN ?7 THEN ?8 ELSE basic_directions END WHERE id = ?5 AND user_id = ?6`,
+        )
+        .bind(
+          opts.default_directions !== undefined ? 1 : 0,
+          opts.default_directions ? JSON.stringify(opts.default_directions) : null,
+          opts.description !== undefined ? 1 : 0,
+          clean(opts.description),
+          deck.id,
+          this.userId,
+          opts.basic_directions !== undefined ? 1 : 0,
+          opts.basic_directions ? JSON.stringify(basicDirections(opts.basic_directions)) : null,
+        ),
+    );
+    if (opts.new_order !== undefined) w.pre.push(this.deckNewOrderStatement(deck.id, opts.new_order));
+    let applied: {
+      word_notes: number;
+      cards_created: number;
+      cards_suspended: number;
+      cards_reactivated: number;
+    } | null = null;
+    if (opts.apply_to_existing) {
+      const enabled = [...(opts.default_directions ?? deck.default_directions ?? this.defaultWordDirections)] as D[];
+      const [notes, cards] = await Promise.all([
+        this.db
+          .prepare(`SELECT * FROM ${this.t.notes} WHERE user_id = ? AND deck_id = ? AND type = 'word'`)
+          .bind(this.userId, deck.id)
+          .all<BaseNoteInsert>(),
+        this.db
+          .prepare(
+            `SELECT c.* FROM ${this.t.cards} c JOIN ${this.t.notes} n ON n.id = c.note_id
+             WHERE c.user_id = ? AND n.deck_id = ? AND n.type = 'word'`,
+          )
+          .bind(this.userId, deck.id)
+          .all<CoreCardRow<D>>(),
+      ]);
+      const byNote = groupBy(cards.results, (c) => c.note_id);
+      applied = { word_notes: notes.results.length, cards_created: 0, cards_suspended: 0, cards_reactivated: 0 };
+      const enabledJson = JSON.stringify(enabled);
+      for (const n of notes.results) {
+        if (n.enabled_directions !== enabledJson) w.patchNote({ id: n.id, enabled_directions: enabledJson } as NU);
+        const plan = this.planReconcile(w, n, enabled, byNote.get(n.id) ?? []);
+        applied.cards_created += plan.create.length;
+        applied.cards_suspended += plan.suspend.length;
+        applied.cards_reactivated += plan.activate.length;
+      }
+    }
+    await this.commit(w);
+    return { ...(await this.listDecks()).find((d) => d.id === deck.id), applied_to_existing: applied };
+  }
+
+  /** set_directions: switch directions on / off on one note and reconcile its cards, in one batch. */
+  protected async changeDirections(noteId: string, enable: readonly string[], disable: readonly string[]) {
+    const n = await this.db
+      .prepare(`SELECT * FROM ${this.t.notes} WHERE id = ? AND user_id = ?`)
+      .bind(noteId, this.userId)
+      .first<BaseNoteInsert>();
+    if (!n) throw new UserError(`No note ${noteId}`);
+    for (const d of [...enable, ...disable]) this.checkNoteDirection(d, n.type);
+    const cur = new Set(parseJson<D[]>(n.enabled_directions, []));
+    enable.forEach((d) => cur.add(d as D));
+    disable.forEach((d) => cur.delete(d as D));
+    n.enabled_directions = JSON.stringify([...cur]);
+    const w = this.writes();
+    w.patchNote({ id: n.id, enabled_directions: n.enabled_directions } as NU);
+    this.planReconcile(w, n, [...cur], await this.cardsOf(n.id));
+    await this.commit(w);
+  }
+
+  /**
+   * delete_notes: deletes several notes (cascades to cards, tags, history); reports what was
+   * deleted, each note as `brief` shows it.
+   */
+  protected async removeNotes<B extends object>(
+    noteIds: string[],
+    opts: { confirm?: boolean },
+    brief: (n: BaseNoteInsert & { deck_name: string }) => B,
+  ) {
+    if (opts.confirm !== true)
+      throw new UserError("Not deleted: set confirm: true, and only when the learner explicitly asked to delete.");
+    if (!noteIds.length) throw new UserError("Give note_ids");
+    if (noteIds.length > 100) throw new UserError("At most 100 notes per call");
+    const ids = [...new Set(noteIds)];
+    const t = this.t;
+    const { results } = await this.db
+      .prepare(
+        `SELECT n.*, d.name AS deck_name,
+           (SELECT COUNT(*) FROM ${t.cards} c WHERE c.note_id = n.id) AS cards,
+           (SELECT COUNT(*) FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id WHERE c.note_id = n.id) AS reviews
+         FROM ${t.notes} n JOIN ${t.decks} d ON d.id = n.deck_id
+         WHERE n.user_id = ? AND n.id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(this.userId, JSON.stringify(ids))
+      .all<BaseNoteInsert & { deck_name: string; cards: number; reviews: number }>();
+    if (results.length) {
+      await this.db
+        .prepare(`DELETE FROM ${t.notes} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`)
+        .bind(this.userId, JSON.stringify(results.map((r) => r.id)))
+        .run();
+    }
+    const found = new Set(results.map((r) => r.id));
+    return {
+      deleted: results.map((r) => ({ ...brief(r), cards: r.cards, reviews: r.reviews })),
+      not_found: ids.filter((id) => !found.has(id)),
+    };
+  }
+
+  /**
+   * Feedback inbox: reviews with teacher feedback, newest first, and the count not seen yet.
+   * `note` gives each item's note part (between note_id and rating).
+   */
+  protected async feedbackItems<F extends object>(
+    opts: { unseen_only?: boolean; limit?: number },
+    note: (r: BaseNoteInsert & { direction: D }) => F,
+  ) {
+    const t = this.t;
+    const unseenOnly = opts.unseen_only ? "AND r.feedback_seen_at IS NULL" : "";
+    const [list, unseen] = await this.db.batch([
+      this.db
+        .prepare(
+          `SELECT n.*, r.id AS review_id, r.card_id, c.direction, r.rating, r.answer, r.feedback, r.reviewed_at, r.feedback_seen_at
+           FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id JOIN ${t.notes} n ON n.id = c.note_id
+           WHERE r.user_id = ? AND r.feedback IS NOT NULL ${unseenOnly}
+           ORDER BY r.created_at DESC, r.reviewed_at DESC LIMIT ?`,
+        )
+        .bind(this.userId, Math.min(opts.limit ?? 30, 100)),
+      this.unseenFeedbackStatement(),
+    ]);
+    const results = (list?.results ?? []) as (BaseNoteInsert & {
+      review_id: string;
+      card_id: string;
+      direction: D;
+      rating: number;
+      answer: string | null;
+      feedback: string;
+      reviewed_at: number;
+      feedback_seen_at: number | null;
+    })[];
+    return {
+      unseen: (unseen?.results[0] as { n?: number } | undefined)?.n ?? 0,
+      items: results.map((r) => ({
+        review_id: r.review_id,
+        card_id: r.card_id,
+        note_id: r.id,
+        ...note(r),
+        rating: RATING_NAMES[r.rating] ?? r.rating,
+        answer: r.answer,
+        feedback: r.feedback,
+        reviewed_at: iso(r.reviewed_at),
+        seen: r.feedback_seen_at != null,
+      })),
+    };
+  }
+
+  /** Text search for search_notes / the cards browser: a LIKE per face column and on notes. */
+  protected searchWhere(query?: string): SqlPart | null {
+    if (!query) return null;
+    const pat = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const cols = [...this.schema.notes.faceColumns, "notes"];
+    return { sql: `(${cols.map((c) => `n.${c} LIKE ? ESCAPE '\\'`).join(" OR ")})`, vals: cols.map(() => pat) };
+  }
+
+  /** search_notes rows, newest first: `select` over `n` (note) and `d` (deck); `extra` is ANDed after the text search. */
+  protected async searchRows<R>(opts: SearchNotesOptions, select: string, extra: SqlPart | null = null) {
+    const where = ["n.user_id = ?"];
+    const vals: unknown[] = [this.userId];
+    for (const part of [this.searchWhere(opts.query), extra]) {
+      if (!part) continue;
+      where.push(part.sql);
+      vals.push(...part.vals);
+    }
+    if (opts.deck) {
+      where.push(`d.name = ?`);
+      vals.push(opts.deck);
+    }
+    if (opts.tag) {
+      where.push(`EXISTS (SELECT 1 FROM ${this.t.noteTags} t WHERE t.note_id = n.id AND t.tag = ?)`);
+      vals.push(opts.tag);
+    }
+    if (opts.type) {
+      where.push(`n.type = ?`);
+      vals.push(opts.type);
+    }
+    if (opts.suspended != null) {
+      where.push(
+        `${opts.suspended ? "" : "NOT "}EXISTS (SELECT 1 FROM ${this.t.cards} c WHERE c.note_id = n.id AND c.suspended = 1)`,
+      );
+    }
+    vals.push(Math.min(opts.limit ?? 50, 100), opts.offset ?? 0);
+    const { results } = await this.db
+      .prepare(
+        `SELECT ${select} FROM ${this.t.notes} n JOIN ${this.t.decks} d ON d.id = n.deck_id
+         WHERE ${where.join(" AND ")} ORDER BY n.created_at DESC LIMIT ? OFFSET ?`,
+      )
+      .bind(...vals)
+      .all<R>();
+    return results;
+  }
+
+  /**
+   * session_start: opens a study session; per-deck overview since the last session (or `since`)
+   * and, unless compact, the first due prompts (`getDue`: the language's get_due, with its ask_mode). The returned
+   * session_id goes to session_end.
+   */
+  protected async startSession<Due extends object>(
+    opts: SessionStartOptions,
+    getDue: (q: { decks: string[]; limit: number; new_today: NewToday }) => Promise<Due>,
+  ) {
+    const now = this.clock();
+    const tz = this.tz(opts.tz);
+    const allDecks = await this.listDecks();
+    const wanted = opts.decks?.length ? opts.decks.map((d) => d.trim()) : null;
+    const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
+    const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
+    const { sessionId, since, sinceSource, openSessions, recentLessons, patterns, extras } = await this.openSession(
+      { since: opts.since, tz, kind: opts.kind, decks: wanted },
+      now,
+    );
+    const perDeck = await this.deckOverview(decks, since, now, this.defaultWordDirections);
+    const newToday = await this.newToday(now, tz);
+    const due =
+      !opts.compact && (opts.include_due ?? true)
+        ? await getDue({
+            decks: decks.map((d) => d.name),
+            limit: opts.due_limit ?? 20,
+            new_today: newToday,
+          })
+        : null;
+    return this.sessionBrief({
+      sessionId,
+      now,
+      tz,
+      since,
+      sinceSource,
+      unknown,
+      openSessions,
+      recentLessons,
+      patterns,
+      perDeck,
+      due,
+      compact: opts.compact,
+      includeHeldCards: opts.include_held_cards,
+      extras,
+      newToday,
+    });
   }
 
   // ---------- times and schedules ----------
