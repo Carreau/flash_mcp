@@ -173,6 +173,45 @@ Status against today's work; open items first.
 8. Only if the script needs it: fonts / size in app.html's CSS (`[lang="ar"]`), and script sniffing in
    `langFor` (Arabic text in a mixed field). Japanese-only features stay `LANG === "ja"` checks.
 
+## Tool surface: sharing or a language parameter (analysis, 2 Dec)
+
+Measured from test/**snapshots**/tools-*.json (chars / 4 ≈ tokens):
+
+- Each connector: 26 tools, ~16–18k tokens (ja ~18k). session_end alone is ~4.6k.
+- With ja + de + en + ar all enabled in a chat: ~66k tokens of tool definitions before a word.
+- Description text is 54% of the size; the rest is schema structure.
+- Already identical in every language: lesson_history, regrade_reviews, stale_words,
+  teaching_items; identical across the word languages: session_start, get_pending_grading,
+  delete_note, note_history, set_schedule, settings, stats. The rest differ only in content fields
+  (kanji / kana vs lemma / article / plural vs word / pos ...) and wording.
+- One connector with a `language` parameter, schemas merged (union of the content fields): ~19k
+  tokens for all five languages, i.e. about one language's cost today.
+
+Feasible: servers are already built per request with the user's stores (connectors.ts), so
+
+1. **Trim descriptions** (independent, low risk): one or two lines per tool; the shared rules
+   (rating scale, content addressing, voice lessons, times) once in the instructions, the
+   per-language grading rules returned by session_start (paid only when a lesson starts).
+   Estimate: each connector ~8–9k.
+2. **One endpoint, `language` on every tool** (bigger):
+   - The tool list is built per user: the `language` enum lists only the languages that user
+     studies (the English learner never sees Japanese fields).
+   - Merged input schemas for the model; the handler re-validates with that language's own zod
+     schema, so errors stay as precise as today.
+   - session_end / rate / nudges with a session_id take the language from the session (no
+     mismatch possible); other tools require it.
+   - Instructions: a short common text; the language's teacher rules come with session_start.
+   - Costs: one tools_hash for all languages (a change anywhere asks every teacher to reconnect);
+     a wrong `language` writes to the wrong language (mitigated by the session_id rule and by
+     each language's own content fields); the per-language snapshots become one.
+   - Migration: keep /mcp/<lang> during the switch or drop them (breaking changes are fine).
+3. Merging / dropping tools (teacher list item 3): set_schedule, update_note → update_notes,
+   bulk_import → add_words, stats; stale_words / lesson_history only if the UI needs them (it
+   uses /api, not MCP, so they're MCP-only and session_start already has both).
+
+Open question for the owner: are all connectors enabled in every chat, or can a project's chats
+enable just one? With one enabled, 2 saves nothing and only 1 and 3 matter.
+
 ## Idea (not now): source and target language as a pair
 
 Today each connector fixes both languages: /mcp/ja, /mcp/de and /mcp/en teach to an English speaker (en
