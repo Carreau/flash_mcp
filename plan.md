@@ -631,7 +631,11 @@ Decisions taken (overrule any):
 - No article column: ال is not stored in the lemma (lookup and answers accept it); words that start
   with ال by themselves (الآن, الذي) are stored as written.
 
-Open questions for the owner:
+Owner's answers (2026-12-02): the owner is the Arabic learner, a complete beginner who prefers the
+teacher to decide the details; be lenient on diacritics in writing (as implemented: missing harakat are
+fine, contradicting ones are only reported, never graded). Meanings stay in English for now.
+
+Still open (the teacher may decide):
 
 - Meaning language: English assumed. If the Arabic learner is French (see "source and target language
   as a pair"), the glosses and checks would switch to the French helpers used by en / pt (`meaningPartsFr`,
