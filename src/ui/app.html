@@ -910,6 +910,7 @@ async function route() {
   if (tab === "stats") return viewStats(tok);
   if (tab === "settings") return viewSettings(tok);
   if (tab === "feedback") return viewFeedback(tok);
+  if (tab === "teaching") return viewTeaching(tok);
   if (tab !== "review") { history.replaceState(null, "", href("review")); syncNav(true, "review"); }
   return viewReview(tok, parts[2] === "start");
 }
@@ -1709,7 +1710,9 @@ async function viewSettings(tok) {
         h("span", { class: "unit" }, days, "days"), true)) : null,
     inLang ? group("Teacher",
       h("a", { class: "set-row", href: href("feedback") }, h("span", { class: "lbl" }, "Feedback & answers to grade",
-        h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))) : null,
+        h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›")),
+      h("a", { class: "set-row", href: href("teaching") }, h("span", { class: "lbl" }, "Teaching state (debug)",
+        h("small", null, "What your teacher keeps between lessons: items, results, plan")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))) : null,
     inLang && "setAppBadge" in navigator ? group("Home screen",
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Due count on the app icon",
         h("small", null, "Add this page to your home screen (Share › Add to Home Screen) for a " + L().label +
@@ -1732,6 +1735,50 @@ async function viewSettings(tok) {
         h("small", { class: "mono" }, me?.version?.commit
           ? `${me.version.commit} · deployed ${me.version.deployed_at ? fmtDate(me.version.deployed_at) : "?"}`
           : "development build"))))].filter(Boolean));
+}
+
+// ---------- Teaching state (debug) ----------
+/** Read-only view of what the teacher agent stores: items (status, rule, results) and the last plans. */
+async function viewTeaching(tok) {
+  main.append(h("p", { class: "muted" }, "Loading…"));
+  let v;
+  try { v = await api("/api/teaching"); }
+  catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load the teaching state.")); return; }
+  if (tok !== seq) return;
+  const order = ["first_slip", "demoted", "confirm_once", "queue", "new", "solid"];
+  const items = [...(v.items || [])].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.priority - a.priority);
+  const jaOr = (t) => h("span", { lang: isJaText(t) ? "ja" : null }, t);
+  const resultLine = (r) => h("div", { class: "small" },
+    h("span", { class: "badge" }, r.result), " ",
+    `hint ${r.hint_step}${r.by_ear ? "" : " · screen"}${r.first_try ? "" : " · not first try"} · ${relTime(r.at)}`,
+    r.note ? h("div", { class: "muted" }, jaOr(r.note)) : null);
+  const itemView = (it) => h("div", { class: "feed-item" },
+    h("div", { class: "rv-meta" }, h("span", { class: "badge" }, it.status), h("span", null, it.kind),
+      it.priority ? h("span", null, `priority ${it.priority}`) : null,
+      (it.tags || []).length ? h("span", null, it.tags.join(", ")) : null,
+      h("span", { class: "push mono small" }, it.id)),
+    h("div", null, h("strong", null, jaOr(it.title))),
+    it.rule ? h("div", null, jaOr(it.rule)) : null,
+    (it.examples || []).length ? h("ul", null, it.examples.map((e) => h("li", { lang: "ja" }, plain(e)))) : null,
+    it.next_action ? h("div", { class: "muted" }, "Next: ", jaOr(it.next_action)) : null,
+    (it.results || []).length ? h("details", null, h("summary", { class: "small muted" }, `${it.results.length} result${it.results.length === 1 ? "" : "s"}`),
+      [...it.results].reverse().map(resultLine)) : null);
+  const planView = (p, i) => h("div", { class: "feed-item" },
+    h("div", { class: "rv-meta" }, h("span", { class: "badge" }, i ? "earlier plan" : "current plan"),
+      h("span", null, relTime(p.written_at)), p.scene ? h("span", null, jaOr(p.scene)) : null),
+    h("ol", null, (p.steps || []).map((st) => h("li", null, jaOr(st.text),
+      (st.item_ids || []).length ? h("span", { class: "muted mono small" }, " · " + st.item_ids.join(", ")) : null,
+      st.short_session ? h("span", { class: "muted small" }, " · short session") : null))),
+    p.notes ? h("div", { class: "muted pre" }, jaOr(p.notes)) : null);
+  const counts = order.map((st) => [st, items.filter((i) => i.status === st).length]).filter(([, n]) => n);
+  main.replaceChildren(
+    h("h2", null, "Teaching state"),
+    h("p", { class: "muted small" }, "Read-only. Written by your teacher at the end of each lesson (session_end), read at the start of the next."),
+    counts.length ? h("p", { class: "small" }, counts.map(([st, n]) => `${n} ${st}`).join(" · ")) : null,
+    h("h3", null, "Plan"),
+    (v.plans || []).length ? h("div", null, v.plans.map(planView)) : h("p", { class: "muted small" }, "No plan yet."),
+    h("h3", null, `Items (${items.length})`),
+    items.length ? h("div", null, items.map(itemView)) : h("p", { class: "muted small" }, "No items yet."));
 }
 
 // ---------- Teacher feedback ----------

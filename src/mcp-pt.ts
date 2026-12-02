@@ -15,6 +15,7 @@ import {
   hashToolDefs,
   listToolDefs,
   registerLessonHistoryTool,
+  registerTeachingTool,
   registerStaleWordsTool,
   SEEN_NOTE,
   registerNudgeTool,
@@ -639,6 +640,7 @@ function registerTools(server: McpServer, store: StorePt): void {
 
   registerNudgeTool(server, store, ptNudge);
   registerLessonHistoryTool(server, store);
+  registerTeachingTool(server, store);
   registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);
   registerNewCardSettingsTool(server, store);

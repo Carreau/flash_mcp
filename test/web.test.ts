@@ -74,6 +74,13 @@ describe("web ui", () => {
     expect((await call("/app", { headers: { "If-None-Match": etag } })).status).toBe(303);
   });
 
+  it("teaching debug view (read-only)", async () => {
+    const res = await api("/ja/teaching");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items: [], plans: [] });
+    expect((await call("/api/ja/teaching")).status).toBe(401);
+  });
+
   it("home-screen icon and manifest per language", async () => {
     // ?lang= picks the head links; each variant has its own ETag.
     const plain = await call("/app", { headers: { Cookie: cookie } });

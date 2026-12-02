@@ -208,6 +208,7 @@ describe("oauth + mcp end to end", () => {
       "settings",
       "stale_words",
       "stats",
+      "teaching_items",
       "update_deck",
       "update_note",
       "update_notes",

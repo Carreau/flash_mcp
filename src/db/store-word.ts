@@ -40,6 +40,7 @@ import {
   NEW_ORDERS,
   type NewOrder,
 } from "./core";
+import type { TeachingInput } from "./teaching";
 import { unwrapParens } from "../model/parens";
 import type { LanguageSchema } from "./schema";
 import type { BaseNoteFieldUpdate, BaseNoteInsert, Writes as CoreWrites } from "./writes";
@@ -248,7 +249,7 @@ export interface ReviewInputBase<D extends string> {
 }
 
 /** session_end's body (WordStore.sessionEnd / sessionEndDryRun). */
-export interface SessionEndBody<WI, RI> {
+export interface SessionEndBody<WI, RI> extends TeachingInput {
   /** Nudges applied in the same batch (see nudge_cards). */
   nudges?: NudgeInput[];
   /** The teacher's notes for the next lessons (see LessonInput). */
@@ -1910,6 +1911,8 @@ export class WordStore<
       return dryRun
         ? { ...duplicate, dry_run: true as const, problems: [] }
         : { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
+    // Teaching items, results and plan: validated now (throws), written in the same batch.
+    const teach = await this.planTeaching(input, sessionId, now, tz);
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
     const rw = (r: RI) => r as unknown as Rec;
     const wordOf = (r: RI) => clean(rw(r)[wc] as string | null | undefined);
@@ -2341,7 +2344,7 @@ export class WordStore<
     });
     if (dryRun) {
       const via = new Map(createdNotes.map((n) => [n.note_id, n.via]));
-      return dryRunSessionEnd({
+      const dry = dryRunSessionEnd({
         sessionId,
         summary,
         reviews: resolved.map((x) => ({
@@ -2360,7 +2363,9 @@ export class WordStore<
         addBasic: basicsOut,
         nudges: nudged,
       });
+      return teach ? { ...dry, teaching: teach.report } : dry;
     }
+    if (teach) w.post.push(...teach.stmts);
     this.closeSession(w, session, summary, requestHash, now, input, appending);
     await this.commit(w);
 
@@ -2377,6 +2382,7 @@ export class WordStore<
       ...(nudged.problems.length ? { nudge_problems: nudged.problems } : {}),
       ...base,
       summary,
+      ...(teach ? { teaching: teach.report } : {}),
       reviews: resolved.map(
         ({ p, card, note, noteCreated, cardCreated, deckMismatch, fuzzy, qualifierMismatch }, k) => {
           const { state, replayed } = final.get(card.id)!;

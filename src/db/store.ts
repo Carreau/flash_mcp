@@ -75,6 +75,7 @@ import {
   NEW_ORDERS,
   type NewOrder,
 } from "./core";
+import type { TeachingInput } from "./teaching";
 import { JA_SCHEMA } from "./schema";
 import { type NoteFieldUpdate, type NoteInsert, type Writes as CoreWrites } from "./writes";
 
@@ -297,7 +298,7 @@ export interface SeenInput {
 }
 
 /** session_end's body (Store.sessionEnd / sessionEndDryRun). */
-export interface SessionEndInput {
+export interface SessionEndInput extends TeachingInput {
   /** Nudges applied in the same batch (see nudge_cards). */
   nudges?: NudgeInput[];
   /** The teacher's notes for the next lessons (see LessonInput). */
@@ -2197,6 +2198,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       return dryRun
         ? { ...duplicate, dry_run: true as const, problems: [] }
         : { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
+    // Teaching items, results and plan: validated now (throws), written in the same batch.
+    const teach = await this.planTeaching(input, sessionId, now, tz);
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
 
     // ---- validation (throws, nothing written) ----
@@ -2609,7 +2612,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     }
     if (dryRun) {
       const via = new Map(createdNotes.map((n) => [n.note_id, n.via]));
-      return dryRunSessionEnd({
+      const dry = dryRunSessionEnd({
         sessionId,
         summary,
         reviews: resolved.map(({ p, card, note, noteCreated, cardCreated, deckMismatch }) => ({
@@ -2629,7 +2632,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         addBasic: basicsOut,
         nudges: nudged,
       });
+      return teach ? { ...dry, teaching: teach.report } : dry;
     }
+    if (teach) w.post.push(...teach.stmts);
     this.closeSession(w, session, summary, requestHash, now, input, appending);
     await this.commit(w);
 
@@ -2646,6 +2651,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       ...(nudged.problems.length ? { nudge_problems: nudged.problems } : {}),
       ...base,
       summary,
+      ...(teach ? { teaching: teach.report } : {}),
       reviews: resolved.map(({ p, card, note, noteCreated, cardCreated, deckMismatch }, k) => {
         const { state, replayed } = final.get(card.id)!;
         const e = entries[k]!;

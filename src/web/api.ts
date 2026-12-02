@@ -269,6 +269,8 @@ async function shared(api: Api, store: Store | WordStore, lang: UiLang): Promise
     ]);
     return json({ ...view, forecast });
   }
+  // Debug page: the teacher's items, their results and the last plans (read-only).
+  if (m === "GET" && path === "/teaching") return json(await store.teachingView());
   if (m === "GET" && path === "/browse") return json(await store.browseNotes(browseOptions(q)));
   if (m === "GET" && path === "/notes") {
     const type = str(q.get("type"));

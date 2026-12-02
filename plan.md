@@ -29,29 +29,18 @@ suspended`, `word_candidates` when `front_contains` / `back_contains` finds no b
 `new_order`, and one home-screen icon + manifest per language with a due-count badge (issue #5 wording
 fixed too). Left for later, highest priority first:
 
-1. **Teaching state on the server** (Em agreed). Today the lesson state lives in 4–5 prose documents the
-   teacher reads (~60 KB) and rewrites at every lesson; they drift from the cards. Move the state, not
-   the teaching rules, into tables shared by all languages (language column, like study_sessions):
-   - `items`: teachable points that are not one word card: id (teacher-chosen slug), kind (grammar |
-     phrase_em | phrase_teacher | listening | word_check), title, rule (one line), examples (furigana
-     markup), status (new | queue | confirm_once | solid | first_slip | demoted), priority,
-     next_action, note_ids, tags.
-   - `item_results`: one per item per exercise: result (right | right_after_hint | wrong | unprompted |
-     typed | with_screen), hint_step 0–4, by_ear, first_try, note, at, session_id.
-   - Status rules the server proposes (teacher confirms in session_end): production solid = first try
-     at hint step ≤ 1, by ear, no screen, in two sessions, no first-try slip in the latest; listening
-     solid = right in two sessions; Em's phrase solid = unprompted in two sessions; a solid item that
-     slips → first_slip, a second slip in another session → demoted. typed / with_screen never promote.
-   - `plan`: the next-session plan written by session_end (scene, ordered steps {text, item_ids,
-     short_session}, notes); session_start returns it with the top of the queue (status, latest
-     result, next_action) and the red-thread phrases.
-   - `exercises` (optional, replaces the daily log): prompt (ja + en), answer, result, hint step, by ear
-     or screen; searchable so a prompt is never reused.
-   - Word status from existing data: "new" until seen or reviewed in lessons of two different sessions.
-   - `teaching_export`: compact markdown views (queue + plan, solid items + well-known words, word notes
-     by topic tag) so the project documents can be regenerated or dropped.
-   - All written in session_end's atomic batch; a one-off bulk call to create items from the handoff.
-   - Count item_results / plan writes as "not empty" in `emptySessionSql`.
+1. **Teaching state on the server** (Em agreed). First slice done (migration 0020, `src/db/teaching.ts`,
+   `src/model/teaching.ts`): `teach_items`, `teach_item_results`, `teach_plans` shared by all languages;
+   session_end `items` / `item_results` / `plan` / `accept_status_proposals` in the same batch (status
+   rules only proposed unless accepted or set explicitly); session_start `teaching` (plan, queue, red
+   thread, counts); `teaching_items` tool (upsert + list); read-only debug page `#/<lang>/teaching`
+   (Settings › Teacher). Teaching writes make a session non-empty. Still to do:
+   - `exercises` (prompt ja + en, answer, result, hint step, by ear / screen), searchable, so a prompt
+     is never reused; replaces the daily log.
+   - Word status from existing data: "new" until seen or reviewed in lessons of two sessions.
+   - `teaching_export`: compact markdown views (queue + plan, solid items + well-known words, word
+     notes by topic tag) so the project documents can be regenerated or dropped.
+   - Maybe: let the teacher delete or rename an item (today: set it solid, or keep it).
 2. **Shorter results.** `compact` (or a lean default) on: get_pending_grading (card_id, shown face
    text, expected, accept, trap, answer, answered_at; no ruby / display), rate (card_id, rating,
    next_due), update_notes (note_id, changed fields, furigana_problems), session_end dry_run nudges (one
@@ -83,6 +72,14 @@ fixed too). Left for later, highest priority first:
      extra.alt_*, small meaning typos, an "I was right" button; a shared saved filter (tag + directions)
      for kanji / katakana reading practice.
 5. **Possibly drop**: set_schedule (migration only), ask_mode "grouped" if the UI doesn't need it.
+
+## Idea (not now): source and target language as a pair
+
+Today each connector fixes both languages: /mcp/ja, /mcp/de and /mcp/en teach to an English speaker (en
+meanings in French for a French learner), /mcp/pt to a French speaker. At some point we may want to expose
+both sides, e.g. routes like `/mcp/fr/en`, `/mcp/fr/ja` (learner's language / studied language), or keep one
+route per studied language and make the meaning language a per-user (or per-deck) preference if it turns out
+to be only a UI / grading concern. TBD; no change needed now.
 
 ## Context
 

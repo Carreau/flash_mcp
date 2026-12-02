@@ -13,6 +13,8 @@ import { formatLocal, isValidTz, localDayBounds, parseTime } from "../model/time
 import { BASIC_DIRECTIONS, type BasicDirection, DEFAULT_BASIC_DIRECTIONS } from "../model/directions";
 import type { LanguageSchema, LanguageTables } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
+import { Teaching, type TeachItemInput, type TeachingInput } from "./teaching";
+import type { ItemKind, ItemStatus } from "../model/teaching";
 
 // Language-neutral store core: everything that only needs cards, review history,
 // pending answers, decks and study sessions, parameterised by one language's table
@@ -2520,6 +2522,7 @@ export class StoreCore<
     // The last 3 lessons, plus any other closed in the last 24 h (up to 10); empty sessions are only counted.
     const recent = await this.recentLessons(10, (l, i) => i < 3 || Date.parse(l.ended_at!) >= now - 24 * HOUR);
     const stale = await this.staleRows({ days: STALE_DAYS, decks: opts.decks ?? undefined, limit: 5 }, now);
+    const teaching = await this.teaching.brief();
     return {
       sessionId,
       since,
@@ -2531,8 +2534,50 @@ export class StoreCore<
         ...(recent.empty_sessions_skipped ? { empty_sessions_skipped: recent.empty_sessions_skipped } : {}),
         // The words not seen in a lesson for the longest (see staleWords), first 5.
         ...(stale.total ? { stale_words: { days: STALE_DAYS, total: stale.total, words: stale.words } } : {}),
+        // The teacher's own state: the plan for this lesson, the queue of items, the red thread.
+        ...(teaching ? { teaching } : {}),
       },
     };
+  }
+
+  // ---------- teaching state (src/db/teaching.ts) ----------
+
+  /** The teacher's items, results and plans for this language. */
+  protected get teaching() {
+    return new Teaching(this.db, this.userId, this.schema.sessionLanguage);
+  }
+
+  /**
+   * session_end's teaching fields: validated (throws), then the statements to add to the session's
+   * batch and the report for the result; null when there are none.
+   */
+  protected planTeaching(input: TeachingInput, sessionId: string, now: number, tz: string) {
+    return this.teaching.plan(input, sessionId, now, (v) => this.parseReviewTime(v, now, tz));
+  }
+
+  /** teaching_items: create or edit items (upsert), then list them with their latest results. */
+  async teachingItems(opts: {
+    upsert?: TeachItemInput[];
+    ids?: string[];
+    status?: ItemStatus[];
+    kind?: ItemKind;
+    tag?: string;
+    results?: number;
+  }) {
+    const t = this.teaching;
+    const changed = opts.upsert?.length ? await t.upsert(opts.upsert, this.clock()) : null;
+    const ids = opts.ids ?? (changed ? [...changed.created, ...changed.updated] : undefined);
+    const items = await t.list({ ...opts, ids });
+    return {
+      ...(changed?.created.length ? { created: changed.created } : {}),
+      ...(changed?.updated.length ? { updated: changed.updated } : {}),
+      items,
+    };
+  }
+
+  /** The app's debug page of the teaching state. */
+  async teachingView() {
+    return this.teaching.view();
   }
 
   /**
@@ -2751,13 +2796,6 @@ export class StoreCore<
   }
 
   /**
-   * The last closed lessons of this language, newest first: when, kind, the teacher's
-   * lesson_note / next_steps, and what was reviewed (count, again/hard/good/easy, share recalled).
-   * Empty sessions (no review, seen mark, lesson_note or next_steps, e.g. opened and auto-closed)
-   * are left out and counted in empty_sessions_skipped, over the time the kept lessons cover
-   * (all time when every lesson is shown). `keep` filters the lessons further (session_start).
-   */
-  /**
    * Word notes whose faces (meaning, word, kana / kanji) contain `fragment`, case-insensitive, up to
    * `limit`: suggestions when front_contains / back_contains finds no basic note (a lesson phrase
    * may be stored as a word note, e.g. まだ 思い出せません).
@@ -2778,16 +2816,25 @@ export class StoreCore<
 
   /**
    * SQL condition: session `s` (an alias of study_sessions) saved nothing: no review, seen mark,
-   * lesson_note or next_steps. Such sessions don't count as lessons (lesson_history) and don't set
+   * lesson_note, next_steps, teaching item result or plan. Such sessions don't count as lessons (lesson_history) and don't set
    * session_start's since.
    */
   protected emptySessionSql(s: string) {
     const t = this.t;
     return `(NOT EXISTS (SELECT 1 FROM ${t.reviewLog} r WHERE r.session_id = ${s}.id AND r.user_id = ${s}.user_id)
       AND ${s}.lesson_note IS NULL AND ${s}.next_steps IS NULL
-      AND NOT EXISTS (SELECT 1 FROM note_seen ns WHERE ns.session_id = ${s}.id AND ns.user_id = ${s}.user_id AND ns.language = '${this.schema.language}'))`;
+      AND NOT EXISTS (SELECT 1 FROM note_seen ns WHERE ns.session_id = ${s}.id AND ns.user_id = ${s}.user_id AND ns.language = '${this.schema.language}')
+      AND NOT EXISTS (SELECT 1 FROM teach_item_results tr WHERE tr.session_id = ${s}.id AND tr.user_id = ${s}.user_id)
+      AND NOT EXISTS (SELECT 1 FROM teach_plans tp WHERE tp.session_id = ${s}.id AND tp.user_id = ${s}.user_id))`;
   }
 
+  /**
+   * The last closed lessons of this language, newest first: when, kind, the teacher's
+   * lesson_note / next_steps, and what was reviewed (count, again/hard/good/easy, share recalled).
+   * Empty sessions (no review, seen mark, lesson_note or next_steps, e.g. opened and auto-closed)
+   * are left out and counted in empty_sessions_skipped, over the time the kept lessons cover
+   * (all time when every lesson is shown). `keep` filters the lessons further (session_start).
+   */
   protected async recentLessons(
     limit: number,
     keep: (l: { ended_at: string | null }, i: number) => boolean = () => true,

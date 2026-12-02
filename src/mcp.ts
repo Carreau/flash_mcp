@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./model/directions";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
 import { type NudgeInput, compactSessionEnd } from "./db/core";
+import { ITEM_KINDS, ITEM_RESULTS, ITEM_STATUSES } from "./model/teaching";
 import { FIELD_MAX, type Store, UserError } from "./db/store";
 
 // Length limits keep every value (and every set-based insert chunk) far below D1's limits.
@@ -78,7 +79,7 @@ export function tzSchema() {
  * tools/list until the connector is reconnected, and this stateless server can't push
  * tools/list_changed, so session_start reports both and the instructions say what to do.
  */
-export const SERVER_DATE = "2026-11-29";
+export const SERVER_DATE = "2026-12-02";
 
 /** Stable JSON: object keys sorted, so the hash doesn't depend on property order. */
 function stableJson(v: unknown): string {
@@ -275,13 +276,111 @@ export const lessonFields = <N extends z.ZodType>(nudge: N) => ({
     .max(4000)
     .optional()
     .describe("What the next lesson should do (words or patterns to reinforce, what to introduce)."),
+  ...teachingFields,
 });
+
+const teachItem = z.object({
+  id: z.string().max(64).describe("Your own short slug, e.g. i-adj-past; stable across lessons"),
+  kind: z.enum(ITEM_KINDS).optional().describe("Required for a new item"),
+  title: z.string().max(200).optional().describe("Required for a new item, e.g. 'adjective past tense, production'"),
+  rule: z.string().max(500).nullish().describe("One line: the rule to apply"),
+  examples: z.array(z.string().max(500)).max(20).nullish().describe("Example sentences"),
+  status: z
+    .enum(ITEM_STATUSES)
+    .optional()
+    .describe("Set it to confirm a status_proposal or decide yourself; new items start as new"),
+  priority: z.number().int().min(-1000).max(1000).optional().describe("Higher comes first in the queue (default 0)"),
+  next_action: z.string().max(500).nullish().describe("One line: what to do with it next"),
+  note_ids: z.array(z.string()).max(50).nullish().describe("Linked notes (cards are not created or rescheduled)"),
+  tags: z.array(z.string().max(50)).max(20).nullish().describe('"red-thread" marks the phrases checked every lesson'),
+});
+
+/** session_end's teaching fields (every language): the teacher's own lesson state. */
+const teachingFields = {
+  items: z
+    .array(teachItem)
+    .max(200)
+    .optional()
+    .describe(
+      "Teaching items: points that are not one word card (grammar pattern, particle rule, a phrase of the learner's (phrase_em) or yours (phrase_teacher), a listening skill, a word check). Created or edited by id: only the fields given change.",
+    ),
+  item_results: z
+    .array(
+      z.object({
+        item_id: z.string().max(64),
+        result: z.enum(ITEM_RESULTS),
+        hint_step: z.number().int().min(0).max(4).optional().describe("0 = no hint (default) to 4"),
+        by_ear: z.boolean().optional().describe("Default true; false when the learner read it from the screen"),
+        first_try: z
+          .boolean()
+          .optional()
+          .describe("Default: true for right / unprompted, false for right_after_hint / wrong"),
+        note: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("What happened, in a few words (wrong form, hint given, correction)"),
+        at: z.string().optional().describe("When (ISO or local time); default now"),
+      }),
+    )
+    .max(300)
+    .optional()
+    .describe(
+      "One result per item per exercise. The server proposes status changes from them (status_proposals): production solid = first try at hint step 0-1, by ear, in two sessions with no slip in the latest; listening solid = right by ear in two sessions; phrase_em solid = unprompted in two sessions; a solid item that slips → first_slip, a second slip in another session → demoted. typed and with_screen never promote. Results for unknown items are skipped (teaching.problems).",
+    ),
+  plan: z
+    .object({
+      scene: z.string().max(200).nullish(),
+      steps: z
+        .array(
+          z.object({
+            text: z.string().max(500),
+            item_ids: z.array(z.string().max(64)).max(20).optional(),
+            short_session: z.boolean().optional().describe("Keep this step in a short session"),
+          }),
+        )
+        .max(30),
+      notes: z.string().max(2000).nullish(),
+    })
+    .optional()
+    .describe("The next lesson's plan; session_start returns the latest one in teaching.plan"),
+  accept_status_proposals: z
+    .boolean()
+    .optional()
+    .describe("Apply the status changes proposed from this call's item_results (default false: proposed only)"),
+};
+
+/** teaching_items: the same tool in every language's server. */
+export function registerTeachingTool(
+  server: McpServer,
+  store: { teachingItems: (opts: Record<string, unknown>) => Promise<unknown> },
+) {
+  server.registerTool(
+    "teaching_items",
+    {
+      description:
+        "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). " +
+        "session_start already returns the queue, the red thread and the plan in `teaching`.",
+      inputSchema: z.object({
+        upsert: z.array(teachItem).max(200).optional(),
+        ids: z.array(z.string().max(64)).max(200).optional(),
+        status: z.array(z.enum(ITEM_STATUSES)).optional(),
+        kind: z.enum(ITEM_KINDS).optional(),
+        tag: z.string().max(50).optional(),
+        results: z.number().int().min(0).max(20).optional().describe("Latest results per item (default 3)"),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    wrap(async (a) => store.teachingItems(a)),
+  );
+}
 export const RECENT_LESSONS_NOTE =
   "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
   "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. " +
   "empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. " +
   "stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. " +
-  "struggled_since[].last_failed.review_id can go straight to regrade_reviews.";
+  "struggled_since[].last_failed.review_id can go straight to regrade_reviews. " +
+  "teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (first_slip, demoted, confirm_once, queue, new; then priority) with next_action and the latest result, the red_thread items (tag red-thread) and items_by_status.";
 
 /** session_end `seen` description (every language). */
 export const SEEN_NOTE =
@@ -1066,6 +1165,7 @@ function registerTools(server: McpServer, store: Store): void {
 
   registerNudgeTool(server, store, jaNudge);
   registerLessonHistoryTool(server, store);
+  registerTeachingTool(server, store);
   registerStaleWordsTool(server, store);
   registerRegradeTool(server, store);
 
