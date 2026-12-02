@@ -73,6 +73,31 @@ fixed too). Left for later, highest priority first:
      for kanji / katakana reading practice.
 5. **Possibly drop**: set_schedule (migration only), ask_mode "grouped" if the UI doesn't need it.
 
+## Consolidation roadmap (advisor review, 2026-12-02)
+
+R0 done: `test/mcp.test.ts` pins every connector's full tool surface (`test/__snapshots__/tools-*.json`);
+refactors must keep them byte-identical (no tools_hash change, no reconnect). Next, in order:
+
+- **R2 language registry** (`src/languages.ts`): one entry per language (schema, store factory, MCP
+  path + server, display names, html lang, dir rtl/ltr, meaning language, faces, articles, edit
+  fields) used by index.ts, web/api.ts (UI_LANGUAGES, TABLES, WORD_EDIT_FIELDS, makeWordStore),
+  routes.ts / make-icons.ts names, and the UI (served via /api/languages instead of hard-coded LANGS).
+- **R1 word-connector factory** `registerWordTools(server, store, cfg)`: mcp-de/en/pt share the same
+  24 tools; only texts, directions, word fields and parts differ. ~850 lines less; a new word language
+  ≈150 lines. Japanese (src/mcp.ts) stays separate.
+- **R3 test helpers** (`test/helpers.ts`: clock, count, makeUser, worker + login) and a
+  `describe.each` contract suite for word languages.
+- **R4** Japanese store on `this.t.*` (32 hard-coded table names), then move sessionStart, decks /
+  directions, deleteNotes, feedbackInbox, search / browse into core.
+- **R5 (optional, high risk)** one endSession skeleton with hooks, after R4.
+- Not recommended: Japanese as a WordStore subclass (two written faces, no fold columns, furigana).
+- Schema: keep per-language tables; instead a generator for a new language's migration and a test that
+  copied tables match across languages.
+
+Small findings: word-language updateDeck(apply_to_existing) rewrites enabled_directions on every note
+even when unchanged (Japanese only when changed); Japanese createDeck stores the description without
+clean(); app.html faceLabel hard-codes "meaning (French)" for en/pt instead of the language's meaning.
+
 ## Idea (not now): source and target language as a pair
 
 Today each connector fixes both languages: /mcp/ja, /mcp/de and /mcp/en teach to an English speaker (en

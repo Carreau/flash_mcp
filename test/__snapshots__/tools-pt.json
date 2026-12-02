@@ -1,0 +1,3094 @@
+[
+ {
+  "name": "session_start",
+  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. struggled_since[].last_failed.review_id can go straight to regrade_reviews. teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (first_slip, demoted, confirm_once, queue, new; then priority) with next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, plus open_sessions (<12 h, never closed), server_version/tools_hash, new_today (today's new-note budget, see get_due) and the first due prompts (like get_due).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "decks": {
+     "description": "Deck names; all when omitted",
+     "maxItems": 50,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "kind": {
+     "description": "voice: reviews default to source 'lesson'",
+     "type": "string",
+     "enum": [
+      "text",
+      "voice"
+     ]
+    },
+    "since": {
+     "description": "Override the window start (ISO or local 'YYYY-MM-DD HH:mm')",
+     "type": "string"
+    },
+    "include_due": {
+     "description": "Default true",
+     "type": "boolean"
+    },
+    "compact": {
+     "description": "Only counts, struggled_since (with failed answers), pending_grading, patterns and recent_lessons; no prompts (e.g. the start of a voice lesson)",
+     "type": "boolean"
+    },
+    "include_held_cards": {
+     "description": "List the held-back cards (default: counts only)",
+     "type": "boolean"
+    },
+    "due_limit": {
+     "description": "Default 20 notes",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "ask_mode": {
+     "description": "grouped (default): all due faces for the shown face at once; single: one card per prompt",
+     "type": "string",
+     "enum": [
+      "grouped",
+      "single"
+     ]
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "session_end",
+  "description": "Returns progress when reviews were saved: recalled share vs previous_lessons_recalled (last 5 lessons), new_cards_started, lapsed and now_stable (stability reached 21 days) with their notes. Tell the learner, and write lesson_note / next_steps from it. Close a study session and write everything in ONE atomic batch: add_words/add_basic, then reviews, then the end time. A review names its card by card_id or by content: word {lemma, article?, direction, rating, parts?} (folded match: accents, ç and case ignored; article/deck/meaning narrow; no exact match → same sound, flagged fuzzy) or basic {front, direction?}. Unknown words are created when meaning is given, unknown basic notes when back is given. Ambiguous/unmatched entries are skipped and listed in problems. The exact same call again returns duplicate_request; a closed session is refused unless append: true. Voice sessions: reviews without reviewed_at are spread evenly, in order, between the session's start and its end. Returns summary, progress, problems, fuzzy, notes created; verbose: true adds per review next due and interval_days (null for early). dry_run: true checks the batch without writing. Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "session_id": {
+     "type": "string"
+    },
+    "reviews": {
+     "maxItems": 300,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "card_id": {
+        "type": "string"
+       },
+       "deck": {
+        "description": "Narrows matching; deck for a created word",
+        "type": "string",
+        "maxLength": 200
+       },
+       "lemma": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "plural": {
+        "description": "Only used when the word is created",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "description": "Tells apart homographs without an article (como verb / como adverb); also used when the word is created",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "meaning": {
+        "description": "Creates an unknown word; disambiguates",
+        "type": "string",
+        "maxLength": 2000
+       },
+       "front": {
+        "description": "Basic note front (instead of lemma)",
+        "type": "string",
+        "maxLength": 2000
+       },
+       "front_contains": {
+        "description": "Basic note whose front contains this text (case, spaces and {…|…} markup ignored); only when exactly one note matches (deck narrows), else skipped as ambiguous with candidates",
+        "type": "string",
+        "maxLength": 500
+       },
+       "back_contains": {
+        "description": "Same on the back (with front_contains: both must match)",
+        "type": "string",
+        "maxLength": 500
+       },
+       "back": {
+        "description": "Creates an unknown basic note",
+        "type": "string",
+        "maxLength": 2000
+       },
+       "direction": {
+        "description": "Required for words; basic defaults to front>back",
+        "type": "string",
+        "enum": [
+         "pt>meaning",
+         "meaning>pt",
+         "front>back",
+         "back>front"
+        ]
+       },
+       "rating": {
+        "type": "string",
+        "enum": [
+         "again",
+         "hard",
+         "good",
+         "easy"
+        ]
+       },
+       "parts": {
+        "description": "Per-part result of a noun answer, e.g. {article: false} (word right, article wrong → rating hard)",
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "article": {
+            "type": "boolean"
+           },
+           "word": {
+            "type": "boolean"
+           },
+           "plural": {
+            "type": "boolean"
+           }
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "reviewed_at": {
+        "description": "ISO with offset, or local 'YYYY-MM-DD HH:mm'. Default now",
+        "type": "string"
+       },
+       "answer": {
+        "description": "What the learner said/typed",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "source": {
+        "type": "string",
+        "enum": [
+         "chat",
+         "lesson",
+         "self",
+         "ui"
+        ]
+       },
+       "notes": {
+        "description": "Only used when the note is created",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "trap": {
+        "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "description": "Only used when the note is created",
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       },
+       "feedback": {
+        "description": "Short feedback for the learner on this answer (shown in the UI and feedback inbox)",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "verified": {
+        "description": "false = judged correct but couldn't be checked. Default true",
+        "type": "boolean"
+       },
+       "early": {
+        "description": "true = volunteered answer for a card that wasn't asked: kept in history, schedule NOT changed",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "rating"
+      ]
+     }
+    },
+    "add_words": {
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "deck": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "lemma": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "Without article: 'gato'. Raw teacher text is parsed: 'o pão, os pães', 'o gato, -s', 'uma mesa', 'fazer (fiz, feito)'"
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "plural": {
+        "description": "'os pães' (or 'pães'); '–' = no plural. Give it for irregular plurals (-ão, -l, -m…); when given, meaning>pt also asks it",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "description": "noun | verb | adjective | adverb | preposition | possessive | phrase | ... (adv → adverb). Tells apart words without an article (como verb / como adverb)",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "verb_forms": {
+        "description": "Irregular verbs, free text, e.g. 'eu faço, ele fez, feito'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "meaning": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "French; separate alternatives with , ; or /"
+       },
+       "notes": {
+        "description": "Explanation/usage; shown after the answer",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "trap": {
+        "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       },
+       "directions": {
+        "description": "Override the deck's default directions for this new note",
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": [
+          "pt>meaning",
+          "meaning>pt"
+         ]
+        }
+       },
+       "extra": {
+        "description": "alt_meanings (array), example",
+        "anyOf": [
+         {
+          "type": "object",
+          "propertyNames": {
+           "type": "string"
+          },
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "lemma",
+       "meaning"
+      ]
+     }
+    },
+    "add_basic": {
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "deck": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "front": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "Portuguese sentence"
+       },
+       "back": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "French translation"
+       },
+       "accept": {
+        "description": "Other correct translations",
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       },
+       "reversible": {
+        "description": "Also create a back>front card",
+        "type": "boolean"
+       },
+       "directions": {
+        "description": "Directions for this new note, e.g. ['back>front'] = production only; overrides reversible and the deck's basic_directions",
+        "minItems": 1,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": [
+          "front>back",
+          "back>front"
+         ]
+        }
+       },
+       "notes": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "trap": {
+        "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       },
+       "extra": {
+        "anyOf": [
+         {
+          "type": "object",
+          "propertyNames": {
+           "type": "string"
+          },
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "front",
+       "back"
+      ]
+     }
+    },
+    "deck": {
+     "description": "Default deck for created notes (else the session's single deck, else your only deck)",
+     "type": "string",
+     "maxLength": 200
+    },
+    "on_conflict": {
+     "description": "Existing word: same article + lemma; with no article given, the note with the same lemma (accents count when given: está is not esta; an accentless form matches either, so give pos for short words like esta / está, e / é, por / pôr) and, when both have one, the same pos (canto noun vs canto verb); several → ambiguous with candidates. Conflicts report matched (the note) and reason. Then: skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty notes/trap/plural/verb_forms). Schedules are kept.",
+     "type": "string",
+     "enum": [
+      "skip",
+      "update",
+      "merge"
+     ]
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "chat",
+      "lesson",
+      "self",
+      "ui"
+     ]
+    },
+    "nudges": {
+     "description": "Nudges applied in the same batch (like nudge_cards; card_id or content): words used well (later) or badly (sooner) in sentences or conversation. Skipped for cards rated in this call; unknown or ambiguous ones are listed in nudge_problems.",
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "card_id": {
+        "description": "Exact card; otherwise name it by content",
+        "type": "string"
+       },
+       "lemma": {
+        "description": "Word, matched like a session_end review",
+        "type": "string",
+        "maxLength": 200
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "description": "Tells apart homographs without an article",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "front": {
+        "description": "Basic note front",
+        "type": "string",
+        "maxLength": 2000
+       },
+       "front_contains": {
+        "description": "Basic note whose front contains this text (case, spaces and {…|…} markup ignored); only when exactly one note matches (deck narrows), else skipped as ambiguous with candidates",
+        "type": "string",
+        "maxLength": 500
+       },
+       "back_contains": {
+        "description": "Same on the back (with front_contains: both must match)",
+        "type": "string",
+        "maxLength": 500
+       },
+       "deck": {
+        "description": "Narrows content matching",
+        "type": "string",
+        "maxLength": 200
+       },
+       "direction": {
+        "description": "With content: the card to nudge; omitted → all of the note's active cards (unsuspend: all its cards)",
+        "type": "string",
+        "enum": [
+         "pt>meaning",
+         "meaning>pt",
+         "front>back",
+         "back>front"
+        ]
+       },
+       "action": {
+        "type": "string",
+        "enum": [
+         "later",
+         "sooner",
+         "due",
+         "reset",
+         "suspend",
+         "unsuspend"
+        ]
+       },
+       "weight": {
+        "description": "later only (default 0.5)",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "due": {
+        "description": "due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'",
+        "type": "string"
+       },
+       "reason": {
+        "description": "Short reason, kept in the nudge log",
+        "type": "string",
+        "maxLength": 500
+       }
+      },
+      "required": [
+       "action"
+      ]
+     }
+    },
+    "lesson_note": {
+     "description": "Your note on this lesson for the next teacher (who won't see this conversation): what was covered, what went wrong and why, anything about the learner worth remembering. A few lines.",
+     "type": "string",
+     "maxLength": 4000
+    },
+    "next_steps": {
+     "description": "What the next lesson should do (words or patterns to reinforce, what to introduce).",
+     "type": "string",
+     "maxLength": 4000
+    },
+    "items": {
+     "description": "Teaching items: points that are not one word card (grammar pattern, particle rule, a phrase of the learner's (phrase_em) or yours (phrase_teacher), a listening skill, a word check). Created or edited by id: only the fields given change.",
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "maxLength": 64,
+        "description": "Your own short slug, e.g. i-adj-past; stable across lessons"
+       },
+       "kind": {
+        "description": "Required for a new item",
+        "type": "string",
+        "enum": [
+         "grammar",
+         "phrase_em",
+         "phrase_teacher",
+         "listening",
+         "word_check"
+        ]
+       },
+       "title": {
+        "description": "Required for a new item, e.g. 'adjective past tense, production'",
+        "type": "string",
+        "maxLength": 200
+       },
+       "rule": {
+        "description": "One line: the rule to apply",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "examples": {
+        "description": "Example sentences",
+        "anyOf": [
+         {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 500
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "status": {
+        "description": "Set it to confirm a status_proposal or decide yourself; new items start as new",
+        "type": "string",
+        "enum": [
+         "new",
+         "queue",
+         "confirm_once",
+         "solid",
+         "first_slip",
+         "demoted"
+        ]
+       },
+       "priority": {
+        "description": "Higher comes first in the queue (default 0)",
+        "type": "integer",
+        "minimum": -1000,
+        "maximum": 1000
+       },
+       "next_action": {
+        "description": "One line: what to do with it next",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "note_ids": {
+        "description": "Linked notes (cards are not created or rescheduled)",
+        "anyOf": [
+         {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "description": "\"red-thread\" marks the phrases checked every lesson",
+        "anyOf": [
+         {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 50
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "id"
+      ]
+     }
+    },
+    "item_results": {
+     "description": "One result per item per exercise. The server proposes status changes from them (status_proposals): production solid = first try at hint step 0-1, by ear, in two sessions with no slip in the latest; listening solid = right by ear in two sessions; phrase_em solid = unprompted in two sessions; a solid item that slips → first_slip, a second slip in another session → demoted. typed and with_screen never promote. Results for unknown items are skipped (teaching.problems).",
+     "maxItems": 300,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "item_id": {
+        "type": "string",
+        "maxLength": 64
+       },
+       "result": {
+        "type": "string",
+        "enum": [
+         "right",
+         "right_after_hint",
+         "wrong",
+         "unprompted",
+         "typed",
+         "with_screen"
+        ]
+       },
+       "hint_step": {
+        "description": "0 = no hint (default) to 4",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4
+       },
+       "by_ear": {
+        "description": "Default true; false when the learner read it from the screen",
+        "type": "boolean"
+       },
+       "first_try": {
+        "description": "Default: true for right / unprompted, false for right_after_hint / wrong",
+        "type": "boolean"
+       },
+       "note": {
+        "description": "What happened, in a few words (wrong form, hint given, correction)",
+        "type": "string",
+        "maxLength": 500
+       },
+       "at": {
+        "description": "When (ISO or local time); default now",
+        "type": "string"
+       }
+      },
+      "required": [
+       "item_id",
+       "result"
+      ]
+     }
+    },
+    "plan": {
+     "description": "The next lesson's plan; session_start returns the latest one in teaching.plan",
+     "type": "object",
+     "properties": {
+      "scene": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "steps": {
+       "maxItems": 30,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "maxLength": 500
+         },
+         "item_ids": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 64
+          }
+         },
+         "short_session": {
+          "description": "Keep this step in a short session",
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "text"
+        ]
+       }
+      },
+      "notes": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 2000
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "steps"
+     ]
+    },
+    "accept_status_proposals": {
+     "description": "Apply the status changes proposed from this call's item_results (default false: proposed only)",
+     "type": "boolean"
+    },
+    "append": {
+     "type": "boolean"
+    },
+    "seen": {
+     "description": "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' for stale_words; no review, no nudge, schedule untouched. Matched like content reviews; an unknown word is created (deck's default directions) when meaning is given; ambiguous/unmatched entries are listed in problems with field 'seen'. at: default now. A plain string is a lemma (an article in it counts, e.g. \"a capital\").",
+     "maxItems": 300,
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "object",
+        "properties": {
+         "lemma": {
+          "type": "string",
+          "maxLength": 200
+         },
+         "article": {
+          "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+          "anyOf": [
+           {
+            "type": "string",
+            "enum": [
+             "o",
+             "a",
+             "os",
+             "as"
+            ]
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "pos": {
+          "description": "Narrows homographs without an article",
+          "anyOf": [
+           {
+            "type": "string",
+            "maxLength": 200
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "meaning": {
+          "description": "Creates an unknown word; disambiguates",
+          "type": "string",
+          "maxLength": 2000
+         },
+         "deck": {
+          "type": "string",
+          "maxLength": 200
+         },
+         "at": {
+          "description": "ISO with offset, or local 'YYYY-MM-DD HH:mm'",
+          "type": "string"
+         }
+        },
+        "required": [
+         "lemma"
+        ]
+       }
+      ]
+     }
+    },
+    "verbose": {
+     "description": "Default false: compact result (summary, progress, problems, fuzzy/deck_mismatch matches, notes_created as faces + note_id, nudge_problems). true: also one block per review (card_id, reviewed_at, state, next_due, interval_days) and every add_words/add_basic/nudge entry",
+     "type": "boolean"
+    },
+    "dry_run": {
+     "description": "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and the nudges' cards. Validation errors still throw. Then send the same call without dry_run",
+     "type": "boolean"
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "session_id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_decks",
+  "description": "List Portuguese decks with note, card and due counts and default directions.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "create_deck",
+  "description": "Create a deck (also created on first add). default_directions for new word notes: default pt>meaning + meaning>pt; ['pt>meaning'] = recognition only.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "description": {
+     "type": "string",
+     "maxLength": 2000
+    },
+    "default_directions": {
+     "minItems": 1,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "pt>meaning",
+       "meaning>pt"
+      ]
+     }
+    },
+    "basic_directions": {
+     "description": "Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only",
+     "minItems": 1,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "front>back",
+       "back>front"
+      ]
+     }
+    }
+   },
+   "required": [
+    "name"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update_deck",
+  "description": "Change a deck's description, default_directions (word notes) or basic_directions (sentence notes). apply_to_existing: also switch every word note in the deck (switched-off cards are suspended, never deleted).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "default_directions": {
+     "minItems": 1,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "pt>meaning",
+       "meaning>pt"
+      ]
+     }
+    },
+    "basic_directions": {
+     "description": "Directions new basic (sentence) notes get; default front>back. ['back>front'] = production only",
+     "minItems": 1,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "front>back",
+       "back>front"
+      ]
+     }
+    },
+    "description": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 2000
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "apply_to_existing": {
+     "type": "boolean"
+    },
+    "new_order": {
+     "description": "Order of the deck's new notes in get_due and the UI (after due reviews, within the daily new budget): oldest / newest note first, or random (a fixed shuffle). null: back to the default (by card creation, oldest first)",
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "oldest",
+        "newest",
+        "random"
+       ]
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "name"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add_words",
+  "description": "Add Portuguese words (nouns with gender article and plural, verbs, adjectives, phrases). Fields given explicitly win over what is parsed from raw text in lemma. Returns status per word and parse warnings.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "words": {
+     "minItems": 1,
+     "maxItems": 100,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "lemma": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "Without article: 'gato'. Raw teacher text is parsed: 'o pão, os pães', 'o gato, -s', 'uma mesa', 'fazer (fiz, feito)'"
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "plural": {
+        "description": "'os pães' (or 'pães'); '–' = no plural. Give it for irregular plurals (-ão, -l, -m…); when given, meaning>pt also asks it",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "description": "noun | verb | adjective | adverb | preposition | possessive | phrase | ... (adv → adverb). Tells apart words without an article (como verb / como adverb)",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "verb_forms": {
+        "description": "Irregular verbs, free text, e.g. 'eu faço, ele fez, feito'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "meaning": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "French; separate alternatives with , ; or /"
+       },
+       "notes": {
+        "description": "Explanation/usage; shown after the answer",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "trap": {
+        "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       },
+       "directions": {
+        "description": "Override the deck's default directions for this new note",
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": [
+          "pt>meaning",
+          "meaning>pt"
+         ]
+        }
+       },
+       "extra": {
+        "description": "alt_meanings (array), example",
+        "anyOf": [
+         {
+          "type": "object",
+          "propertyNames": {
+           "type": "string"
+          },
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "lemma",
+       "meaning"
+      ]
+     }
+    },
+    "on_conflict": {
+     "description": "Existing word: same article + lemma; with no article given, the note with the same lemma (accents count when given: está is not esta; an accentless form matches either, so give pos for short words like esta / está, e / é, por / pôr) and, when both have one, the same pos (canto noun vs canto verb); several → ambiguous with candidates. Conflicts report matched (the note) and reason. Then: skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty notes/trap/plural/verb_forms). Schedules are kept.",
+     "type": "string",
+     "enum": [
+      "skip",
+      "update",
+      "merge"
+     ]
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "deck",
+    "words"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add_basic",
+  "description": "Add sentences or other front/back notes (Portuguese front → French back). Same front+back (folded) is not duplicated.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "cards": {
+     "minItems": 1,
+     "maxItems": 100,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "front": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "Portuguese sentence"
+       },
+       "back": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "French translation"
+       },
+       "accept": {
+        "description": "Other correct translations",
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       },
+       "reversible": {
+        "description": "Also create a back>front card",
+        "type": "boolean"
+       },
+       "directions": {
+        "description": "Directions for this new note, e.g. ['back>front'] = production only; overrides reversible and the deck's basic_directions",
+        "minItems": 1,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": [
+          "front>back",
+          "back>front"
+         ]
+        }
+       },
+       "notes": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "trap": {
+        "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       },
+       "extra": {
+        "anyOf": [
+         {
+          "type": "object",
+          "propertyNames": {
+           "type": "string"
+          },
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "front",
+       "back"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "deck",
+    "cards"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "bulk_import",
+  "description": "Import up to 1000 rows: JSON rows or csv (header line; columns deck, entry, lemma, article, plural, pos, verb_forms, meaning, notes, tags, trap, directions, schedule, alt_meanings, example, external_id; basic: front, back, accept; lists separated by ; or |). entry = a raw teacher line ('o pão, os pães'). schedule (another tool's; CSV: JSON) applies to the recognition card only; meaning>pt starts new. Bad rows are reported in errors, the rest imported.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "description": "Default deck",
+     "type": "string",
+     "maxLength": 200
+    },
+    "rows": {
+     "maxItems": 1000,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "deck": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "entry": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "lemma": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "plural": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "verb_forms": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "meaning": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "notes": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "anyOf": [
+         {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 200
+          }
+         },
+         {
+          "type": "string",
+          "maxLength": 2000
+         }
+        ]
+       },
+       "trap": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "front": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "back": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "accept": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       },
+       "alt_meanings": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       },
+       "example": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "directions": {
+        "maxItems": 4,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "enum": [
+          "pt>meaning",
+          "meaning>pt",
+          "front>back",
+          "back>front"
+         ]
+        }
+       },
+       "external_id": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "schedule": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "description": "Default review",
+          "type": "string",
+          "enum": [
+           "new",
+           "learning",
+           "review",
+           "relearning"
+          ]
+         },
+         "due": {
+          "type": "string",
+          "description": "Next due time (ISO, or local 'YYYY-MM-DD HH:mm')"
+         },
+         "last_review": {
+          "description": "Last review in the other tool (default: due - stability, at most now)",
+          "type": "string"
+         },
+         "stability": {
+          "description": "Days (default: the interval last_review → due)",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 36500
+         },
+         "difficulty": {
+          "description": "FSRS difficulty 1-10 (default 5)",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+         },
+         "reps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "lapses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         }
+        },
+        "required": [
+         "due"
+        ],
+        "description": "Schedule carried over from another tool, so imported cards keep their interval instead of restarting"
+       }
+      }
+     }
+    },
+    "csv": {
+     "type": "string",
+     "maxLength": 1500000
+    },
+    "on_conflict": {
+     "description": "Existing word: same article + lemma; with no article given, the note with the same lemma (accents count when given: está is not esta; an accentless form matches either, so give pos for short words like esta / está, e / é, por / pôr) and, when both have one, the same pos (canto noun vs canto verb); several → ambiguous with candidates. Conflicts report matched (the note) and reason. Then: skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty notes/trap/plural/verb_forms). Schedules are kept.",
+     "type": "string",
+     "enum": [
+      "skip",
+      "update",
+      "merge"
+     ]
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "lookup",
+  "description": "Check which words exist (up to 500). Matched on the folded lemma (accents, ç and case ignored: voce finds você); article, pos and meaning narrow; no exact match → same sound returned with fuzzy: true. Per word: found, note_id, lemma, article, pos, deck, directions (active cards), trap; verbose: true gives plural, meaning and cards (direction, state, last rating, next due, lapses) instead. Several hits → ambiguous with candidates (with pos).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "deck_only": {
+     "type": "boolean"
+    },
+    "words": {
+     "minItems": 1,
+     "maxItems": 500,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "lemma": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "description": "Narrows homographs without an article (como verb / como adverb)",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "meaning": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "lemma"
+      ]
+     }
+    },
+    "verbose": {
+     "description": "Per-card schedules (default false: active directions only)",
+     "type": "boolean"
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "words"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "search_notes",
+  "description": "Find notes by text (lemma, meaning, plural, front, back, notes), deck, tag or type. Returns cards with their schedule.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "tag": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "word",
+      "basic"
+     ]
+    },
+    "suspended": {
+     "description": "true: only notes with a suspended (retired) card; false: only notes with none suspended",
+     "type": "boolean"
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update_note",
+  "description": "Edit a note (fields, deck, tags). Changing lemma/article changes the word's identity. tags merge unless replace_tags.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "note_id": {
+     "type": "string"
+    },
+    "deck": {
+     "description": "Move to this deck (created if needed)",
+     "type": "string",
+     "maxLength": 200
+    },
+    "lemma": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "article": {
+     "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "o",
+        "a",
+        "os",
+        "as"
+       ]
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "plural": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 200
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "pos": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 200
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "verb_forms": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 200
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "meaning": {
+     "type": "string",
+     "maxLength": 2000
+    },
+    "front": {
+     "type": "string",
+     "maxLength": 2000
+    },
+    "back": {
+     "type": "string",
+     "maxLength": 2000
+    },
+    "notes": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 2000
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "trap": {
+     "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 2000
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "extra": {
+     "description": "Replaces extra",
+     "anyOf": [
+      {
+       "type": "object",
+       "propertyNames": {
+        "type": "string"
+       },
+       "additionalProperties": {}
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "accept": {
+     "description": "Basic notes: other correct backs",
+     "maxItems": 20,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 2000
+     }
+    },
+    "tags": {
+     "description": "Merged into existing tags (replace_tags: true replaces)",
+     "maxItems": 50,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "replace_tags": {
+     "type": "boolean"
+    },
+    "remove_tags": {
+     "maxItems": 50,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "note_id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update_notes",
+  "description": "Edit several notes in one atomic call (same fields as update_note).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "updates": {
+     "minItems": 1,
+     "maxItems": 100,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "note_id": {
+        "type": "string"
+       },
+       "deck": {
+        "description": "Move to this deck (created if needed)",
+        "type": "string",
+        "maxLength": 200
+       },
+       "lemma": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "plural": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "verb_forms": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "meaning": {
+        "type": "string",
+        "maxLength": 2000
+       },
+       "front": {
+        "type": "string",
+        "maxLength": 2000
+       },
+       "back": {
+        "type": "string",
+        "maxLength": 2000
+       },
+       "notes": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "trap": {
+        "description": "Short pitfall shown AFTER the answer, e.g. 'esquisito = bizarre, pas exquis'",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "extra": {
+        "description": "Replaces extra",
+        "anyOf": [
+         {
+          "type": "object",
+          "propertyNames": {
+           "type": "string"
+          },
+          "additionalProperties": {}
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "accept": {
+        "description": "Basic notes: other correct backs",
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 2000
+        }
+       },
+       "tags": {
+        "description": "Merged into existing tags (replace_tags: true replaces)",
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       },
+       "replace_tags": {
+        "type": "boolean"
+       },
+       "remove_tags": {
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        }
+       }
+      },
+      "required": [
+       "note_id"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "updates"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_directions",
+  "description": "Switch directions on/off for a note (off = suspended, history kept). Word: pt>meaning, meaning>pt. Basic: front>back, back>front.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "note_id": {
+     "type": "string"
+    },
+    "enable": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "pt>meaning",
+       "meaning>pt",
+       "front>back",
+       "back>front"
+      ]
+     }
+    },
+    "disable": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "pt>meaning",
+       "meaning>pt",
+       "front>back",
+       "back>front"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "note_id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "delete_note",
+  "description": "Permanently delete notes with their cards and history. ONLY when the learner explicitly asks; requires confirm: true.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "note_ids": {
+     "minItems": 1,
+     "maxItems": 100,
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "confirm": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "note_ids",
+    "confirm"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_due",
+  "description": "Grading: The learner is French and learning Brazilian Portuguese; meanings are in French. Accents and the cedilla are not graded in typed answers (voce = você; the right spelling is shown), nor are capitals, spaces or hyphens; mention a missing accent that changes the word (avô / avó, pais / país) in the feedback. Nouns: the gender article matters (o / a; um / uma also fine): right word with the wrong article, or a wrong plural when one is asked, is \"hard\"; a wrong word is \"again\". Give the full noun after the answer (\"o pão, os pães\"). Brazilian forms are the target (você, ônibus, trem); European Portuguese forms that are right in Portugal are \"good\" with a note. French answers: missing accents are fine, and leading articles (le, la, un) are ignored. Voice lessons: judge what was heard; pronunciation goes in the feedback, never in the rating. Due cards grouped per note into prompts: show the `show` face (pt = 'o gato', meaning, front, back), ask the `ask` faces, grade each card_id. meaning>pt noun asks carry parts (article, word, plural) with accept lists. after_answer {full, trap, notes, example?, feedback?}: only AFTER the answer. Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. New notes follow a daily budget (settings new_per_day, default 8): a note counts as introduced on the local day of its first scheduling review (any source: UI, lesson, chat; words added in a lesson and quizzed count, imports alone don't). When due reviews exceed 2x the typical daily load (reviews per studied day over 14 days), the budget drops to new_min (default 3). new_today {introduced, budget, remaining, reduced_by_backlog?}. Up to new_min new notes are kept in every batch (at most half of it) even with a review backlog, spread among the reviews: introduce them where they come. new_limit caps new notes per call further; include_new: false gives none. New cards of notes already started (a sibling direction was reviewed) don't use the budget. new_cards_available = new cards askable today.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "decks": {
+     "maxItems": 50,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "tag": {
+     "type": "string"
+    },
+    "directions": {
+     "description": "e.g. ['meaning>pt'] to drill production",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "pt>meaning",
+       "meaning>pt",
+       "front>back",
+       "back>front"
+      ]
+     }
+    },
+    "ask_mode": {
+     "description": "grouped (default): all due faces for the shown face at once; single: one card per prompt",
+     "type": "string",
+     "enum": [
+      "grouped",
+      "single"
+     ]
+    },
+    "limit": {
+     "description": "Max notes (default 20)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200
+    },
+    "include_new": {
+     "type": "boolean"
+    },
+    "new_limit": {
+     "description": "Max new notes in this call (default: today's budget)",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 200
+    },
+    "sibling_gap_hours": {
+     "description": "Default 6",
+     "type": "number",
+     "minimum": 0,
+     "maximum": 72
+    },
+    "all_prompts": {
+     "description": "Every due prompt per note (answers may leak)",
+     "type": "boolean"
+    },
+    "include_not_due": {
+     "type": "boolean"
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "rate",
+  "description": "Grading: The learner is French and learning Brazilian Portuguese; meanings are in French. Accents and the cedilla are not graded in typed answers (voce = você; the right spelling is shown), nor are capitals, spaces or hyphens; mention a missing accent that changes the word (avô / avó, pais / país) in the feedback. Nouns: the gender article matters (o / a; um / uma also fine): right word with the wrong article, or a wrong plural when one is asked, is \"hard\"; a wrong word is \"again\". Give the full noun after the answer (\"o pão, os pães\"). Brazilian forms are the target (você, ônibus, trem); European Portuguese forms that are right in Portugal are \"good\" with a note. French answers: missing accents are fine, and leading articles (le, la, un) are ignored. Voice lessons: judge what was heard; pronunciation goes in the feedback, never in the rating. Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: noun part results. interval_days = next due − reviewed_at. Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "reviews": {
+     "minItems": 1,
+     "maxItems": 100,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "card_id": {
+        "type": "string"
+       },
+       "rating": {
+        "type": "string",
+        "enum": [
+         "again",
+         "hard",
+         "good",
+         "easy"
+        ]
+       },
+       "parts": {
+        "description": "Per-part result of a noun answer, e.g. {article: false} (word right, article wrong → rating hard)",
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "article": {
+            "type": "boolean"
+           },
+           "word": {
+            "type": "boolean"
+           },
+           "plural": {
+            "type": "boolean"
+           }
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "reviewed_at": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string",
+        "enum": [
+         "chat",
+         "lesson",
+         "self",
+         "ui"
+        ]
+       },
+       "answer": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "session_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "feedback": {
+        "description": "Short feedback for the learner on this answer (shown in the UI and feedback inbox)",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 2000
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "verified": {
+        "description": "false = judged correct but couldn't be checked. Default true",
+        "type": "boolean"
+       },
+       "early": {
+        "description": "true = volunteered answer for a card that wasn't asked: kept in history, schedule NOT changed",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "card_id",
+       "rating"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "reviews"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "stats",
+  "description": "Progress per direction (due, new, learning, review, lapses, retention), reviews by source, hardest notes.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "days": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3650
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "note_history",
+  "description": "A note with its cards and full review history (with parts).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "note_id": {
+     "type": "string"
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "note_id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_pending_grading",
+  "description": "Answers typed in the phone UI with 'Grade later', oldest first, with faces, accept, parts, trap and the learner's answer. Grade with rate.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_schedule",
+  "description": "Set existing cards' schedules from another tool (migration). Reviews logged after its last_review are applied on top unless discard_existing_reviews.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "cards": {
+     "minItems": 1,
+     "maxItems": 500,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "card_id": {
+        "type": "string"
+       },
+       "schedule": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "description": "Default review",
+          "type": "string",
+          "enum": [
+           "new",
+           "learning",
+           "review",
+           "relearning"
+          ]
+         },
+         "due": {
+          "type": "string",
+          "description": "Next due time (ISO, or local 'YYYY-MM-DD HH:mm')"
+         },
+         "last_review": {
+          "description": "Last review in the other tool (default: due - stability, at most now)",
+          "type": "string"
+         },
+         "stability": {
+          "description": "Days (default: the interval last_review → due)",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 36500
+         },
+         "difficulty": {
+          "description": "FSRS difficulty 1-10 (default 5)",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+         },
+         "reps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "lapses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         }
+        },
+        "required": [
+         "due"
+        ],
+        "description": "Schedule carried over from another tool, so imported cards keep their interval instead of restarting"
+       },
+       "discard_existing_reviews": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "card_id",
+       "schedule"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "cards"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "nudge_cards",
+  "description": "Change cards' schedules without a review, e.g. after sentence work or conversation. later: the word was used well in context; the card moves forward by `weight` (0..1, default 0.5) of what a good review would give now, never earlier than its current due date, difficulty unchanged (not for new cards). sooner: got it wrong in context; due now, no lapse, stability kept. due: set the due date (ISO or local 'YYYY-MM-DD HH:mm'). reset: back to new (history kept). suspend / unsuspend: stop or resume asking the card. later/sooner apply at most once per card per 24 h (else skipped). Each nudge is logged with its reason and shown in note_history. Name each card by card_id or by content (the word as in session_end reviews, or a basic note's front / front_contains / back_contains, with direction; without direction every active card of the note is nudged). Returns {nudges: one entry per card (index of the entry, card_id, direction, before/after: state, due, stability_days, suspended), problems: entries that matched no card and were skipped (unmatched, ambiguous with candidates, not_applicable, duplicate); the rest is applied}.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "cards": {
+     "minItems": 1,
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "card_id": {
+        "description": "Exact card; otherwise name it by content",
+        "type": "string"
+       },
+       "lemma": {
+        "description": "Word, matched like a session_end review",
+        "type": "string",
+        "maxLength": 200
+       },
+       "article": {
+        "description": "Gender article: o / a; os / as only for plural-only nouns (os óculos)",
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "o",
+           "a",
+           "os",
+           "as"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "pos": {
+        "description": "Tells apart homographs without an article",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "front": {
+        "description": "Basic note front",
+        "type": "string",
+        "maxLength": 2000
+       },
+       "front_contains": {
+        "description": "Basic note whose front contains this text (case, spaces and {…|…} markup ignored); only when exactly one note matches (deck narrows), else skipped as ambiguous with candidates",
+        "type": "string",
+        "maxLength": 500
+       },
+       "back_contains": {
+        "description": "Same on the back (with front_contains: both must match)",
+        "type": "string",
+        "maxLength": 500
+       },
+       "deck": {
+        "description": "Narrows content matching",
+        "type": "string",
+        "maxLength": 200
+       },
+       "direction": {
+        "description": "With content: the card to nudge; omitted → all of the note's active cards (unsuspend: all its cards)",
+        "type": "string",
+        "enum": [
+         "pt>meaning",
+         "meaning>pt",
+         "front>back",
+         "back>front"
+        ]
+       },
+       "action": {
+        "type": "string",
+        "enum": [
+         "later",
+         "sooner",
+         "due",
+         "reset",
+         "suspend",
+         "unsuspend"
+        ]
+       },
+       "weight": {
+        "description": "later only (default 0.5)",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "due": {
+        "description": "due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'",
+        "type": "string"
+       },
+       "reason": {
+        "description": "Short reason, kept in the nudge log",
+        "type": "string",
+        "maxLength": 500
+       }
+      },
+      "required": [
+       "action"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "cards"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "lesson_history",
+  "description": "The last lessons (closed study sessions) of this language, newest first: when, kind, reviews, again, hard, recalled share, and the lesson_note / next_steps written at session_end. Use it to see the learner's trend over several weeks; session_start already includes the last 3. Sessions with nothing saved (no review, seen mark, lesson_note or next_steps) are left out and counted in empty_sessions_skipped.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "limit": {
+     "description": "Default 10",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "teaching_items",
+  "description": "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). session_start already returns the queue, the red thread and the plan in `teaching`.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "upsert": {
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "maxLength": 64,
+        "description": "Your own short slug, e.g. i-adj-past; stable across lessons"
+       },
+       "kind": {
+        "description": "Required for a new item",
+        "type": "string",
+        "enum": [
+         "grammar",
+         "phrase_em",
+         "phrase_teacher",
+         "listening",
+         "word_check"
+        ]
+       },
+       "title": {
+        "description": "Required for a new item, e.g. 'adjective past tense, production'",
+        "type": "string",
+        "maxLength": 200
+       },
+       "rule": {
+        "description": "One line: the rule to apply",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "examples": {
+        "description": "Example sentences",
+        "anyOf": [
+         {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 500
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "status": {
+        "description": "Set it to confirm a status_proposal or decide yourself; new items start as new",
+        "type": "string",
+        "enum": [
+         "new",
+         "queue",
+         "confirm_once",
+         "solid",
+         "first_slip",
+         "demoted"
+        ]
+       },
+       "priority": {
+        "description": "Higher comes first in the queue (default 0)",
+        "type": "integer",
+        "minimum": -1000,
+        "maximum": 1000
+       },
+       "next_action": {
+        "description": "One line: what to do with it next",
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "note_ids": {
+        "description": "Linked notes (cards are not created or rescheduled)",
+        "anyOf": [
+         {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "tags": {
+        "description": "\"red-thread\" marks the phrases checked every lesson",
+        "anyOf": [
+         {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "maxLength": 50
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "id"
+      ]
+     }
+    },
+    "ids": {
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 64
+     }
+    },
+    "status": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "new",
+       "queue",
+       "confirm_once",
+       "solid",
+       "first_slip",
+       "demoted"
+      ]
+     }
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "grammar",
+      "phrase_em",
+      "phrase_teacher",
+      "listening",
+      "word_check"
+     ]
+    },
+    "tag": {
+     "type": "string",
+     "maxLength": 50
+    },
+    "results": {
+     "description": "Latest results per item (default 3)",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 20
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "stale_words",
+  "description": "Word notes not seen in a lesson for more than `days` days, oldest first: note_id, faces, meaning, deck, last_seen, days_ago, via (seen = a session_end seen mark, lesson / chat = a review with that source). Only lesson sightings count: ui/self reviews and nudges don't, and words never seen in a lesson (no seen mark, no lesson/chat review) are not listed. Words whose cards are all suspended are left out. Use it to plan conversation or reading that brings old words back; total = all matching words.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "days": {
+     "description": "Default 7",
+     "type": "number",
+     "minimum": 0,
+     "maximum": 3650
+    },
+    "deck": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "tag": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "limit": {
+     "description": "Default 20",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "regrade_reviews",
+  "description": "Correct earlier reviews, e.g. a right answer the phone UI rated again. Give review_id (from note_history) and the corrected rating. The old review stays in note_history with superseded_by; a new review with the same time, answer and source replaces it, and the card's schedule is replayed (lapses and struggled lists follow). reason becomes the review's feedback, shown to the learner (keep it short and kind). Sibling pushes follow the Easy: regraded to easy → the note's other cards are pushed (siblings_pushed, as for rate); regraded away from easy → its pushes are undone on cards unchanged since (siblings_restored).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "reviews": {
+     "minItems": 1,
+     "maxItems": 100,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "review_id": {
+        "type": "string"
+       },
+       "rating": {
+        "type": "string",
+        "enum": [
+         "again",
+         "hard",
+         "good",
+         "easy"
+        ]
+       },
+       "reason": {
+        "type": "string",
+        "maxLength": 500
+       }
+      },
+      "required": [
+       "review_id",
+       "rating"
+      ]
+     }
+    },
+    "tz": {
+     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
+     "type": "string"
+    }
+   },
+   "required": [
+    "reviews"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "settings",
+  "description": "Read or change the learner's settings for this language. new_per_day (default 8): new notes to introduce per local day in this language; new_min (default 3, 0..new_per_day): the budget when reviews pile up and the new notes kept in every get_due batch (see get_due). Call without fields to read.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "new_per_day": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 200
+    },
+    "new_min": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 200
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ }
+]

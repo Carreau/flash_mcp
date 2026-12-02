@@ -46,3 +46,24 @@ describe("per-language server versions", () => {
     expect(SERVER_VERSION_PT).toBe(`${SERVER_DATE}+${TOOLS_HASH_PT}`);
   });
 });
+
+// The whole tool surface of each connector (names, descriptions, input schemas), pinned. A refactor
+// (e.g. one shared factory for the word connectors) must leave these byte-identical, so tools_hash
+// doesn't change and no teacher has to reconnect. A deliberate tool change updates the snapshot
+// (vitest -u) and the matching tools hash.
+describe("tool surface snapshots", () => {
+  it("is unchanged for every connector", async () => {
+    const { buildServerDe } = await import("../src/mcp-de");
+    const { buildServerEn } = await import("../src/mcp-en");
+    const { buildServerPt } = await import("../src/mcp-pt");
+    const none = undefined as never;
+    const surfaces = {
+      ja: listToolDefs(buildServer(none)),
+      de: listToolDefs(buildServerDe(none)),
+      en: listToolDefs(buildServerEn(none)),
+      pt: listToolDefs(buildServerPt(none)),
+    };
+    for (const [lang, defs] of Object.entries(surfaces))
+      await expect(JSON.stringify(defs, null, 1)).toMatchFileSnapshot(`./__snapshots__/tools-${lang}.json`);
+  });
+});
