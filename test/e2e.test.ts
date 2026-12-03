@@ -502,6 +502,13 @@ describe("oauth + mcp end to end", () => {
     expect(start.language_rules).toMatch(/German/);
     expect(start.tool_notes_for).toEqual(expect.arrayContaining(["session_end"]));
     expect(start.tool_notes_for).not.toContain("add_basic");
+    // format md: session_start patched, then rendered; other tools rendered by the language's server.
+    const md = (await all("session_start", { language: "de", include_due: false, format: "md" })).text;
+    expect(md).toMatch(/^session_id: /m);
+    expect(md).toMatch(/^## language_rules\n.*German/m);
+    expect(md).not.toMatch(/_local: |"session_id"/);
+    const found = (await all("search_notes", { language: "ja", format: "md" })).text;
+    expect(found).toMatch(/^- type: word · .*note_id: /m);
     // Language details live in tool_notes, not in the shared descriptions.
     const notes = JSON.parse(
       (await all("tool_notes", { language: "ja", tools: ["add_basic", "teaching_items"] })).text,

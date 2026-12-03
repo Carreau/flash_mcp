@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./model/directions";
+import { toMarkdown } from "./format-md";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
 import { type NudgeInput, compactSessionEnd } from "./db/core";
 import { leanDryRun, leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
@@ -181,8 +182,10 @@ Furigana: write {今日|きょう} over words the learner may not read yet, and 
 Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
 Only delete notes when the learner explicitly asks. Details are in each tool's description.`;
 
-function ok(data: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 1) }] };
+function ok(data: unknown, format?: string) {
+  return {
+    content: [{ type: "text" as const, text: format === "md" ? toMarkdown(data) : JSON.stringify(data, null, 1) }],
+  };
 }
 
 /** Run a tool, add *_local times in the requested zone, turn UserErrors into tool errors. */
@@ -191,7 +194,7 @@ export function wrap<A extends object>(fn: (args: A, tz: string) => Promise<unkn
     try {
       const tz = (args as { tz?: string }).tz || DEFAULT_TZ;
       if (!isValidTz(tz)) throw new UserError(`Unknown time zone "${tz}" (use an IANA name like Europe/Paris)`);
-      return ok(addLocalTimes(await fn(args, tz), tz));
+      return ok(addLocalTimes(await fn(args, tz), tz), (args as { format?: string }).format);
     } catch (e) {
       if (e instanceof UserError) return { content: [{ type: "text" as const, text: e.message }], isError: true };
       throw e;
@@ -210,6 +213,14 @@ export const basicContentFields = {
     ),
   back_contains: z.string().max(500).optional().describe("Same on the back (with front_contains: both must match)"),
 };
+
+/** Markdown output of the read tools (session_start, teaching_items, get_pending_grading, lesson_history, stale_words, search_notes). */
+export const formatField = z
+  .enum(["json", "md"])
+  .optional()
+  .describe(
+    "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+  );
 
 /** The lean-result switch of search_notes, rate, update_notes and get_pending_grading. */
 export const verboseFlag = z
@@ -401,6 +412,7 @@ export function registerTeachingTool(
         kind: z.enum(ITEM_KINDS).optional(),
         tag: z.string().max(50).optional(),
         results: z.number().int().min(0).max(20).optional().describe("Latest results per item (default 3)"),
+        format: formatField,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -438,6 +450,7 @@ export function registerStaleWordsTool(
         tag: short().optional(),
         limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
         tz: tzSchema(),
+        format: formatField,
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -497,6 +510,7 @@ export function registerLessonHistoryTool(
       inputSchema: z.object({
         limit: z.number().int().min(1).max(50).optional().describe("Default 10"),
         tz: tzSchema(),
+        format: formatField,
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -675,6 +689,7 @@ function registerTools(server: McpServer, store: Store): void {
         due_limit: z.number().int().min(1).max(100).optional().describe("Max notes in the due list (default 20)"),
         ask_mode: askMode,
         tz: tzSchema(),
+        format: formatField,
       }),
       annotations: rw,
     },
@@ -964,6 +979,7 @@ function registerTools(server: McpServer, store: Store): void {
         offset: z.number().int().min(0).optional(),
         verbose: verboseFlag,
         tz: tzSchema(),
+        format: formatField,
       }),
       annotations: ro,
     },
@@ -1179,6 +1195,7 @@ function registerTools(server: McpServer, store: Store): void {
         limit: z.number().int().min(1).max(200).optional().describe("Default 50"),
         verbose: verboseFlag,
         tz: tzSchema(),
+        format: formatField,
       }),
       annotations: ro,
     },

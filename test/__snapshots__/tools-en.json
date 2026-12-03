@@ -56,6 +56,14 @@
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
+    },
+    "format": {
+     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+     "type": "string",
+     "enum": [
+      "json",
+      "md"
+     ]
     }
    }
   },
@@ -1842,6 +1850,14 @@
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
+    },
+    "format": {
+     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+     "type": "string",
+     "enum": [
+      "json",
+      "md"
+     ]
     }
    }
   },
@@ -2573,6 +2589,14 @@
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
+    },
+    "format": {
+     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+     "type": "string",
+     "enum": [
+      "json",
+      "md"
+     ]
     }
    }
   },
@@ -2800,6 +2824,14 @@
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
+    },
+    "format": {
+     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+     "type": "string",
+     "enum": [
+      "json",
+      "md"
+     ]
     }
    }
   },
@@ -3056,6 +3088,14 @@
      "type": "integer",
      "minimum": 0,
      "maximum": 20
+    },
+    "format": {
+     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+     "type": "string",
+     "enum": [
+      "json",
+      "md"
+     ]
     }
    }
   },
@@ -3096,6 +3136,14 @@
     "tz": {
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
+    },
+    "format": {
+     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
+     "type": "string",
+     "enum": [
+      "json",
+      "md"
+     ]
     }
    }
   },

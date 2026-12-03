@@ -3,6 +3,7 @@
 // The tool list shows merged input schemas (the union of the languages' fields, a field only some
 // languages have is marked "[ja]" / "[de, en]"); each call is then validated with the language's
 // own schema, so errors are as precise as on /mcp/<code>.
+import { toMarkdown } from "./format-md";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { CONNECTORS } from "./connectors";
@@ -264,24 +265,24 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
         const parsed = tool.inputSchema ? tool.inputSchema.safeParse(rest) : { success: true as const, data: rest };
         if (!parsed.success)
           return errorResult(`Invalid arguments for ${String(language)}: ${z.prettifyError(parsed.error)}`);
-        const res = (await tool.handler(parsed.data, ctx)) as { content?: { type: string; text?: string }[] };
+        // session_start is patched below as JSON, then rendered as markdown if asked.
+        const md = def.name === "session_start" && (parsed.data as Json).format === "md";
+        const args = md ? { ...(parsed.data as Json), format: "json" } : parsed.data;
+        const res = (await tool.handler(args, ctx)) as { content?: { type: string; text?: string }[] };
         // session_start reports this connector's version (not the language server's) and the
         // language's rules (its /mcp/<code> instructions).
         if (def.name === "session_start" && res.content?.[0]?.text) {
           try {
             const body = JSON.parse(res.content[0].text) as Json;
             if ("tools_hash" in body) {
-              res.content[0].text = JSON.stringify(
-                {
-                  ...body,
-                  server_version: version,
-                  tools_hash: toolsHash,
-                  language_rules: rules(language as LangCode),
-                  tool_notes_for: [...(toolNotes.get(language as LangCode)?.keys() ?? [])],
-                },
-                null,
-                1,
-              );
+              const patched = {
+                ...body,
+                server_version: version,
+                tools_hash: toolsHash,
+                language_rules: rules(language as LangCode),
+                tool_notes_for: [...(toolNotes.get(language as LangCode)?.keys() ?? [])],
+              };
+              res.content[0].text = md ? toMarkdown(patched) : JSON.stringify(patched, null, 1);
             }
           } catch {
             // Not JSON (an error message): as it is.

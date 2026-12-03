@@ -44,8 +44,10 @@ all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 - `teaching_export`: compact markdown views (queue + plan, solid items + well-known words, word notes
   by topic tag) so the project documents can be regenerated or dropped.
 - Maybe: delete or rename a teaching item (today: set it solid, or keep it).
-- `format: "md"` on read tools (session_start brief, teaching_items, get_pending_grading,
-  lesson_history, stale_words, search_notes): one markdown line per entry, ids inline.
+- `format: "md"`: done (src/format-md.ts, generic over every result) on session_start,
+  teaching_items, get_pending_grading, lesson_history, stale_words, search_notes; ~45% fewer
+  characters than JSON on a session_start. Next: the teacher's verdict; maybe make md the default,
+  or tool-specific lines where the generic one reads badly (session_start's nested due counts).
 - Lean output for the rest: furigana once (no display / ruby unless asked), local time only, no
   empty or default values in session_start, get_due, teaching_items, lesson_history. Done for
   search_notes, rate, update_notes, get_pending_grading, session_end dry_run (src/lean.ts).
