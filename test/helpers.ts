@@ -32,12 +32,17 @@ export const count = async (sql: string, ...args: unknown[]) =>
     .first<{ n: number }>())!.n;
 
 /** Inserts a user (random id, `<id>@example.com`, no usable password unless given) and returns its id. */
-export async function makeUser(opts: { id?: string; email?: string; password?: string } = {}) {
+/** A user; staged directions are off (most tests ask every direction at once) unless `staged`. */
+export async function makeUser(opts: { id?: string; email?: string; password?: string; staged?: boolean } = {}) {
   const id = opts.id ?? crypto.randomUUID();
   const hash = opts.password === undefined ? "x" : await hashPassword(opts.password);
   await env.DB.prepare(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, 0)`)
     .bind(id, opts.email ?? `${id}@example.com`, hash)
     .run();
+  if (!opts.staged)
+    await env.DB.prepare(`INSERT INTO user_settings (user_id, settings, updated_at) VALUES (?, ?, 0)`)
+      .bind(id, JSON.stringify({ staged: { ja: false } }))
+      .run();
   return id;
 }
 

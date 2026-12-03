@@ -83,6 +83,11 @@ export interface LanguageSchema {
    * `production` produces it (meaning>kana, meaning>de).
    */
   topicDirections: { ear: string; production: string };
+  /**
+   * Staged directions (on unless user_settings staged.<language> is false): a never-reviewed card in this
+   * direction waits until the note's `from` card is stable for `days`. Notes without it aren't gated.
+   */
+  stages?: Record<string, { from: string; days: number }>;
   /** The review log has a `parts` JSON column (per-part results of an answer, e.g. a German noun's article). */
   reviewParts?: boolean;
 }
@@ -111,6 +116,13 @@ export const JA_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "ja",
   topicDirections: { ear: "kana>meaning", production: "meaning>kana" },
+  stages: {
+    "kanji>kana": { from: "kana>meaning", days: 7 },
+    "kanji>meaning": { from: "kana>meaning", days: 7 },
+    "meaning>kana": { from: "kana>meaning", days: 21 },
+    "meaning>kanji": { from: "kanji>kana", days: 21 },
+    "kana>kanji": { from: "kanji>kana", days: 21 },
+  },
 };
 
 const deFaces = (n: { type: string } & Record<string, unknown>) =>

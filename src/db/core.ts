@@ -110,6 +110,8 @@ interface RatingContext<D extends string> {
   byNote: Map<string, CoreCardRow<D>[]> | null;
   /** Siblings the teacher nudged later/sooner in the last 24 h. */
   nudged: Set<string>;
+  /** Staged directions are on (read with the siblings). */
+  staged: boolean;
   /** First waiting answer per card. */
   pending: Map<string, PendingRow>;
   /** review_ids that already exist in this user's review log. */
@@ -360,6 +362,8 @@ export type SeenResolution =
 
 /** Lesson sightings older than this many days make a word stale (stale_words, session_start). */
 const STALE_DAYS = 7;
+/** Staged directions: notes whose next direction is opened per day (outside the new-note budget). */
+const UNLOCKS_PER_DAY = 5;
 /** Topic summary: a direction counts as known once its card's stability reaches this many days. */
 const TOPIC_KNOWN_DAYS = 7;
 /** A word stays "new" until it was reviewed or seen in this many different lessons (teacher, 3 Dec). */
@@ -404,6 +408,8 @@ export interface DueRow<D extends string = string> {
   extra: string | null;
   deck_name: string;
   held_since: number | null;
+  /** 1: a new card opened by staged directions (counts against UNLOCKS_PER_DAY). */
+  gated?: number;
   /** 1 when the note has a started card (its new cards don't count against the daily budget). */
   note_started: number;
 }
@@ -645,6 +651,74 @@ export class StoreCore<
   }
 
   /**
+   * Staged directions on card alias c (no bindings). gated: a never-reviewed card whose direction
+   * waits for another one; locked: and that one isn't stable yet. A review starts the card, and a
+   * sooner / due / unsuspend nudge opens it by hand: neither is gated any more.
+   */
+  protected get staged() {
+    const stages = Object.entries(this.schema.stages ?? {});
+    if (!stages.length) return { gated: "0", locked: "0" };
+    const t = this.t;
+    const pick = (f: (s: { from: string; days: number }) => string) =>
+      `CASE c.direction ${stages.map(([d, s]) => `WHEN '${d}' THEN ${f(s)}`).join(" ")} END`;
+    const from = `g.note_id = c.note_id AND g.suspended = 0 AND g.direction = ${pick((s) => `'${s.from}'`)}`;
+    const gated = `(c.state = 0
+      AND COALESCE((SELECT json_extract(us.settings, '$.staged.${this.schema.language}') FROM user_settings us WHERE us.user_id = c.user_id), 1)
+      AND EXISTS (SELECT 1 FROM ${t.cards} g WHERE ${from})
+      AND NOT EXISTS (SELECT 1 FROM card_nudges u WHERE u.user_id = c.user_id AND u.card_id = c.id
+                        AND u.action IN ('sooner', 'due', 'unsuspend')))`;
+    const stable = `EXISTS (SELECT 1 FROM ${t.cards} g WHERE ${from} AND g.state != 0 AND g.stability >= ${pick((s) => String(s.days))})`;
+    return { gated, locked: `(${gated} AND NOT ${stable})` };
+  }
+
+  /** Cards opened by staged directions and first reviewed today: note_id, direction. */
+  private unlocksStartedQuery(now: number) {
+    const t = this.t;
+    const [start] = localDayBounds(now, this.tz());
+    return this.db
+      .prepare(
+        `SELECT c.note_id, c.direction FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
+         JOIN json_each(?3) s ON s.key = c.direction
+         WHERE r.user_id = ?1 AND r.reviewed_at >= ?2
+           AND NOT EXISTS (SELECT 1 FROM ${t.reviewLog} e WHERE e.card_id = c.id AND e.reviewed_at < ?2)
+           AND EXISTS (SELECT 1 FROM ${t.cards} g JOIN ${t.reviewLog} e ON e.card_id = g.id
+                       WHERE g.note_id = c.note_id AND g.direction = json_extract(s.value, '$.from') AND e.reviewed_at < ?2)
+         GROUP BY c.id`,
+      )
+      .bind(this.userId, start, JSON.stringify(this.schema.stages ?? {}));
+  }
+
+  /** session_start `unlocked_today`: words whose next direction opened (staged directions), with what to ask. */
+  private async unlockedToday(now: number) {
+    if (!this.schema.stages) return [];
+    const q = this.dueRowsQuery({}, now, true);
+    const [settings, ...rs] = await this.db.batch([this.settingsStatement(), ...q.stmts]);
+    if (!this.isStaged(this.parseSettings(settings))) return [];
+    const open = q.finish(rs).results.filter((r) => r.gated);
+    const started = (rs[2]?.results ?? []) as { note_id: string; direction: string }[];
+    const dirs = groupBy([...started, ...open], (r) => r.note_id);
+    const { results } = await this.db
+      .prepare(
+        `SELECT n.id AS note_id, n.type, ${this.summarySql} FROM ${this.t.notes} n
+         WHERE n.user_id = ? AND n.id IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(this.userId, JSON.stringify([...dirs.keys()]))
+      .all<Record<string, unknown> & { note_id: string; type: string }>();
+    return results.map((r) => ({
+      ...this.splitSummary(r)[0],
+      directions: dirs.get(r.note_id)!.map((x) => x.direction),
+      note_id: r.note_id,
+    }));
+  }
+
+  /** Staged directions are on for this language (default; user_settings can switch them off). */
+  protected isStaged(settings: Record<string, unknown>) {
+    return (
+      !!this.schema.stages && (settings.staged as Record<string, unknown> | undefined)?.[this.schema.language] !== false
+    );
+  }
+
+  /**
    * HAVING clause for "hardest notes" (grouped by n.id, cards c): only notes that are
    * actually struggling, so the list may be short or empty. Takes one positional
    * parameter (the window start) for the again/hard check.
@@ -793,7 +867,7 @@ export class StoreCore<
            (SELECT COUNT(*) FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
               WHERE n.deck_id = d.id AND c.suspended = 0 AND c.state != 0 AND c.due <= ? AND ${this.notPending}) AS due_reviews,
            (SELECT COUNT(*) FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
-              WHERE n.deck_id = d.id AND c.suspended = 0 AND c.state = 0 AND ${this.notPending}) AS new_cards,
+              WHERE n.deck_id = d.id AND c.suspended = 0 AND c.state = 0 AND ${this.notPending} AND NOT ${this.staged.locked}) AS new_cards,
            (SELECT COUNT(*) FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id JOIN ${t.notes} n ON n.id = c.note_id
               WHERE n.deck_id = d.id AND p.graded_at IS NULL) AS pending_grading
          FROM ${t.decks} d WHERE d.user_id = ? ORDER BY d.name`,
@@ -1276,7 +1350,7 @@ export class StoreCore<
       : `(SELECT DISTINCT c.note_id FROM json_each(?2) j CROSS JOIN ${t.cards} c ON c.id = j.value WHERE c.user_id = ?1)`;
     const noteArg = o.noteIds ? JSON.stringify(o.noteIds) : ids;
     const stmts: D1PreparedStatement[] = [];
-    const at = { cards: -1, nudges: -1, pending: -1, dupes: -1 };
+    const at = { cards: -1, nudges: -1, settings: -1, pending: -1, dupes: -1 };
     if (o.siblings) {
       at.cards = stmts.length;
       stmts.push(
@@ -1298,6 +1372,7 @@ export class StoreCore<
           )
           .bind(this.userId, noteArg, this.schema.language, this.clock() - DAY),
       );
+      if (this.schema.stages) at.settings = stmts.push(this.settingsStatement()) - 1;
     } else if (!o.noteIds && o.cardIds.length) {
       at.cards = stmts.length;
       stmts.push(this.cardsByIdsStatement(o.cardIds));
@@ -1334,6 +1409,7 @@ export class StoreCore<
         cards,
         byNote: o.siblings ? groupBy(cards, (c) => c.note_id) : null,
         nudged: new Set(rows<{ card_id: string }>(at.nudges).map((r) => r.card_id)),
+        staged: at.settings >= 0 && this.isStaged(this.parseSettings(rs[at.settings])),
         pending,
         duplicates: new Set(rows<{ id: string }>(at.dupes).map((r) => r.id)),
       };
@@ -1625,7 +1701,7 @@ export class StoreCore<
     opts: {
       exclude: ReadonlySet<string>;
       tz: string;
-      context?: Pick<RatingContext<D>, "byNote" | "nudged">;
+      context?: Pick<RatingContext<D>, "byNote" | "nudged" | "staged">;
     },
   ) {
     const out = { pushed: 0, byLog: new Map<string, number>(), cards: new Set<string>() };
@@ -1660,6 +1736,12 @@ export class StoreCore<
     }
     // The teacher's own later/sooner of the last 24 h wins (earlier sibling pushes don't block).
     const nudged = ctx.nudged;
+    // Staged directions: an Easy doesn't start a card that is still waiting for its turn.
+    const stages = (ctx.staged && this.schema.stages) || {};
+    const waiting = (c: CoreCardRow<D>, sibs: readonly CoreCardRow<D>[]) => {
+      const s = c.state === 0 ? stages[c.direction] : undefined;
+      return !!s && sibs.some((x) => x.direction === s.from && !x.suspended && x.stability < s.days);
+    };
     for (const e of easy) {
       const [dayStart] = localDayBounds(e.at, opts.tz);
       const implied = SIBLING_PUSH_WEIGHT * (final.get(e.card.id)?.state.stability ?? 0);
@@ -1669,6 +1751,7 @@ export class StoreCore<
         if (c.id === e.card.id || opts.exclude.has(c.id) || c.suspended || out.cards.has(c.id) || nudged.has(c.id))
           continue;
         if (c.last_review != null && c.last_review >= dayStart) continue;
+        if (waiting(c, sibs)) continue;
         const before = pickState(c);
         let after: SchedState;
         if (c.state === 0) after = newSiblingState(before, SIBLING_PUSH_WEIGHT, e.at);
@@ -2472,6 +2555,9 @@ export class StoreCore<
       vals.push(JSON.stringify(opts.directions));
     }
     if (opts.include_new === false) where.push("c.state != 0");
+    // Practice ahead shows everything, locked directions included.
+    const staged = !!this.schema.stages && !ahead;
+    if (staged) where.push(`NOT ${this.staged.locked}`);
     const faces = this.schema.notes.faceColumns.map((f) => `n.${f}`).join(", ");
     const noteCols = slim ? "" : `, n.type, ${faces}, n.notes, n.trap, n.extra, d.name AS deck_name`;
     const stmts = [
@@ -2479,7 +2565,7 @@ export class StoreCore<
         .prepare(
           `SELECT c.id AS card_id, c.direction, c.state, c.due, c.note_id, NULL AS held_since,
                 CASE WHEN c.state != 0 THEN 1 ELSE EXISTS (SELECT 1 FROM ${t.cards} s2 WHERE s2.note_id = c.note_id AND s2.state != 0) END AS note_started
-                ${noteCols}, c.last_review AS held_after
+                ${noteCols}${staged ? `, ${this.staged.gated} AS gated` : ""}, c.last_review AS held_after
          FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id JOIN ${t.decks} d ON d.id = n.deck_id
          WHERE ${where.join(" AND ")}
          ORDER BY (c.state != 0 AND c.due > ?), (c.state = 0),
@@ -2502,6 +2588,7 @@ export class StoreCore<
           )
           .bind(this.userId, Math.floor(now - gap)),
       );
+    if (staged) stmts.push(this.unlocksStartedQuery(now));
     const finish = (rs: readonly (D1Result | undefined)[]) => {
       const rows = (rs[0]?.results ?? []) as (DueRow<D> & F & { held_after?: number | null })[];
       const recent = groupBy(
@@ -2518,10 +2605,16 @@ export class StoreCore<
         row.held_since = held;
         delete row.held_after;
       }
+      // Staged directions: only so many notes a day get their next direction.
+      const opened = new Set(((staged ? rs[2]?.results : null) ?? []).map((x) => (x as { note_id: string }).note_id));
+      const allowed = (x: { gated?: number; note_id: string }) => {
+        if (!x.gated || opened.has(x.note_id)) return true;
+        return opened.size < UNLOCKS_PER_DAY && !!opened.add(x.note_id);
+      };
       return {
         gap,
         ahead,
-        results: rows.filter((x) => x.held_since == null),
+        results: rows.filter((x) => x.held_since == null && allowed(x)),
         held: rows.filter((x) => x.held_since != null),
       };
     };
@@ -2959,6 +3052,7 @@ export class StoreCore<
     const stale = await this.staleRows({ days: STALE_DAYS, decks: opts.decks ?? undefined, limit: 5 }, now);
     const topics = await this.topicSummary(opts.decks ?? undefined);
     const teaching = await this.teaching.brief();
+    const unlocked = await this.unlockedToday(now);
     // Sentence cards retired since (extra.retire_after_good): the teacher writes replacements.
     const { results: retired } = await this.db
       .prepare(
@@ -3010,6 +3104,16 @@ export class StoreCore<
                 note: `"Grade later" answers waiting more than ${PENDING_OLD_DAYS} days: grade them first (get_pending_grading).`,
                 answers: old.n,
                 oldest_answered_at: iso(old.oldest),
+              },
+            }
+          : {}),
+        ...(unlocked.length
+          ? {
+              unlocked_today: {
+                note:
+                  "Staged directions: these words are known well enough for their next direction; bring them into the lesson. " +
+                  "To open another word's direction early, review it or nudge its card (sooner).",
+                words: unlocked,
               },
             }
           : {}),
@@ -3766,7 +3870,7 @@ export class StoreCore<
         .prepare(
           `SELECT d.name AS deck, c.direction,
              SUM(c.state != 0 AND c.due <= ?1) AS due_reviews,
-             SUM(c.state = 0) AS new_available,
+             SUM(c.state = 0 AND NOT ${this.staged.locked}) AS new_available,
              SUM(c.state IN (1, 3)) AS learning,
              SUM(c.state != 0 AND c.due <= ?1 AND EXISTS (
                SELECT 1 FROM ${t.cards} s JOIN ${t.reviewLog} r ON r.card_id = s.id

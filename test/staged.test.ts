@@ -1,0 +1,105 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { Store } from "../src/db/store";
+import { DAY, makeUser, testClock } from "./helpers";
+
+// Staged directions (teacher, 3 Dec): a new word starts with kana>meaning; the other directions open
+// as it settles. On by default.
+
+const time = testClock("2026-12-03T09:00:00Z");
+let ja: Store;
+
+beforeEach(async () => {
+  time.reset();
+  ja = new Store(env.DB, await makeUser({ staged: true }), time.clock);
+});
+
+const add = (n: number) =>
+  ja.addWords(
+    "D",
+    Array.from({ length: n }, (_, i) => ({
+      kanji: `犬${i}`,
+      kana: `いぬ${"あいうえおかきくけこ"[i]}`,
+      meaning: `dog ${i}`,
+    })),
+  );
+const asked = async (opts: object = {}) =>
+  (await ja.getDue({ limit: 50, all_prompts: true, ...opts })).items.flatMap((i) =>
+    i.prompts.flatMap((p) => p.ask.map((a) => a.direction as string)),
+  );
+/** kana>meaning was reviewed two days ago and is now stable for `days`. */
+const settle = (days: number) =>
+  env.DB.batch([
+    env.DB.prepare(
+      `UPDATE cards SET state = 2, stability = ?, due = ?, last_review = ? WHERE direction = 'kana>meaning'`,
+    ).bind(days, time.now + 30 * DAY, time.now - 2 * DAY),
+    env.DB.prepare(
+      `INSERT INTO review_log (id, user_id, card_id, rating, reviewed_at, source, created_at)
+       SELECT lower(hex(randomblob(16))), user_id, id, 3, ?1, 'ui', ?1 FROM cards WHERE direction = 'kana>meaning'`,
+    ).bind(time.now - 2 * DAY),
+  ]);
+const cardId = async (direction: string) =>
+  (await ja.searchNotes({ type: "word" }))[0]!.cards.find((c) => c.direction === direction)!.card_id;
+
+describe("staged directions", () => {
+  it("off: every direction is asked", async () => {
+    await ja.updateSettings({ staged_directions: false });
+    await add(1);
+    expect((await asked()).sort()).toEqual(["kana>meaning", "kanji>kana", "kanji>meaning", "meaning>kana"]);
+  });
+
+  it("opens the kanji at 7 days and production at 21", async () => {
+    await add(1);
+    expect(await asked()).toEqual(["kana>meaning"]);
+    expect((await ja.listDecks())[0]).toMatchObject({ new_cards: 1 });
+    await settle(6);
+    expect(await asked()).toEqual([]);
+    await settle(7);
+    expect((await asked()).sort()).toEqual(["kanji>kana", "kanji>meaning"]);
+    await settle(21);
+    expect((await asked()).sort()).toEqual(["kanji>kana", "kanji>meaning", "meaning>kana"]);
+  });
+
+  it("a nudge or a review opens a direction; started cards are never held", async () => {
+    await add(1);
+    await ja.nudgeCards([{ card_id: await cardId("meaning>kana"), action: "sooner" }]);
+    expect((await asked()).sort()).toEqual(["kana>meaning", "meaning>kana"]);
+    await ja.rate([{ card_id: await cardId("kanji>kana"), rating: "again" }]);
+    time.now += DAY;
+    expect((await asked()).sort()).toEqual(["kana>meaning", "kanji>kana", "meaning>kana"]);
+  });
+
+  it("an Easy doesn't start the waiting directions", async () => {
+    await add(1);
+    await ja.rate([{ card_id: await cardId("kana>meaning"), rating: "easy" }]);
+    const states = (await ja.searchNotes({ type: "word" }))[0]!.cards.filter((c) => c.state !== "new");
+    expect(states.map((c) => c.direction)).toEqual(["kana>meaning"]);
+  });
+
+  it("notes without kana>meaning aren't gated, and practice ahead shows everything", async () => {
+    await add(1);
+    expect((await asked({ include_not_due: true })).length).toBe(4);
+    const id = (await ja.searchNotes({ type: "word" }))[0]!.note_id;
+    await ja.setDirections(id, [], ["kana>meaning"]);
+    expect((await asked()).sort()).toEqual(["kanji>kana", "kanji>meaning", "meaning>kana"]);
+  });
+
+  it("opens 5 words a day, and session_start lists them", async () => {
+    await add(8);
+    await settle(8);
+    const words = async () => new Set((await ja.getDue({ limit: 50 })).items.map((i) => i.note_id));
+    const first = await words();
+    expect(first.size).toBe(5);
+    const s = (await ja.sessionStart({ include_due: false })) as unknown as {
+      unlocked_today: { words: { note_id: string; directions: string[] }[] };
+    };
+    expect(new Set(s.unlocked_today.words.map((w) => w.note_id))).toEqual(first);
+    expect([...s.unlocked_today.words[0]!.directions].sort()).toEqual(["kanji>kana", "kanji>meaning"]);
+    // Reviewing one doesn't open a sixth today; tomorrow brings more.
+    const item = (await ja.getDue({ limit: 50 })).items[0]!;
+    await ja.rate(item.prompts[0]!.ask.map((a) => ({ card_id: a.card_id, rating: "good" as const })));
+    for (const w of await words()) expect(first).toContain(w);
+    time.now += DAY;
+    expect([...(await words())].some((w) => !first.has(w))).toBe(true);
+  });
+});

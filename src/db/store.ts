@@ -92,8 +92,10 @@ type Writes = CoreWrites<NoteInsert, NoteFieldUpdate>;
 export interface Settings {
   /** A furigana span hides its reading once the word's kanji>kana card is in review with at least this stability. */
   furigana_known_days: number;
+  /** New words start with kana>meaning; their other directions open as it settles (JA_SCHEMA.stages). */
+  staged_directions: boolean;
 }
-const DEFAULT_SETTINGS: Settings = { furigana_known_days: 7 };
+const DEFAULT_SETTINGS: Settings = { furigana_known_days: 7, staged_directions: true };
 
 /** A furigana span that couldn't be resolved at write time (kept as written). */
 export interface FuriganaProblem {
@@ -387,6 +389,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const d = all.furigana_known_days;
     return {
       furigana_known_days: typeof d === "number" ? d : DEFAULT_SETTINGS.furigana_known_days,
+      staged_directions: this.isStaged(all),
       ...this.newCardSettingsFrom(all),
     };
   }
@@ -402,6 +405,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       await this.updateNewCardSettings({ new_per_day: patch.new_per_day, new_min: patch.new_min });
     if (patch.furigana_known_days !== undefined)
       await this.patchUserSettings({ furigana_known_days: Number(patch.furigana_known_days) });
+    if (patch.staged_directions !== undefined)
+      await this.patchUserSettings({ staged: { [this.schema.language]: !!patch.staged_directions } });
     return this.getSettings();
   }
 

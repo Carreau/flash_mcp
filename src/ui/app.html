@@ -1805,6 +1805,12 @@ async function viewSettings(tok) {
     inLang ? group("Practice",
       row("Practice ahead", "Also show cards that aren't due yet", practiceBox),
       row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)) : null,
+    inLang && LANG === "ja" ? group("New directions",
+      row("Harder directions later", "New words start with kana → meaning; kanji and production open once that holds (7 and 21 days), 5 words a day. Started cards don't change.",
+        h("input", { type: "checkbox", checked: !!server?.staged_directions, disabled: !server, onchange: async (e) => {
+          try { server = await api("/api/settings", "PUT", { staged_directions: e.target.checked }); toast("Saved", false); reload(); }
+          catch { e.target.checked = !e.target.checked; }
+        } }))) : null,
     inLang && LANG === "ja" ? group("Furigana",
       row("Hide a reading after", "Days of reliable reading (kanji → kana card) before its furigana is hidden. Shared with your teacher.",
         h("span", { class: "unit" }, days, "days"), true)) : null,
