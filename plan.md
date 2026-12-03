@@ -41,13 +41,8 @@ all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 Furigana: {忘|わす|忘れました}れないで was left linked to the word note 忘れました (probably on
 purpose; the teacher may relink it to a 忘れる note).
 
-Tell the teacher (already done): front_contains with no basic note lists `word_candidates` in
-problems; append keeps the lesson's ended_at; empty sessions don't set `since`; line breaks shown
-in fronts; いぬ/犬 graded as two directions; session_start `topics` (tag word notes `topic:<name>`);
-look-alike groups (nudge suspend with reason `group:<name>` parks a card until a note gets the tag
-`group:<name>`; session_start lists it under `unparked_cards`); teaching_items `export` (handoff, settled,
-vocabulary: markdown to replace the project documents); session_end `exercises` (the lesson log:
-reused prompts reported, item results derived from item_ids; search with teaching_items `exercises`).
+What is new reaches teachers through session_start `changes` (src/changelog.ts): add an entry with each
+release that matters to them, strip those older than a month.
 
 Bigger:
 
@@ -71,11 +66,6 @@ Ours (not on the teacher's list):
   reviews / add entries.
 - A pending answer keeps the card's front as the learner saw it.
 - Maybe: delete or rename a teaching item.
-- Maybe: a changelog the teacher reads over MCP, showing only what changed since the version they
-  knew, so nobody has to tell teachers what is new (replaces the "Tell the teacher" list above).
-  Short dated entries, stripped regularly: assume at most a month between updates. Open: the teacher
-  passes the `server_version` they knew (it starts with a date), or the server remembers the version
-  of the last lesson and session_start returns the new entries by itself (a fresh chat knows no version).
 
 ### UI
 

@@ -1,3 +1,4 @@
+import { changesSince } from "../changelog";
 import {
   RATINGS,
   RATING_NAMES,
@@ -3013,6 +3014,20 @@ export class StoreCore<
       age_hours: Math.round(((now - o.started_at) / HOUR) * 10) / 10,
       kind: o.kind,
     }));
+    // The START of the last closed session that saved something, so that lesson's own reviews are
+    // included in `since` (voice reviews are timed inside the session, before its end). An empty
+    // session (opened and closed to look around) doesn't move it.
+    const langL = this.sessLang("s.");
+    const last = await this.db
+      .prepare(
+        `SELECT s.started_at AS t FROM ${t.studySessions} s WHERE s.user_id = ? AND s.ended_at IS NOT NULL${langL.sql}
+           AND NOT ${this.emptySessionSql("s")}
+         ORDER BY s.ended_at DESC, s.started_at ASC LIMIT 1`,
+      )
+      .bind(this.userId, ...langL.vals)
+      .first<{ t: number | null }>();
+    // What changed for the teacher since then (nothing for a first lesson: it is all new).
+    const changes = last?.t != null ? changesSince(this.schema.language, last.t, now) : [];
     let since: number;
     let sinceSource: string;
     if (opts.since != null && opts.since !== "") {
@@ -3020,18 +3035,6 @@ export class StoreCore<
       if (Number.isNaN(since)) throw new UserError(`Bad since: ${opts.since}`);
       sinceSource = "given";
     } else {
-      // From the START of the last closed session that saved something, so that lesson's own
-      // reviews are included (voice reviews are timed inside the session, before its end). An
-      // empty session (opened and closed to look around) doesn't move it.
-      const langL = this.sessLang("s.");
-      const last = await this.db
-        .prepare(
-          `SELECT s.started_at AS t FROM ${t.studySessions} s WHERE s.user_id = ? AND s.ended_at IS NOT NULL${langL.sql}
-             AND NOT ${this.emptySessionSql("s")}
-           ORDER BY s.ended_at DESC, s.started_at ASC LIMIT 1`,
-        )
-        .bind(this.userId, ...langL.vals)
-        .first<{ t: number | null }>();
       since = last?.t ?? now - 7 * DAY;
       sinceSource = last?.t != null ? "last_session_start" : "default_7_days";
     }
@@ -3095,6 +3098,16 @@ export class StoreCore<
       recentLessons: recent.lessons,
       patterns: await this.errorPatterns(since, now),
       extras: {
+        ...(changes.length
+          ? {
+              changes: {
+                note:
+                  "New in this connector since the last lesson (shown until a lesson is saved): update any notes you keep about how to use it. " +
+                  "If a tool or field named here is missing, ask the user to reconnect the connector.",
+                list: changes,
+              },
+            }
+          : {}),
         ...(recent.empty_sessions_skipped ? { empty_sessions_skipped: recent.empty_sessions_skipped } : {}),
         // The words not seen in a lesson for the longest (see staleWords), first 5.
         ...(stale.total ? { stale_words: { days: STALE_DAYS, total: stale.total, words: stale.words } } : {}),

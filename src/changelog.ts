@@ -1,0 +1,64 @@
+/**
+ * What changed for teachers. session_start returns, once per language, the entries announced since the
+ * last lesson (`changes`), so nobody has to tell teachers what is new.
+ *
+ * Add an entry at the top when a release changes what a teacher can or should do (not for UI or internal
+ * work), with the time it is deployed. Strip entries older than a month: they are no longer sent.
+ */
+interface Change {
+  /** When it was announced (ISO, UTC). */
+  at: string;
+  /** Only these languages (default: all). Text for all languages must not mention one of them. */
+  languages?: readonly string[];
+  text: string;
+}
+
+const MAX_AGE = 31 * 86_400_000;
+
+const CHANGELOG: readonly Change[] = [
+  {
+    at: "2026-12-03T20:43Z",
+    languages: ["ja"],
+    text: "Staged directions: a new word starts with kana>meaning only. Kanji directions open once that is stable for 7 days, meaning>kana after 21, at most 5 words a day (session_start unlocked_today). To open one early, review it or nudge its card (sooner). For a word usually written in kana, switch its kanji directions off (set_directions).",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    languages: ["de", "en", "pt", "ar"],
+    text: "Staged directions: a new word starts with recognition only. Production (meaning first) opens once that is stable for 21 days, at most 5 words a day (session_start unlocked_today). To open one early, review it or nudge its card (sooner).",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    text: "session_end exercises: log each prompt you asked and how it went. Prompts used before are reported, so you can vary them; search the log with teaching_items exercises.",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    text: "teaching_items export: handoff, settled and vocabulary as markdown, to replace documents you keep by hand.",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    text: "Tag word notes topic:<name> (one per note): session_start topics shows, per topic, what is known by ear and in production and the weakest words.",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    text: "Look-alikes: nudge suspend with reason group:<name> parks a card until another note gets the tag group:<name>; session_start then lists it under unparked_cards.",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    text: "Smaller: front_contains that matches no sentence lists word_candidates; session_end append keeps the lesson's ended_at; a lesson that saved nothing no longer moves since.",
+  },
+  {
+    at: "2026-12-03T20:43Z",
+    languages: ["ja"],
+    text: "Typed answers: kana and kanji in one answer are graded as two directions, and the kana typed before the keyboard converted it to kanji counts for the reading.",
+  },
+];
+
+/** The entries for `language` announced after `since` (the last lesson's start), at most a month old. */
+export function changesSince(language: string, since: number, now: number, log = CHANGELOG) {
+  return log
+    .filter((c) => {
+      const at = Date.parse(c.at);
+      return at > since && at > now - MAX_AGE && at <= now && (!c.languages || c.languages.includes(language));
+    })
+    .map((c) => c.text);
+}
