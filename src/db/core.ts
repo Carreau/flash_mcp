@@ -3198,6 +3198,11 @@ export class StoreCore<
     });
   }
 
+  /** teaching_items `exercises`: past exercises (the lesson log), see Teaching.searchExercises. */
+  async searchExercises(opts: { query?: string; session_id?: string; item_id?: string; limit?: number }) {
+    return this.teaching.searchExercises(opts);
+  }
+
   /** teaching_items: create or edit items (upsert), then list them with their latest results. */
   async teachingItems(opts: {
     upsert?: TeachItemInput[];
@@ -3467,7 +3472,7 @@ export class StoreCore<
 
   /**
    * SQL condition: session `s` (an alias of study_sessions) saved nothing: no review, seen mark,
-   * lesson_note, next_steps, teaching item result or plan. Such sessions don't count as lessons (lesson_history) and don't set
+   * lesson_note, next_steps, teaching item result, plan or exercise. Such sessions don't count as lessons (lesson_history) and don't set
    * session_start's since.
    */
   protected emptySessionSql(s: string) {
@@ -3476,7 +3481,8 @@ export class StoreCore<
       AND ${s}.lesson_note IS NULL AND ${s}.next_steps IS NULL
       AND NOT EXISTS (SELECT 1 FROM note_seen ns WHERE ns.session_id = ${s}.id AND ns.user_id = ${s}.user_id AND ns.language = '${this.schema.language}')
       AND NOT EXISTS (SELECT 1 FROM teach_item_results tr WHERE tr.session_id = ${s}.id AND tr.user_id = ${s}.user_id)
-      AND NOT EXISTS (SELECT 1 FROM teach_plans tp WHERE tp.session_id = ${s}.id AND tp.user_id = ${s}.user_id))`;
+      AND NOT EXISTS (SELECT 1 FROM teach_plans tp WHERE tp.session_id = ${s}.id AND tp.user_id = ${s}.user_id)
+      AND NOT EXISTS (SELECT 1 FROM exercises ex WHERE ex.session_id = ${s}.id AND ex.user_id = ${s}.user_id))`;
   }
 
   /**

@@ -380,6 +380,31 @@ const teachingFields = {
     .describe(
       "Teaching items: points that are not one word card (grammar pattern, particle rule, a phrase of the learner's (phrase_em) or yours (phrase_teacher), a listening skill, a word check). Created or edited by id: only the fields given change.",
     ),
+  exercises: z
+    .array(
+      z.object({
+        prompt: z.string().max(1000).describe("As asked, in the language studied"),
+        prompt_en: z.string().max(1000).optional().describe("The prompt in the meaning language"),
+        answer: z.string().max(1000).optional().describe("The learner's answer"),
+        expected: z.string().max(1000).optional().describe("A model answer"),
+        result: z.enum(ITEM_RESULTS),
+        hint_step: z.number().int().min(0).max(4).optional(),
+        by_ear: z.boolean().optional().describe("Default true; false when read from the screen"),
+        first_try: z.boolean().optional(),
+        item_ids: z
+          .array(z.string().max(64))
+          .max(10)
+          .optional()
+          .describe("Items it exercised: each gets an item result from it (don't send those in item_results too)"),
+        note: z.string().max(500).optional(),
+        at: z.string().optional().describe("ISO or local 'YYYY-MM-DD HH:mm'; default now"),
+      }),
+    )
+    .max(200)
+    .optional()
+    .describe(
+      "The exercises of this lesson (the lesson log): result reports reused_prompts, prompts already used before (saved anyway). Search them with teaching_items exercises.",
+    ),
   item_results: z
     .array(
       z.object({
@@ -421,6 +446,12 @@ export function registerTeachingTool(
   store: {
     teachingItems: (opts: Record<string, unknown>) => Promise<unknown>;
     teachingExport: (view: "handoff" | "settled" | "vocabulary", tz?: string) => Promise<string>;
+    searchExercises: (opts: {
+      query?: string;
+      session_id?: string;
+      item_id?: string;
+      limit?: number;
+    }) => Promise<unknown>;
   },
 ) {
   server.registerTool(
@@ -441,11 +472,32 @@ export function registerTeachingTool(
         results: z.number().int().min(0).max(20).optional().describe("Latest results per item (default 3)"),
         format: formatField,
         export: z.enum(["handoff", "settled", "vocabulary"]).optional(),
+        exercises: z
+          .object({
+            query: z
+              .string()
+              .max(200)
+              .optional()
+              .describe("Matches prompt (markup, spaces, punctuation ignored), prompt_en or answer"),
+            session_id: z.string().max(64).optional().describe("One lesson's log"),
+            item_id: z.string().max(64).optional(),
+            limit: z.number().int().min(1).max(200).optional().describe("Default 30, newest first"),
+          })
+          .optional()
+          .describe(
+            "Search past exercises (session_end exercises) instead of listing items, e.g. to check a prompt was never used",
+          ),
         tz: z.string().max(64).optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    wrap(async (a) => (a.export ? store.teachingExport(a.export, a.tz) : store.teachingItems(a))),
+    wrap(async (a) =>
+      a.export
+        ? store.teachingExport(a.export, a.tz)
+        : a.exercises
+          ? store.searchExercises(a.exercises)
+          : store.teachingItems(a),
+    ),
   );
 }
 export const RECENT_LESSONS_NOTE =

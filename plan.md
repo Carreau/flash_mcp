@@ -46,14 +46,13 @@ problems; append keeps the lesson's ended_at; empty sessions don't set `since`; 
 in fronts; いぬ/犬 graded as two directions; session_start `topics` (tag word notes `topic:<name>`);
 look-alike groups (nudge suspend with reason `group:<name>` parks a card until a note gets the tag
 `group:<name>`; session_start lists it under `unparked_cards`); teaching_items `export` (handoff, settled,
-vocabulary: markdown to replace the project documents).
+vocabulary: markdown to replace the project documents); session_end `exercises` (the lesson log:
+reused prompts reported, item results derived from item_ids; search with teaching_items `exercises`).
 
 Bigger:
 
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2
   lessons, used by `topics`) on search_notes too.
-- `exercises` (prompt ja + en, answer, result, hint step, by ear / screen), searchable so a prompt
-  is never reused; replaces the daily log. See the exercises proposal below.
 - Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words
   (session_start has them; the UI uses /api, not MCP); ask_mode "grouped" and include_held_cards
   only if the UI uses them.
@@ -135,12 +134,15 @@ the Arabic learner wanted French glosses, `src/lang/ar/answers.ts` would switch 
 
 ### One-time exercises and skill notes
 
+The lesson log (`exercises` table, session_end `exercises`) exists since 3 Dec; this would add
+prompts answered later, outside a lesson, on top of it.
+
 Goal: fresh prompts from the teacher, answered once and graded later, so the learner produces
 language instead of reciting memorised sentences.
 
 - **Exercise**: prompt, optional hints and model answers (furigana for ja), `targets` (note ids,
   word or skill notes). No FSRS schedule: `max_shows` (default 1) retires it, `expires_at` (7 days)
-  is the backstop; retired exercises are kept as history. One shared `exercises` table with a
+  is the backstop; retired exercises are kept as history. Rows in the shared `exercises` table with a
   `language` column; answers in their own table (answer, answered_at, graded_at, rating, feedback).
 - **MCP**: `add_exercises` (also inside session_end); answers appear in get_pending_grading;
   `grade_exercises` (rating, feedback, optional per-target ratings). Word targets get a nudge

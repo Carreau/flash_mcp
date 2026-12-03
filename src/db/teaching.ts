@@ -1,5 +1,5 @@
-// Teaching state (migrations/0020_teaching.sql): the teacher's items, their results per exercise and
-// the next lesson's plan. Written in session_end's batch (plan()), summarised in session_start
+// Teaching state (migrations/0020_teaching.sql, 0022_exercises.sql): the teacher's items, their results
+// per exercise, the next lesson's plan and the exercises log. Written in session_end's batch (plan()), summarised in session_start
 // (brief()), listed and edited between lessons by the teaching_items tool (list() / upsert()), shown
 // on the app's debug page (view()). Shared by every language: rows carry the session language.
 import {
@@ -12,6 +12,7 @@ import {
   type ResultRow,
   proposeStatus,
 } from "../model/teaching";
+import { plainText } from "../model/furigana";
 import { UserError, clean, iso } from "./core";
 
 export interface TeachItemInput {
@@ -50,10 +51,35 @@ export interface TeachPlanInput {
   notes?: string | null;
 }
 
+/** An exercise done in the lesson (session_end `exercises`). */
+export interface ExerciseInput {
+  prompt: string;
+  prompt_en?: string | null;
+  answer?: string | null;
+  expected?: string | null;
+  result: ItemResult;
+  hint_step?: number;
+  by_ear?: boolean;
+  first_try?: boolean;
+  /** Items it exercised: each gets an item result from it. */
+  item_ids?: string[] | null;
+  note?: string | null;
+  at?: string;
+}
+
+/** A prompt's search key: no furigana markup, spaces or punctuation; NFKC, lower case. */
+export function promptKey(s: string) {
+  return plainText(s)
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
 /** session_end's teaching fields. */
 export interface TeachingInput {
   items?: TeachItemInput[];
   item_results?: TeachResultInput[];
+  exercises?: ExerciseInput[];
   plan?: TeachPlanInput | null;
   /** Apply the status changes the rules propose for the items with results in this batch. */
   accept_status_proposals?: boolean;
@@ -280,9 +306,27 @@ export class Teaching {
    */
   async plan(input: TeachingInput, sessionId: string, now: number, parseAt: (v: string | undefined) => number) {
     const itemsIn = input.items ?? [];
-    const resultsIn = input.item_results ?? [];
-    if (!itemsIn.length && !resultsIn.length && !input.plan) return null;
-    if (resultsIn.length > 300) throw new UserError("At most 300 item_results per session_end");
+    const exercisesIn = input.exercises ?? [];
+    if (exercisesIn.length > 200) throw new UserError("At most 200 exercises per session_end");
+    // An exercise with item_ids is also one item result per item.
+    const resultsIn: (TeachResultInput & { from?: string })[] = [
+      ...(input.item_results ?? []),
+      ...exercisesIn.flatMap((x, i) =>
+        (x.item_ids ?? []).map((item_id) => ({
+          item_id,
+          result: x.result,
+          hint_step: x.hint_step,
+          by_ear: x.by_ear,
+          first_try: x.first_try,
+          note: x.note,
+          at: x.at,
+          from: `exercises[${i}]`,
+        })),
+      ),
+    ];
+    if (!itemsIn.length && !resultsIn.length && !exercisesIn.length && !input.plan) return null;
+    if (resultsIn.length > 300)
+      throw new UserError("At most 300 item_results per session_end (exercises' item_ids included)");
     const steps = input.plan?.steps ?? [];
     if (input.plan && (!Array.isArray(steps) || steps.length > 30))
       throw new UserError("plan.steps: give a list of at most 30 steps");
@@ -299,7 +343,7 @@ export class Teaching {
     const problems: { index?: number; field: string; item_id: string; reason: string }[] = [];
     const newResults: ResultDbRow[] = [];
     resultsIn.forEach((r, i) => {
-      const at = `item_results[${i}]`;
+      const at = r.from ?? `item_results[${i}]`;
       if (!ITEM_RESULTS.includes(r.result))
         throw new UserError(`${at}: result must be one of ${ITEM_RESULTS.join(", ")}`);
       const hint = r.hint_step ?? 0;
@@ -314,7 +358,7 @@ export class Teaching {
       if (!known(r.item_id)) {
         problems.push({
           index: i,
-          field: "item_results",
+          field: r.from ? `${r.from}.item_ids` : "item_results",
           item_id: r.item_id,
           reason: "no such item: create it in items (kind, title) in the same call",
         });
@@ -351,7 +395,10 @@ export class Teaching {
       if (applied) rows.set(id, { ...item, status: p.to, status_changed_at: now, updated_at: now });
     }
 
+    const ex = await this.planExercises(exercisesIn, sessionId, now, parseAt);
+
     const stmts: D1PreparedStatement[] = [...rows.values()].map((r) => this.upsertStatement(r));
+    if (ex.stmt) stmts.push(ex.stmt);
     if (newResults.length)
       stmts.push(
         this.db
@@ -370,10 +417,124 @@ export class Teaching {
       ...(updated.length ? { items_updated: updated } : {}),
       ...(newResults.length ? { results_saved: newResults.length } : {}),
       ...(input.plan ? { plan_saved: true } : {}),
+      ...(exercisesIn.length ? { exercises_saved: exercisesIn.length } : {}),
+      ...(ex.reused.length ? { reused_prompts: ex.reused } : {}),
       ...(proposals.length ? { status_proposals: proposals } : {}),
       ...(problems.length ? { problems } : {}),
     };
     return { stmts, report };
+  }
+
+  /**
+   * session_end `exercises`: validated rows and their insert statement; `reused` lists the prompts
+   * already used in an earlier exercise (same key), with when they were first used (saved anyway).
+   */
+  private async planExercises(
+    input: readonly ExerciseInput[],
+    sessionId: string,
+    now: number,
+    parseAt: (v: string | undefined) => number,
+  ) {
+    if (!input.length) return { stmt: null, reused: [] };
+    const rows = input.map((x, i) => {
+      const at = `exercises[${i}]`;
+      const prompt = line(x.prompt, `${at}.prompt`, 1000);
+      if (!prompt) throw new UserError(`${at}: prompt is required`);
+      if (!ITEM_RESULTS.includes(x.result))
+        throw new UserError(`${at}: result must be one of ${ITEM_RESULTS.join(", ")}`);
+      const hint = x.hint_step ?? 0;
+      if (!Number.isInteger(hint) || hint < 0 || hint > 4) throw new UserError(`${at}: hint_step is 0 to 4`);
+      let t: number;
+      try {
+        t = parseAt(x.at);
+      } catch (e) {
+        throw new UserError(`${at}: ${(e as Error).message}`);
+      }
+      const ids = [...new Set((x.item_ids ?? []).map((s) => s.trim()).filter(Boolean))];
+      return {
+        id: crypto.randomUUID(),
+        session_id: sessionId,
+        prompt,
+        prompt_key: promptKey(prompt),
+        prompt_en: line(x.prompt_en, `${at}.prompt_en`, 1000),
+        answer: line(x.answer, `${at}.answer`, 1000),
+        expected: line(x.expected, `${at}.expected`, 1000),
+        result: x.result,
+        hint_step: hint,
+        by_ear: x.by_ear === false ? 0 : 1,
+        item_ids: ids.length ? JSON.stringify(ids) : null,
+        note: line(x.note, `${at}.note`, 500),
+        at: t,
+      };
+    });
+    const { results: earlier } = await this.db
+      .prepare(
+        `SELECT prompt_key, MIN(at) AS first_at, COUNT(*) AS n FROM exercises
+         WHERE user_id = ? AND language = ? AND prompt_key IN (SELECT value FROM json_each(?)) GROUP BY prompt_key`,
+      )
+      .bind(this.userId, this.language, JSON.stringify(rows.map((r) => r.prompt_key)))
+      .all<{ prompt_key: string; first_at: number; n: number }>();
+    const used = new Map(earlier.map((e) => [e.prompt_key, e]));
+    const reused = rows.flatMap((r, index) => {
+      const e = used.get(r.prompt_key);
+      return e && r.prompt_key ? [{ index, prompt: r.prompt, times_before: e.n, first_used_at: iso(e.first_at) }] : [];
+    });
+    const cols = Object.keys(rows[0]!);
+    const stmt = this.db
+      .prepare(
+        `INSERT INTO exercises (user_id, language, ${cols.join(", ")}, created_at)
+         SELECT ?2, ?3, ${cols.map((c) => `json_extract(value, '$.${c}')`).join(", ")}, ?4 FROM json_each(?1)`,
+      )
+      .bind(JSON.stringify(rows), this.userId, this.language, now);
+    return { stmt, reused };
+  }
+
+  /**
+   * teaching_items `exercises`: past exercises, newest first. query matches the prompt (ignoring
+   * furigana, spaces and punctuation), prompt_en or the answer; session_id rebuilds one lesson's log.
+   */
+  async searchExercises(opts: { query?: string; session_id?: string; item_id?: string; limit?: number }) {
+    const where = ["user_id = ?", "language = ?"];
+    const vals: unknown[] = [this.userId, this.language];
+    const q = opts.query?.trim();
+    if (q) {
+      const like = (v: string) => `%${v.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push(
+        `(prompt_key LIKE ? ESCAPE '\\' OR lower(prompt_en) LIKE ? ESCAPE '\\' OR lower(answer) LIKE ? ESCAPE '\\')`,
+      );
+      vals.push(like(promptKey(q) || q.toLowerCase()), like(q.toLowerCase()), like(q.toLowerCase()));
+    }
+    if (opts.session_id) {
+      where.push("session_id = ?");
+      vals.push(opts.session_id);
+    }
+    if (opts.item_id) {
+      where.push("EXISTS (SELECT 1 FROM json_each(item_ids) WHERE value = ?)");
+      vals.push(opts.item_id);
+    }
+    const limit = Math.max(1, Math.min(200, Math.floor(opts.limit ?? 30)));
+    const { results } = await this.db
+      .prepare(
+        `SELECT *, COUNT(*) OVER () AS total FROM exercises WHERE ${where.join(" AND ")} ORDER BY at DESC, created_at DESC LIMIT ?`,
+      )
+      .bind(...vals, limit)
+      .all<Record<string, unknown> & { total: number; at: number; by_ear: number; item_ids: string | null }>();
+    return {
+      total: results[0]?.total ?? 0,
+      exercises: results.map((r) => ({
+        prompt: r.prompt,
+        ...(r.prompt_en ? { prompt_en: r.prompt_en } : {}),
+        ...(r.answer ? { answer: r.answer } : {}),
+        ...(r.expected ? { expected: r.expected } : {}),
+        result: r.result,
+        ...(r.hint_step ? { hint_step: r.hint_step } : {}),
+        by_ear: !!r.by_ear,
+        ...(r.item_ids ? { item_ids: jsonArr(r.item_ids) } : {}),
+        ...(r.note ? { note: r.note } : {}),
+        at: iso(r.at),
+        session_id: r.session_id,
+      })),
+    };
   }
 
   /**

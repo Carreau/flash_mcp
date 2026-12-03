@@ -849,6 +849,80 @@
       ]
      }
     },
+    "exercises": {
+     "description": "The exercises of this lesson (the lesson log): result reports reused_prompts, prompts already used before (saved anyway). Search them with teaching_items exercises.",
+     "maxItems": 200,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "prompt": {
+        "type": "string",
+        "maxLength": 1000,
+        "description": "As asked, in the language studied"
+       },
+       "prompt_en": {
+        "description": "The prompt in the meaning language",
+        "type": "string",
+        "maxLength": 1000
+       },
+       "answer": {
+        "description": "The learner's answer",
+        "type": "string",
+        "maxLength": 1000
+       },
+       "expected": {
+        "description": "A model answer",
+        "type": "string",
+        "maxLength": 1000
+       },
+       "result": {
+        "type": "string",
+        "enum": [
+         "right",
+         "right_after_hint",
+         "wrong",
+         "unprompted",
+         "typed",
+         "with_screen"
+        ]
+       },
+       "hint_step": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4
+       },
+       "by_ear": {
+        "description": "Default true; false when read from the screen",
+        "type": "boolean"
+       },
+       "first_try": {
+        "type": "boolean"
+       },
+       "item_ids": {
+        "description": "Items it exercised: each gets an item result from it (don't send those in item_results too)",
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 64
+        }
+       },
+       "note": {
+        "type": "string",
+        "maxLength": 500
+       },
+       "at": {
+        "description": "ISO or local 'YYYY-MM-DD HH:mm'; default now",
+        "type": "string"
+       }
+      },
+      "required": [
+       "prompt",
+       "result"
+      ]
+     }
+    },
     "item_results": {
      "description": "One result per item per exercise. The server proposes status changes from them (status_proposals): production solid = first try at hint step 0-1, by ear, in two sessions with no slip in the latest; listening solid = right by ear in two sessions; phrase_em solid = unprompted in two sessions; a solid item that slips → first_slip, a second slip in another session → demoted. typed and with_screen never promote. Results for unknown items are skipped (teaching.problems).",
      "maxItems": 300,
@@ -3206,6 +3280,32 @@
       "settled",
       "vocabulary"
      ]
+    },
+    "exercises": {
+     "description": "Search past exercises (session_end exercises) instead of listing items, e.g. to check a prompt was never used",
+     "type": "object",
+     "properties": {
+      "query": {
+       "description": "Matches prompt (markup, spaces, punctuation ignored), prompt_en or answer",
+       "type": "string",
+       "maxLength": 200
+      },
+      "session_id": {
+       "description": "One lesson's log",
+       "type": "string",
+       "maxLength": 64
+      },
+      "item_id": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "limit": {
+       "description": "Default 30, newest first",
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200
+      }
+     }
     },
     "tz": {
      "type": "string",
