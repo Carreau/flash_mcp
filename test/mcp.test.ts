@@ -107,5 +107,7 @@ describe("all-language connector, new learner", () => {
     expect(await decks()).toEqual({ ja: [], de: [], en: [], pt: [], ar: [] });
     await call("create_deck", { language: "pt", name: "Primeiro" });
     expect((await decks()).pt).toEqual(["Primeiro"]);
+    // export returns plain markdown, not JSON.
+    expect(await call("teaching_items", { language: "pt", export: "vocabulary" })).toMatch(/^# Vocabulary \(pt, /);
   });
 });

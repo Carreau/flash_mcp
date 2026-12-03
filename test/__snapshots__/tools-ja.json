@@ -2542,7 +2542,7 @@
  },
  {
   "name": "teaching_items",
-  "description": "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). plan replaces the next lesson's plan without opening a session (the latest plan is the one session_start returns). session_start already returns the queue, the red thread and the plan in `teaching`.",
+  "description": "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). plan replaces the next lesson's plan without opening a session (the latest plan is the one session_start returns). session_start already returns the queue, the red thread and the plan in `teaching`. export returns markdown to replace project documents: handoff (plan, whole queue, red thread), settled (solid items, well-known words), vocabulary (word notes by topic tag, each new / ear / say); other fields are ignored.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2804,6 +2804,18 @@
       "json",
       "md"
      ]
+    },
+    "export": {
+     "type": "string",
+     "enum": [
+      "handoff",
+      "settled",
+      "vocabulary"
+     ]
+    },
+    "tz": {
+     "type": "string",
+     "maxLength": 64
     }
    }
   },

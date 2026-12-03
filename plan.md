@@ -45,7 +45,8 @@ Tell the teacher (already done): front_contains with no basic note lists `word_c
 problems; append keeps the lesson's ended_at; empty sessions don't set `since`; line breaks shown
 in fronts; いぬ/犬 graded as two directions; session_start `topics` (tag word notes `topic:<name>`);
 look-alike groups (nudge suspend with reason `group:<name>` parks a card until a note gets the tag
-`group:<name>`; session_start lists it under `unparked_cards`).
+`group:<name>`; session_start lists it under `unparked_cards`); teaching_items `export` (handoff, settled,
+vocabulary: markdown to replace the project documents).
 
 Bigger:
 
@@ -53,7 +54,6 @@ Bigger:
   lessons, used by `topics`) on search_notes too.
 - `exercises` (prompt ja + en, answer, result, hint step, by ear / screen), searchable so a prompt
   is never reused; replaces the daily log. See the exercises proposal below.
-- `teaching_export`: markdown views (queue + plan; solid items + well-known words; words by topic).
 - Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words
   (session_start has them; the UI uses /api, not MCP); ask_mode "grouped" and include_held_cards
   only if the UI uses them.

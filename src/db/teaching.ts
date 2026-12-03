@@ -531,6 +531,69 @@ export class Teaching {
     return results.map((r) => ({ ...present(r), results: (res.get(r.id) ?? []).map(presentResult) }));
   }
 
+  /**
+   * teaching_items export (markdown, to replace the teacher's project documents): "handoff" = the plan
+   * and the whole queue (items not solid, in brief order) plus the red thread; "settled" = the solid
+   * items. `day` formats a time as a local date.
+   */
+  async exportMd(view: "handoff" | "settled", day: (ms: number) => string) {
+    const [plan, all] = await Promise.all([
+      this.latestPlan(),
+      this.db
+        .prepare(`SELECT * FROM teach_items WHERE user_id = ? AND language = ?`)
+        .bind(this.userId, this.language)
+        .all<ItemRow>()
+        .then((r) => r.results),
+    ]);
+    const lines: string[] = [];
+    const flat = (v: string) => v.replace(/\s*\n\s*/g, " ");
+    if (view === "settled") {
+      const solid = all
+        .filter((r) => r.status === "solid")
+        .sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+      lines.push(`## Solid items (${solid.length})`);
+      for (const r of solid)
+        lines.push(
+          `- **${flat(r.title)}** (${r.kind}, since ${day(r.status_changed_at)}; ${r.id})${r.rule ? ` — ${flat(r.rule)}` : ""}`,
+        );
+      return lines;
+    }
+    if (plan) {
+      lines.push(`## Plan${plan.written_at ? ` (written ${plan.written_at.slice(0, 10)})` : ""}`);
+      if (plan.scene) lines.push(`scene: ${flat(plan.scene)}`);
+      (plan.steps as TeachPlanInput["steps"]).forEach((st, i) =>
+        lines.push(
+          `${i + 1}. ${flat(st.text)}${st.item_ids?.length ? ` [${st.item_ids.join(", ")}]` : ""}${st.short_session ? " (short session)" : ""}`,
+        ),
+      );
+      if (plan.notes) lines.push(`notes: ${flat(plan.notes)}`);
+      lines.push("");
+    }
+    const queue = all
+      .filter((r) => r.status !== "solid")
+      .sort(
+        (a, b) =>
+          b.priority - a.priority || STATUS_RANK[a.status] - STATUS_RANK[b.status] || a.updated_at - b.updated_at,
+      );
+    const red = all.filter((r) => jsonArr(r.tags).includes(RED_THREAD));
+    const latest = await this.resultsOf(
+      [...queue, ...red].map((r) => r.id),
+      1,
+    );
+    const line = (r: ItemRow) => {
+      const l = latest.get(r.id)?.[0];
+      const meta = [r.kind, r.status, r.priority ? `p${r.priority}` : "", r.id].filter(Boolean).join(" · ");
+      const rest = [
+        r.next_action ? `next: ${flat(r.next_action)}` : "",
+        l ? `latest: ${l.result}${l.hint_step ? ` (hint ${l.hint_step})` : ""} ${day(l.at)}` : "",
+      ].filter(Boolean);
+      return `- **${flat(r.title)}** (${meta})${rest.length ? ` — ${rest.join("; ")}` : ""}`;
+    };
+    lines.push(`## Queue (${queue.length})`, ...queue.map(line));
+    if (red.length) lines.push("", `## Red thread (${red.length})`, ...red.map(line));
+    return lines;
+  }
+
   /** The app's debug page: every item with all its results, and the last plans. */
   async view() {
     const [items, plans] = await Promise.all([

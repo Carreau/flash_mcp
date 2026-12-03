@@ -184,7 +184,12 @@ Only delete notes when the learner explicitly asks. Details are in each tool's d
 
 function ok(data: unknown, format?: string) {
   return {
-    content: [{ type: "text" as const, text: format === "md" ? toMarkdown(data) : JSON.stringify(data, null, 1) }],
+    content: [
+      {
+        type: "text" as const,
+        text: typeof data === "string" ? data : format === "md" ? toMarkdown(data) : JSON.stringify(data, null, 1),
+      },
+    ],
   };
 }
 
@@ -413,7 +418,10 @@ const teachingFields = {
 /** teaching_items: the same tool in every language's server. */
 export function registerTeachingTool(
   server: McpServer,
-  store: { teachingItems: (opts: Record<string, unknown>) => Promise<unknown> },
+  store: {
+    teachingItems: (opts: Record<string, unknown>) => Promise<unknown>;
+    teachingExport: (view: "handoff" | "settled" | "vocabulary", tz?: string) => Promise<string>;
+  },
 ) {
   server.registerTool(
     "teaching_items",
@@ -421,7 +429,8 @@ export function registerTeachingTool(
       description:
         "Your teaching items (see session_end items): list them with their latest results, filtered by ids, status, kind or tag; upsert creates or edits items between lessons (only the fields given change; results are written by session_end only). " +
         "plan replaces the next lesson's plan without opening a session (the latest plan is the one session_start returns). " +
-        "session_start already returns the queue, the red thread and the plan in `teaching`.",
+        "session_start already returns the queue, the red thread and the plan in `teaching`. " +
+        "export returns markdown to replace project documents: handoff (plan, whole queue, red thread), settled (solid items, well-known words), vocabulary (word notes by topic tag, each new / ear / say); other fields are ignored.",
       inputSchema: z.object({
         upsert: z.array(teachItem).max(200).optional(),
         plan: planSchema.optional().describe("The next lesson's plan (same shape as session_end plan)"),
@@ -431,10 +440,12 @@ export function registerTeachingTool(
         tag: z.string().max(50).optional(),
         results: z.number().int().min(0).max(20).optional().describe("Latest results per item (default 3)"),
         format: formatField,
+        export: z.enum(["handoff", "settled", "vocabulary"]).optional(),
+        tz: z.string().max(64).optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    wrap(async (a) => store.teachingItems(a)),
+    wrap(async (a) => (a.export ? store.teachingExport(a.export, a.tz) : store.teachingItems(a))),
   );
 }
 export const RECENT_LESSONS_NOTE =

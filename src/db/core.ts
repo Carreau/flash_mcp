@@ -3105,6 +3105,99 @@ export class StoreCore<
     return { items: items.map((it, i) => (ids.has(i) ? { ...it, ref_note_ids: ids.get(i) } : it)), problems };
   }
 
+  /**
+   * teaching_items export: compact markdown views that can replace the teacher's project documents.
+   * handoff: the plan, the queue and the red thread. settled: solid items and well-known words (every
+   * active card stable for STABLE_DAYS). vocabulary: word notes by topic tag, each with what is known
+   * (ear / say: that direction stable for TOPIC_KNOWN_DAYS) or "new" (met in fewer than 2 lessons).
+   */
+  async teachingExport(view: "handoff" | "settled" | "vocabulary", tzIn?: string) {
+    const tz = this.tz(tzIn);
+    const day = (ms: number) => formatLocal(ms, tz).slice(0, 10);
+    const title = { handoff: "Handoff", settled: "Settled", vocabulary: "Vocabulary" }[view];
+    const head = [`# ${title} (${this.schema.language}, ${formatLocal(this.clock(), tz)})`, ""];
+    if (view !== "vocabulary") {
+      const lines = await this.teaching.exportMd(view, day);
+      if (view === "handoff") return [...head, ...lines].join("\n");
+      const words = await this.exportWords();
+      const known = words.filter((w) => w.min_days != null && w.min_days >= STABLE_DAYS);
+      return [
+        ...head,
+        ...lines,
+        "",
+        `## Well-known words (${known.length}; every card stable ${STABLE_DAYS}+ days)`,
+        ...known.map((w) => `- ${w.label}`),
+      ].join("\n");
+    }
+    const words = await this.exportWords();
+    const byTopic = new Map<string, typeof words>();
+    for (const w of words) byTopic.set(w.topic ?? "", [...(byTopic.get(w.topic ?? "") ?? []), w]);
+    const order = [...byTopic.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+    const lines = [
+      ...head,
+      `${words.length} words; ear / say: understood / produced (stable ${TOPIC_KNOWN_DAYS}+ days).`,
+    ];
+    for (const k of order) {
+      const ws = byTopic.get(k)!;
+      lines.push("", `## ${k || "No topic"} (${ws.length})`);
+      for (const w of ws) {
+        const known = [w.ear ? "ear" : "", w.say ? "say" : ""].filter(Boolean).join(" + ");
+        lines.push(`- ${w.label} · ${w.lessons < NEW_UNTIL_LESSONS ? "new" : known || "learning"}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /** Every word note with an active card: label, topic, known directions, lesson count, lowest stability. */
+  private async exportWords() {
+    const t = this.t;
+    const { ear, production } = this.schema.topicDirections;
+    const { results } = await this.db
+      .prepare(
+        `SELECT n.id, n.type, ${this.summarySql},
+           (SELECT substr(MIN(g.tag), ${TOPIC_PREFIX.length + 1}) FROM ${t.noteTags} g
+            WHERE g.note_id = n.id AND substr(g.tag, 1, ${TOPIC_PREFIX.length}) = ?2) AS topic,
+           MAX(CASE WHEN c.direction = ?3 AND c.state > 0 THEN c.stability END) AS ear_days,
+           MAX(CASE WHEN c.direction = ?4 AND c.state > 0 THEN c.stability END) AS say_days,
+           MIN(CASE WHEN c.state > 0 THEN c.stability ELSE 0 END) AS min_days,
+           (SELECT COUNT(*) FROM (
+              SELECT session_id FROM note_seen WHERE user_id = ?1 AND language = ?5 AND note_id = n.id
+              UNION
+              SELECT r.session_id FROM ${t.reviewLog} r JOIN ${t.cards} rc ON rc.id = r.card_id
+              WHERE rc.note_id = n.id AND r.session_id IS NOT NULL AND r.source IN ('lesson', 'chat'))) AS lessons
+         FROM ${t.notes} n JOIN ${t.cards} c ON c.note_id = n.id AND c.suspended = 0
+         WHERE n.user_id = ?1 AND n.type = 'word'
+         GROUP BY n.id ORDER BY n.created_at, n.id`,
+      )
+      .bind(this.userId, TOPIC_PREFIX, ear, production, this.schema.language)
+      .all<
+        Record<string, unknown> & {
+          type: string;
+          topic: string | null;
+          ear_days: number | null;
+          say_days: number | null;
+          min_days: number | null;
+          lessons: number;
+        }
+      >();
+    return results.map((r) => {
+      const [f] = this.splitSummary(r);
+      const name = ["article", "kanji", "lemma", "word", "kana"]
+        .map((k) => f[k])
+        .filter((v) => typeof v === "string" && v)
+        .join(" ");
+      const pos = typeof f.pos === "string" && f.pos ? ` (${f.pos})` : "";
+      return {
+        label: `${name}${pos} — ${typeof f.meaning === "string" ? f.meaning : ""}`,
+        topic: r.topic,
+        ear: (r.ear_days ?? 0) >= TOPIC_KNOWN_DAYS,
+        say: (r.say_days ?? 0) >= TOPIC_KNOWN_DAYS,
+        min_days: r.min_days,
+        lessons: r.lessons,
+      };
+    });
+  }
+
   /** teaching_items: create or edit items (upsert), then list them with their latest results. */
   async teachingItems(opts: {
     upsert?: TeachItemInput[];
