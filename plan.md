@@ -36,28 +36,50 @@ all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 3. Shrink session_end (its review fields cover every language).
 4. Optional: session_end / rate / nudges with a session_id could take the language from the session.
 
-### Teacher requests (2 Dec list, still open)
+### Teacher requests (3 Dec list, after lesson 47)
 
-- **Teaching state**: `exercises` (prompt ja + en, answer, result, hint step, by ear / screen),
-  searchable so a prompt is never reused; replaces the daily log. See the exercises proposal below.
-- Word status from existing data: "new" until seen or reviewed in lessons of two sessions.
-- `teaching_export`: compact markdown views (queue + plan, solid items + well-known words, word notes
-  by topic tag) so the project documents can be regenerated or dropped.
-- Maybe: delete or rename a teaching item (today: set it solid, or keep it).
-- `format: "md"`: done (src/format-md.ts, generic over every result) on session_start,
-  teaching_items, get_pending_grading, lesson_history, stale_words, search_notes; ~45% fewer
-  characters than JSON on a session_start. Next: the teacher's verdict; maybe make md the default,
-  or tool-specific lines where the generic one reads badly (session_start's nested due counts).
-- Lean output for the rest: furigana once (no display / ruby unless asked), local time only, no
-  empty or default values in session_start, get_due, teaching_items, lesson_history. Done for
-  search_notes, rate, update_notes, get_pending_grading, session_end dry_run (src/lean.ts).
-- Write tools return counts, ids and problems (verbose for the echo): still open for teaching_items
-  upsert, nudge_cards, dry_run reviews / add entries.
-- Smaller tool surface: drop or merge set_schedule, update_note → update_notes, bulk_import →
-  add_words, stats, stale_words / lesson_history (session_start has them; the UI uses /api, not MCP);
-  ask_mode "grouped" and include_held_cards only if the UI uses them.
-- A pending answer keeps the card's front as the learner saw it (a column on pending answers, for
-  cards edited before grading).
+Small, next:
+
+- session_end: resolve items' `note_refs` after the call's own add_words / add_basic (today they
+  are resolved before the batch, so a word created in the same call can't be linked).
+- teaching_items / session_end items: `add_note_ids` (note_ids replaces the list; note_refs already
+  add to it when note_ids is left out).
+- session_end `ended_at` (or the last reviewed_at as the default end of a voice lesson): lessons 46
+  and 47 were stored 5–6 min late (the end of the update call).
+- session_start flags "Grade later" answers older than a few days.
+- Furigana auto-link: fixed 2 Dec (841dfba) for new writes; links written before stay (私 → 私たち).
+  Re-link the existing notes once (a script or a re-resolve over every note with links).
+
+Already done, tell the teacher: front_contains with no basic note lists `word_candidates` in
+problems; append keeps the lesson's ended_at; empty sessions don't set `since`; line breaks shown
+in fronts; いぬ/犬 graded as two directions.
+
+Bigger:
+
+- **Topic summary** (Em): one topic tag per word note (people, places, food, …); per topic in
+  session_start (or stats by tag): word count, share known by ear (kana>meaning stable ≥ 7 days),
+  share known in production (meaning>kana), the 3 weakest words. Listening and production stay
+  separate (fail share 18% vs 40%). Teaching items may carry the same tags.
+- **Look-alike groups** (Em): tag notes with a group; a kanji card suspended because nothing
+  similar existed comes back when a new note joins its group.
+- `exercises` (prompt ja + en, answer, result, hint step, by ear / screen), searchable so a prompt
+  is never reused; replaces the daily log. See the exercises proposal below.
+- `teaching_export`: markdown views (queue + plan; solid items + well-known words; words by topic).
+- Word status: "new" until seen or reviewed in two different lesson sessions.
+- Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words
+  (session_start has them; the UI uses /api, not MCP); ask_mode "grouped" and include_held_cards
+  only if the UI uses them.
+
+Ours (not on the teacher's list):
+
+- `format: "md"`: done (src/format-md.ts) on session_start, teaching_items, get_pending_grading,
+  lesson_history, stale_words, search_notes. Waiting for the teacher's verdict; maybe the default.
+- Lean output for session_start, get_due, teaching_items, lesson_history (done for search_notes,
+  rate, update_notes, get_pending_grading, session_end dry_run).
+- Write tools return counts, ids and problems: open for teaching_items upsert, nudge_cards, dry_run
+  reviews / add entries.
+- A pending answer keeps the card's front as the learner saw it.
+- Maybe: delete or rename a teaching item.
 
 ### UI
 
