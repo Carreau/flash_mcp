@@ -1371,7 +1371,7 @@
  },
  {
   "name": "list_decks",
-  "description": "List the language decks with note, card and due counts and default directions.",
+  "description": "List the language decks with note, card and due counts and default directions. Without language: every supported language with its decks (none yet: not started; create_deck in that language starts it).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -1392,9 +1392,7 @@
      "type": "string"
     }
    },
-   "required": [
-    "language"
-   ]
+   "required": []
   },
   "annotations": {
    "readOnlyHint": true,

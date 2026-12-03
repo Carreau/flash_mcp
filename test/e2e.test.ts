@@ -502,6 +502,17 @@ describe("oauth + mcp end to end", () => {
     expect(start.language_rules).toMatch(/German/);
     expect(start.tool_notes_for).toEqual(expect.arrayContaining(["session_end"]));
     expect(start.tool_notes_for).not.toContain("add_basic");
+    // Every supported language, studied or not: list_decks without language, then start one.
+    const listed = () =>
+      all("list_decks", {}).then(
+        (r) => JSON.parse(r.text) as { languages: { language: string; name: string; decks: unknown[] }[] },
+      );
+    const before = await listed();
+    expect(before.languages.map((l) => l.language)).toEqual(["ja", "de", "en", "pt", "ar"]);
+    expect((await all("create_deck", { language: "ar", name: "First" })).isError).toBe(false);
+    expect((await listed()).languages.find((l) => l.language === "ar")!.decks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "First" })]),
+    );
     // format md: session_start patched, then rendered; other tools rendered by the language's server.
     const md = (await all("session_start", { language: "de", include_due: false, format: "md" })).text;
     expect(md).toMatch(/^session_id: /m);

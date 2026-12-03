@@ -151,13 +151,20 @@ function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string
       has.map(([, t]) => t!.description),
     );
     for (const [l, text] of notes) toolNotes.set(l, (toolNotes.get(l) ?? new Map<string, string>()).set(name, text));
+    // list_decks without language: every language with its decks (see the handler).
+    const all = name === "list_decks";
     return {
       name,
-      description: (ls.length < langs.length ? tag(ls) : "") + description,
+      description:
+        (ls.length < langs.length ? tag(ls) : "") +
+        description +
+        (all
+          ? " Without language: every supported language with its decks (none yet: not started; create_deck in that language starts it)."
+          : ""),
       inputSchema: {
         ...schema,
         properties: { language: { ...language, enum: ls }, ...(schema.properties as Json) },
-        required: ["language", ...((schema.required as string[] | undefined) ?? [])],
+        required: [...(all ? [] : ["language"]), ...((schema.required as string[] | undefined) ?? [])],
       },
       annotations: has[0]![1]!.annotations,
     };
@@ -195,15 +202,6 @@ const passThrough = (schema: Json) => ({
 const errorResult = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 
 /** The languages a server is built for: those the user has data in, else all of them. */
-async function userLanguages(db: D1Database, userId: string): Promise<LangCode[]> {
-  const parts = LANGUAGE_CODES.map(
-    (l) => `SELECT '${l}' AS l WHERE EXISTS (SELECT 1 FROM ${CONNECTORS[l].schema.tables.decks} WHERE user_id = ?1)`,
-  );
-  const { results } = await db.prepare(parts.join(" UNION ALL ")).bind(userId).all<{ l: LangCode }>();
-  const mine = new Set(results.map((r) => r.l));
-  return mine.size ? LANGUAGE_CODES.filter((l) => mine.has(l)) : [...LANGUAGE_CODES];
-}
-
 /**
  * Always loaded by the client (unlike tool schemas, which load on use), so kept short: each
  * language's own rules come back with its session_start (`language_rules`).
@@ -211,6 +209,7 @@ async function userLanguages(db: D1Database, userId: string): Promise<LangCode[]
 function unifiedInstructions(langs: readonly LangCode[]) {
   return (
     `Flashcards with spaced repetition (FSRS) for ${langs.map((l) => `${LANGUAGE_META[l].label} (${l})`).join(", ")}. ` +
+    "list_decks without language shows which of them the learner studies; to start a new one, create_deck in that language. " +
     "You are the learner's teacher for one language: pass it as `language` on every call (the same one for the whole conversation). " +
     "Start each lesson with session_start: its language_rules are the teaching and grading rules for that language; follow them. Its tool_notes_for lists tools with notes for that language: read those you use with tool_notes. " +
     "End with one session_end. A field marked [ja] or [de, en] exists only in those languages. " +
@@ -220,7 +219,9 @@ function unifiedInstructions(langs: readonly LangCode[]) {
 
 /** The one-connector server for a user: their languages' servers, merged. */
 export async function buildUnifiedServer(db: D1Database, userId: string, langs?: readonly LangCode[]) {
-  const use = langs ?? (await userLanguages(db, userId));
+  // Every supported language, studied or not, so a teacher can start one (create_deck) and the
+  // tool list (tools_hash) is the same for every user.
+  const use = langs ?? LANGUAGE_CODES;
   const servers: Record<string, McpServer> = {};
   for (const l of use) {
     const c = CONNECTORS[l] as { makeStore(db: D1Database, u: string): unknown; buildServer(s: unknown): McpServer };
@@ -252,6 +253,18 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
             want.map((t) => [t, mine.get(t) ?? "(no notes: the shared description says it all)"]),
           );
           return { content: [{ type: "text" as const, text: JSON.stringify(notes, null, 1) }] };
+        }
+        if (def.name === "list_decks" && language === undefined) {
+          const languages = [];
+          for (const [l, srv] of Object.entries(servers)) {
+            const res = (await registry(srv).list_decks!.handler({}, ctx)) as { content: { text: string }[] };
+            languages.push({
+              language: l,
+              name: LANGUAGE_META[l as LangCode].label,
+              decks: JSON.parse(res.content[0]!.text) as unknown,
+            });
+          }
+          return { content: [{ type: "text" as const, text: JSON.stringify({ languages }, null, 1) }] };
         }
         const tool =
           typeof language === "string"

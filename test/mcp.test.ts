@@ -78,12 +78,34 @@ describe("all-language connector", () => {
     expect(names).toEqual(expect.arrayContaining(["session_start", "session_end", "add_words", "teaching_items"]));
     for (const d of defs) {
       const schema = d.inputSchema as { properties: Record<string, { enum?: string[] }>; required: string[] };
-      expect(schema.required).toContain("language");
+      // list_decks without language lists every language.
+      if (d.name !== "list_decks") expect(schema.required).toContain("language");
       expect(schema.properties.language!.enum!.length).toBeGreaterThan(0);
     }
     // Fields only some languages have are marked.
     const addWords = JSON.stringify(defs.find((d) => d.name === "add_words"));
     expect(addWords).toContain("[ja]");
     expect(addWords).toMatch(/\[de[^\]]*\]/);
+  });
+});
+
+describe("all-language connector, new learner", () => {
+  it("lists every language with no decks, and create_deck starts one", async () => {
+    const { env } = await import("cloudflare:test");
+    const { buildUnifiedServer } = await import("../src/mcp-unified");
+    const { makeUser } = await import("./helpers");
+    type Handler = (a: unknown, c: unknown) => Promise<{ content: { text: string }[] }>;
+    const server = await buildUnifiedServer(env.DB, await makeUser());
+    const tools = (server as unknown as { _registeredTools: Record<string, { handler: Handler }> })._registeredTools;
+    const call = async (name: string, args: unknown) => (await tools[name]!.handler(args, {})).content[0]!.text;
+    const decks = async () =>
+      Object.fromEntries(
+        (
+          JSON.parse(await call("list_decks", {})) as { languages: { language: string; decks: { name: string }[] }[] }
+        ).languages.map((l) => [l.language, l.decks.map((d) => d.name)]),
+      );
+    expect(await decks()).toEqual({ ja: [], de: [], en: [], pt: [], ar: [] });
+    await call("create_deck", { language: "pt", name: "Primeiro" });
+    expect((await decks()).pt).toEqual(["Primeiro"]);
   });
 });

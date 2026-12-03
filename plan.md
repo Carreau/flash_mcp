@@ -30,6 +30,9 @@ short instructions; session_start returns `language_rules` and `tool_notes_for`;
 tool text is read on demand with `tool_notes(language, tools)`. Size: ~21k tokens of schemas for
 all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 
+0. Done 3 Dec: `/mcp` serves every supported language for every user (one tools_hash for all);
+   `list_decks` without `language` lists each language with its decks, and create_deck in a
+   language without decks starts it.
 1. Run one Japanese lesson with only `/mcp` enabled and get the teacher's report (instructions,
    language_rules, tool_notes, passing `language` on every call).
 2. If it works: retire `/mcp/<code>` (breaking changes are fine), keeping one tools_hash.
