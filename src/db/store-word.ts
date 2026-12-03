@@ -460,6 +460,18 @@ export class WordStore<
     super(db, userId, clock, defaultTz, lang.schema);
   }
 
+  // ---------- settings (web UI) ----------
+
+  async getSettings() {
+    const all = await this.userSettings();
+    return { staged_directions: this.isStaged(all), ...this.newCardSettingsFrom(all) };
+  }
+
+  async updateSettings(patch: { staged_directions?: boolean }) {
+    if (patch.staged_directions !== undefined) await this.setStaged(!!patch.staged_directions);
+    return this.getSettings();
+  }
+
   // ---------- small helpers ----------
 
   private get wc() {

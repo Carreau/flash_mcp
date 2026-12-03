@@ -1767,8 +1767,7 @@ document.addEventListener("keydown", (e) => {
 // ---------- Settings ----------
 async function viewSettings(tok) {
   let server = null;
-  // Furigana settings are Japanese only.
-  if (LANG === "ja" && curTab()) { try { server = await api("/api/settings"); } catch {} }
+  if (curTab()) { try { server = await api("/api/settings"); } catch {} }
   if (tok !== seq) return;
   const row = (label, hint, control, stack) => h("label", { class: "set-row" + (stack ? " stack" : "") }, h("span", { class: "lbl" }, label, hint ? h("small", null, hint) : null), control);
   const group = (title, ...rows) => h("section", { class: "set-group" }, h("h3", null, title), rows);
@@ -1805,8 +1804,9 @@ async function viewSettings(tok) {
     inLang ? group("Practice",
       row("Practice ahead", "Also show cards that aren't due yet", practiceBox),
       row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)) : null,
-    inLang && LANG === "ja" ? group("New directions",
-      row("Harder directions later", "New words start with kana → meaning; kanji and production open once that holds (7 and 21 days), 5 words a day. Started cards don't change.",
+    inLang ? group("New directions",
+      row("Harder directions later", (LANG === "ja" ? "New words start with kana → meaning; kanji and production open once that holds (7 and 21 days)"
+        : `New words start with ${L().label} → meaning; the other way opens once that holds (21 days)`) + ", 5 words a day. Started cards don't change.",
         h("input", { type: "checkbox", checked: !!server?.staged_directions, disabled: !server, onchange: async (e) => {
           try { server = await api("/api/settings", "PUT", { staged_directions: e.target.checked }); toast("Saved", false); reload(); }
           catch { e.target.checked = !e.target.checked; }

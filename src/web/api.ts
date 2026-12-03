@@ -244,6 +244,8 @@ async function languageCounts(env: Env, userId: string) {
 async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promise<Response | null> {
   const { path, q, m, env, user, request } = api;
   if (m === "GET" && path === "/decks") return json(await store.listDecks());
+  if (m === "GET" && path === "/settings") return json(await store.getSettings());
+  if (m === "PUT" && path === "/settings") return json(await store.updateSettings(await body(api.request)));
   if (m === "GET" && path === "/tags") return json(await store.listTags());
   if (m === "GET" && path === "/due_forecast") {
     return json(
@@ -439,7 +441,5 @@ async function handleJa(api: Api): Promise<Response> {
     const b = await body<{ answers: AnswerToCheck[] }>(request);
     return json(await checkAnswers(env, user.userId, b.answers));
   }
-  if (m === "GET" && path === "/settings") return json(await store.getSettings());
-  if (m === "PUT" && path === "/settings") return json(await store.updateSettings(await body(request)));
   return err("Not found", 404);
 }

@@ -51,10 +51,9 @@ reused prompts reported, item results derived from item_ids; search with teachin
 
 Bigger:
 
-- **Staged directions** (Em, top of the teacher's list): built for Japanese, on by default (app
-  settings, "Harder directions later"; JA_SCHEMA.stages). Left:
+- **Staged directions** (Em, top of the teacher's list): on by default in every language (app settings,
+  "Harder directions later"; `stages` in src/db/schema.ts). Left:
   - try it, then the thresholds (7 / 21 days) and the daily cap (5 words) as deck settings;
-  - German, English, Portuguese, Arabic: meaning>xx after xx>meaning;
   - words usually written in kana: the teacher switches their kanji directions off (set_directions);
     a per-note flag only if that is awkward.
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2

@@ -405,8 +405,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       await this.updateNewCardSettings({ new_per_day: patch.new_per_day, new_min: patch.new_min });
     if (patch.furigana_known_days !== undefined)
       await this.patchUserSettings({ furigana_known_days: Number(patch.furigana_known_days) });
-    if (patch.staged_directions !== undefined)
-      await this.patchUserSettings({ staged: { [this.schema.language]: !!patch.staged_directions } });
+    if (patch.staged_directions !== undefined) await this.setStaged(!!patch.staged_directions);
     return this.getSettings();
   }
 

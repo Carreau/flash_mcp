@@ -711,6 +711,10 @@ export class StoreCore<
     }));
   }
 
+  protected async setStaged(on: boolean) {
+    await this.patchUserSettings({ staged: { [this.schema.language]: on } });
+  }
+
   /** Staged directions are on for this language (default; user_settings can switch them off). */
   protected isStaged(settings: Record<string, unknown>) {
     return (

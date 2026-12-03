@@ -1,6 +1,10 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
+import { StoreAr } from "../src/db/store-ar";
+import { StoreDe } from "../src/db/store-de";
+import { StoreEn } from "../src/db/store-en";
+import { StorePt } from "../src/db/store-pt";
 import { DAY, makeUser, testClock } from "./helpers";
 
 // Staged directions (teacher, 3 Dec): a new word starts with kana>meaning; the other directions open
@@ -101,5 +105,36 @@ describe("staged directions", () => {
     for (const w of await words()) expect(first).toContain(w);
     time.now += DAY;
     expect([...(await words())].some((w) => !first.has(w))).toBe(true);
+  });
+});
+
+describe("staged directions in the word languages", () => {
+  const cases = [
+    ["de", StoreDe, { lemma: "der Tisch", meaning: "table" }],
+    ["en", StoreEn, { word: "table", pos: "noun", meaning: "table" }],
+    ["pt", StorePt, { lemma: "o gato", meaning: "chat" }],
+    ["ar", StoreAr, { lemma: "كتاب", meaning: "book" }],
+  ] as const;
+  it.each(cases)("%s: production opens after recognition holds for 21 days", async (code, S, word) => {
+    const s = new S(env.DB, await makeUser({ staged: true }), time.clock) as StoreDe;
+    await s.addWords("D", [word]);
+    const dirs = async () =>
+      (await s.getDue({ limit: 50, all_prompts: true })).items.flatMap((i) =>
+        (i.prompts as { ask: { direction: string }[] }[]).flatMap((p) => p.ask.map((a) => a.direction)),
+      );
+    const settle = (days: number) =>
+      env.DB.prepare(
+        `UPDATE ${code}_cards SET state = 2, stability = ?, due = ?, last_review = ? WHERE direction = '${code}>meaning'`,
+      )
+        .bind(days, time.now + 30 * DAY, time.now - 2 * DAY)
+        .run();
+    expect(await dirs()).toEqual([`${code}>meaning`]);
+    await settle(20);
+    expect(await dirs()).toEqual([]);
+    await settle(21);
+    expect(await dirs()).toEqual([`meaning>${code}`]);
+    await settle(1);
+    await s.updateSettings({ staged_directions: false });
+    expect(await dirs()).toEqual([`meaning>${code}`]);
   });
 });

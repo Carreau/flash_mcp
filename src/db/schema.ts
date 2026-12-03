@@ -164,6 +164,7 @@ export const DE_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "de",
   topicDirections: { ear: "de>meaning", production: "meaning>de" },
+  stages: { "meaning>de": { from: "de>meaning", days: 21 } },
   reviewParts: true,
 };
 
@@ -206,6 +207,7 @@ export const EN_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "en",
   topicDirections: { ear: "en>meaning", production: "meaning>en" },
+  stages: { "meaning>en": { from: "en>meaning", days: 21 } },
   reviewParts: true,
 };
 
@@ -247,6 +249,7 @@ export const PT_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "pt",
   topicDirections: { ear: "pt>meaning", production: "meaning>pt" },
+  stages: { "meaning>pt": { from: "pt>meaning", days: 21 } },
   reviewParts: true,
 };
 
@@ -290,5 +293,6 @@ export const AR_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "ar",
   topicDirections: { ear: "ar>meaning", production: "meaning>ar" },
+  stages: { "meaning>ar": { from: "ar>meaning", days: 21 } },
   reviewParts: true,
 };

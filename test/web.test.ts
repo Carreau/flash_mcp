@@ -312,7 +312,9 @@ describe("web ui", () => {
     expect((await (await api("/de/tags")).json<any[]>()).map((t) => t.tag)).toEqual(["haus"]);
     for (const path of ["/de/decks", "/de/stats", "/de/feedback", "/de/pending", "/de/due_forecast?days=7"])
       expect((await api(path)).status, path).toBe(200);
-    expect((await api("/de/settings")).status).toBe(404);
+    const off = await api("/de/settings", { method: "PUT", body: JSON.stringify({ staged_directions: false }) });
+    expect(await off.json()).toMatchObject({ staged_directions: false });
+    expect(await (await api("/de/settings")).json()).toMatchObject({ staged_directions: false, new_per_day: 8 });
   });
 
   it("Portuguese: notes and due via the pt API", async () => {
