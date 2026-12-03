@@ -43,14 +43,14 @@ purpose; the teacher may relink it to a 忘れる note).
 
 Tell the teacher (already done): front_contains with no basic note lists `word_candidates` in
 problems; append keeps the lesson's ended_at; empty sessions don't set `since`; line breaks shown
-in fronts; いぬ/犬 graded as two directions; session_start `topics` (tag word notes `topic:<name>`).
+in fronts; いぬ/犬 graded as two directions; session_start `topics` (tag word notes `topic:<name>`);
+look-alike groups (nudge suspend with reason `group:<name>` parks a card until a note gets the tag
+`group:<name>`; session_start lists it under `unparked_cards`).
 
 Bigger:
 
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2
   lessons, used by `topics`) on search_notes too.
-- **Look-alike groups** (Em): tag notes with a group; a kanji card suspended because nothing
-  similar existed comes back when a new note joins its group.
 - `exercises` (prompt ja + en, answer, result, hint step, by ear / screen), searchable so a prompt
   is never reused; replaces the daily log. See the exercises proposal below.
 - `teaching_export`: markdown views (queue + plan; solid items + well-known words; words by topic).

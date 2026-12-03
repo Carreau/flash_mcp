@@ -61,6 +61,12 @@ export interface NoteAdapter {
 /** Tags with this prefix name a word's topic (one per note: adding one replaces the others). */
 export const TOPIC_PREFIX = "topic:";
 
+/**
+ * Look-alike groups: a card suspended (nudge suspend) with reason "group:<name>" is parked until
+ * another note joins the group (gets the tag group:<name>); then it is unsuspended.
+ */
+export const GROUP_PREFIX = "group:";
+
 /** Everything the core needs to run against one language's tables. */
 export interface LanguageSchema {
   /** Short code, e.g. "ja", "de". */

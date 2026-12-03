@@ -11,7 +11,7 @@ import {
 } from "../model/scheduler";
 import { formatLocal, isValidTz, localDayBounds, parseTime } from "../model/time";
 import { BASIC_DIRECTIONS, type BasicDirection, DEFAULT_BASIC_DIRECTIONS } from "../model/directions";
-import { type LanguageSchema, type LanguageTables, TOPIC_PREFIX } from "./schema";
+import { GROUP_PREFIX, type LanguageSchema, type LanguageTables, TOPIC_PREFIX } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
 import { Teaching, type TeachItemInput, type TeachPlanInput, type TeachingInput } from "./teaching";
 import type { ItemKind, ItemStatus } from "../model/teaching";
@@ -626,6 +626,7 @@ export class StoreCore<
 
   /** Run all collected writes in one atomic batch; returns the statement count. */
   protected async commit(w: Writes<NI, NU>) {
+    await this.unparkGroups(w);
     const stmts = w.statements();
     if (!stmts.length) return 0;
     try {
@@ -1695,6 +1696,56 @@ export class StoreCore<
       }
     }
     return out;
+  }
+
+  /**
+   * Look-alike groups (see GROUP_PREFIX): for each note that joins a group in this batch (a group:<name>
+   * tag it didn't have), the other notes' cards parked for that group (latest nudge: suspend with reason
+   * "group:<name>", optionally followed by a space and more text) are unsuspended, logged as an
+   * unsuspend nudge with reason "group:<name> joined" (session_start lists them as unparked_cards).
+   */
+  private async unparkGroups(w: Writes<NI, NU>) {
+    const joins = w.tags.filter(([, tag]) => tag.startsWith(GROUP_PREFIX));
+    if (!joins.length) return;
+    const t = this.t;
+    const { results } = await this.db
+      .prepare(
+        `WITH j AS (
+           SELECT DISTINCT json_extract(value, '$[0]') AS note_id, json_extract(value, '$[1]') AS tag FROM json_each(?1)
+         ), joined AS (
+           SELECT * FROM j WHERE NOT EXISTS (SELECT 1 FROM ${t.noteTags} g WHERE g.note_id = j.note_id AND g.tag = j.tag)
+         ), parked AS (
+           SELECT c.*, (SELECT g.reason FROM card_nudges g
+                        WHERE g.user_id = ?2 AND g.language = ?3 AND g.card_id = c.id AND g.action = 'suspend'
+                          AND g.created_at >= COALESCE((SELECT MAX(u.created_at) FROM card_nudges u
+                            WHERE u.user_id = ?2 AND u.language = ?3 AND u.card_id = c.id AND u.action = 'unsuspend'), 0)
+                        ORDER BY g.created_at DESC LIMIT 1) AS reason
+           FROM ${t.cards} c WHERE c.user_id = ?2 AND c.suspended = 1
+             AND c.id IN (SELECT card_id FROM card_nudges WHERE user_id = ?2 AND language = ?3 AND action = 'suspend'
+                            AND substr(reason, 1, ${GROUP_PREFIX.length}) = ?4)
+         )
+         SELECT DISTINCT p.id AS card_id, p.due, p.stability, p.state, x.tag
+         FROM parked p JOIN joined x ON (p.reason = x.tag OR substr(p.reason, 1, length(x.tag) + 1) = x.tag || ' ')
+           AND p.note_id <> x.note_id`,
+      )
+      .bind(JSON.stringify(joins), this.userId, this.schema.language, GROUP_PREFIX)
+      .all<{ card_id: string; due: number; stability: number; state: number; tag: string }>();
+    const now = this.clock();
+    const done = new Set<string>();
+    for (const r of results) {
+      if (done.has(r.card_id)) continue;
+      done.add(r.card_id);
+      const s = r as unknown as SchedState;
+      w.cardFlags.push([r.card_id, 0]);
+      this.logNudge(w, now, {
+        card_id: r.card_id,
+        action: "unsuspend",
+        weight: null,
+        reason: `${r.tag} joined`,
+        before: nudgeView(s, 1),
+        after: nudgeView(s, 0),
+      });
+    }
   }
 
   /** Add one card_nudges row to the batch (review_id / undo: sibling pushes only). */
@@ -2918,6 +2969,18 @@ export class StoreCore<
       )
       .bind(this.userId, this.schema.language, since)
       .all<{ note_id: string; front: string; back: string; card_id: string; direction: string; retired_at: number }>();
+    // Cards parked for a look-alike group and unsuspended since (see unparkGroups).
+    const { results: unparked } = await this.db
+      .prepare(
+        `SELECT n.id AS note_id, n.type, ${this.summarySql}, c.id AS card_id, c.direction,
+           substr(g.reason, 1, length(g.reason) - 7) AS "group", MAX(g.created_at) AS at
+         FROM card_nudges g JOIN ${t.cards} c ON c.id = g.card_id JOIN ${t.notes} n ON n.id = c.note_id
+         WHERE g.user_id = ? AND g.language = ? AND g.action = 'unsuspend' AND g.reason LIKE '${GROUP_PREFIX}% joined'
+           AND g.created_at >= ? AND c.suspended = 0
+         GROUP BY c.id ORDER BY at`,
+      )
+      .bind(this.userId, this.schema.language, since)
+      .all<Record<string, unknown> & { type: string; at: number }>();
     // "Grade later" answers waiting for longer than PENDING_OLD_DAYS.
     const old = await this.db
       .prepare(
@@ -2947,6 +3010,23 @@ export class StoreCore<
                 note: `"Grade later" answers waiting more than ${PENDING_OLD_DAYS} days: grade them first (get_pending_grading).`,
                 answers: old.n,
                 oldest_answered_at: iso(old.oldest),
+              },
+            }
+          : {}),
+        ...(unparked.length
+          ? {
+              unparked_cards: {
+                note: "Suspended until a look-alike joined their group (nudge suspend, reason group:<name>); back in review now: contrast them with the new note.",
+                cards: unparked.map((r) => {
+                  const [faces, rest] = this.splitSummary(r);
+                  return {
+                    ...faces,
+                    direction: rest.direction,
+                    group: rest.group,
+                    card_id: rest.card_id,
+                    note_id: rest.note_id,
+                  };
+                }),
               },
             }
           : {}),

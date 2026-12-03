@@ -282,7 +282,13 @@ export function nudgeItem<C extends z.ZodRawShape>(content: C, direction: z.ZodT
     action: z.enum(["later", "sooner", "due", "reset", "suspend", "unsuspend"]),
     weight: z.number().min(0).max(1).optional().describe("later only (default 0.5)"),
     due: z.string().optional().describe("due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'"),
-    reason: z.string().max(500).optional().describe("Short reason, kept in the nudge log"),
+    reason: z
+      .string()
+      .max(500)
+      .optional()
+      .describe(
+        'Short reason, kept in the nudge log. suspend with "group:<name>" (e.g. "group:木 no look-alike yet") parks the card until another note gets the tag group:<name>',
+      ),
   });
 }
 
@@ -437,6 +443,7 @@ export const RECENT_LESSONS_NOTE =
   "empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. " +
   "stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. " +
   "topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. " +
+  "unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. " +
   "struggled_since[].last_failed.review_id can go straight to regrade_reviews. " +
   "teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status.";
 
