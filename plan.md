@@ -51,6 +51,15 @@ reused prompts reported, item results derived from item_ids; search with teachin
 
 Bigger:
 
+- **Staged directions** (Em, top of the teacher's list): new words start with kana>meaning only; the
+  others unlock as the word settles (fail share 18% for kana>meaning, 40% for meaning>kana).
+  - Kanji reading (kanji>kana, kanji>meaning) at kana>meaning stability >= 7 days, only on notes
+    usually written in kanji (per-note flag). Production (meaning>kana) at >= 21 days, in parallel.
+    Optional last stage: meaning>kanji once kanji>kana is stable. Thresholds are deck settings.
+  - A lesson review or nudge on a locked direction unlocks it; set_directions or a nudge too.
+  - Only unreviewed cards are gated (existing notes too); started cards keep their schedule and
+    nothing is suspended. Daily cap on unlocks, outside the new-note budget; session_start lists
+    `unlocked_today`. Word languages: meaning>xx unlocks after xx>meaning.
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2
   lessons, used by `topics`) on search_notes too.
 - Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words

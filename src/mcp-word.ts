@@ -5,6 +5,7 @@ import type { AskMode, BulkRowBase, NoteUpdateBase, ReviewInputBase, WordInputBa
 import type { BaseNoteFieldUpdate, BaseNoteInsert } from "./db/writes";
 import { leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
 import {
+  ALL_LANGUAGES_NOTE,
   SERVER_DATE,
   RECENT_LESSONS_NOTE,
   basicContentFields,
@@ -228,6 +229,7 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
     wrap(async (a, tz) => ({
       server_version: ids.serverVersion,
       tools_hash: ids.toolsHash,
+      all_languages_connector: ALL_LANGUAGES_NOTE,
       ...(await store.sessionStart({ ...a, tz })),
     })),
   );

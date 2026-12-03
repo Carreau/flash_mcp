@@ -132,6 +132,16 @@ describe("web ui", () => {
     expect(src.results.map((r) => r.source)).toEqual(["ui"]);
   });
 
+  it("due cards can be limited to some directions", async () => {
+    const asked = async (dirs: string) => {
+      const d = await (await api("/ja/due?include_not_due=true&directions=" + encodeURIComponent(dirs))).json<any>();
+      return new Set(d.items.flatMap((i: any) => i.prompts.flatMap((p: any) => p.ask.map((a: any) => a.direction))));
+    };
+    expect(await asked("kana>meaning")).toEqual(new Set(["kana>meaning"]));
+    expect(await asked("front>back,back>front")).toEqual(new Set());
+    expect((await asked("")).size).toBeGreaterThan(1);
+  });
+
   it("a reading given with its kanji (いぬ/犬) grades the reading; the kanji is checked on its own", async () => {
     const notes = await (await api("/ja/notes?query=" + encodeURIComponent("犬"))).json<any[]>();
     const card = notes[0].cards.find((c: any) => c.direction === "meaning>kana").card_id;

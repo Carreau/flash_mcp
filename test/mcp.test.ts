@@ -107,6 +107,15 @@ describe("all-language connector, new learner", () => {
     expect(await decks()).toEqual({ ja: [], de: [], en: [], pt: [], ar: [] });
     await call("create_deck", { language: "pt", name: "Primeiro" });
     expect((await decks()).pt).toEqual(["Primeiro"]);
+    // Only the one-language connectors point to this one.
+    expect(await call("session_start", { language: "pt" })).not.toContain("all_languages_connector");
+    const { CONNECTORS } = await import("../src/connectors");
+    const one = CONNECTORS.pt.buildServer(CONNECTORS.pt.makeStore(env.DB, await makeUser())) as unknown as {
+      _registeredTools: Record<string, { handler: Handler }>;
+    };
+    expect((await one._registeredTools.session_start!.handler({}, {})).content[0]!.text).toContain(
+      "all_languages_connector",
+    );
     // export returns plain markdown, not JSON.
     expect(await call("teaching_items", { language: "pt", export: "vocabulary" })).toMatch(/^# Vocabulary \(pt, /);
   });

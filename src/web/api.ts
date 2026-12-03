@@ -379,6 +379,7 @@ async function handleWord(api: Api, lang: WordLangCode, store: WordStore): Promi
         include_new: bool(q.get("include_new")),
         ask_mode: mode,
         include_not_due: bool(q.get("include_not_due")),
+        directions: str(q.get("directions"))?.split(",") as never,
         tz: str(q.get("tz")),
         // pending (in this deck) and unseen feedback, so the UI needs no extra requests.
         inbox_counts: true,
@@ -427,6 +428,7 @@ async function handleJa(api: Api): Promise<Response> {
           : undefined,
         // Practice ahead of schedule (cards not due yet).
         include_not_due: bool(q.get("include_not_due")),
+        directions: str(q.get("directions"))?.split(","),
         tz: str(q.get("tz")),
         // pending (in this deck) and unseen feedback, so the UI needs no extra requests.
         inbox_counts: true,

@@ -2384,13 +2384,13 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       return teach ? { ...dry, teaching: teach.report } : dry;
     }
     if (teach) w.post.push(...teach.stmts);
-    this.closeSession(w, session, summary, requestHash, now, input, appending, end);
+    const endedAt = this.closeSession(w, session, summary, requestHash, now, input, appending, end);
     await this.commit(w);
 
     const base = {
       session_id: sessionId,
       started_at: iso(session.started_at),
-      ended_at: iso(now),
+      ended_at: iso(endedAt),
       ...(appending ? { appended_to_ended_session: true } : {}),
       ...(session.closed_by === "auto" ? { was_auto_closed: true } : {}),
     };

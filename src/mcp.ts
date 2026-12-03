@@ -76,6 +76,15 @@ export function tzSchema() {
 }
 
 /**
+ * session_start of the one-language connectors (dropped by /mcp): in the result, not in the
+ * instructions, so it costs no reconnect.
+ */
+export const ALL_LANGUAGES_NOTE =
+  "This connector serves one language. A newer one serves every language with the same decks and history: " +
+  "its address ends in /mcp instead of /mcp/<language>. At a quiet moment, gently suggest once that the user " +
+  "adds it in their connector settings and switches this one off; don't insist, this one still works.";
+
+/**
  * Date part of server_version: bump on release. The rest is tools_hash (see below), so a changed
  * tool schema always changes server_version without anyone remembering. claude.ai caches
  * tools/list until the connector is reconnected, and this stateless server can't push
@@ -779,6 +788,7 @@ function registerTools(server: McpServer, store: Store): void {
     wrap(async (a, tz) => ({
       server_version: SERVER_VERSION,
       tools_hash: TOOLS_HASH,
+      all_languages_connector: ALL_LANGUAGES_NOTE,
       ...(await store.sessionStart({ ...a, tz })),
     })),
   );

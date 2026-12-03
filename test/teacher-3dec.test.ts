@@ -68,7 +68,8 @@ describe("session_end ended_at", () => {
     time.now += HOUR;
     await ja.sessionEnd(s.session_id, { append: true, lesson_note: "later" });
     expect(await lastEnd()).toBe("2026-12-03T09:38:00.000Z");
-    await ja.sessionEnd(s.session_id, { append: true, ended_at: "2026-12-03 10:40", tz: "Europe/Paris" });
+    const res = await ja.sessionEnd(s.session_id, { append: true, ended_at: "2026-12-03 10:40", tz: "Europe/Paris" });
+    expect(res).toMatchObject({ ended_at: "2026-12-03T09:40:00.000Z" }); // the result says what was stored
     expect(await lastEnd()).toBe("2026-12-03T09:40:00.000Z");
   });
 

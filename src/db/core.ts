@@ -4026,7 +4026,7 @@ export class StoreCore<
    * the session's own primary key only when changes() = 0, which fails the
    * whole transaction with a UNIQUE error -> nothing is written twice.
    * The update only applies if the session is still as read (open, auto-closed, or for
-   * append the same end), so concurrent calls can't both write.
+   * append the same end), so concurrent calls can't both write. Returns the stored end time.
    */
   protected closeSession(
     w: Writes<NI, NU>,
@@ -4042,6 +4042,7 @@ export class StoreCore<
     const note = lessonText(lesson.lesson_note, "lesson_note");
     const next = lessonText(lesson.next_steps, "next_steps");
     const l = this.schema.sessionLanguage;
+    const endedAt = appending && session.ended_at != null && !end.explicit ? session.ended_at : end.at;
     w.first.push(
       this.db
         .prepare(
@@ -4053,7 +4054,7 @@ export class StoreCore<
              AND COALESCE(end_request_hash, '') = ?10`,
         )
         .bind(
-          appending && session.ended_at != null && !end.explicit ? session.ended_at : end.at,
+          endedAt,
           JSON.stringify(summary),
           requestHash,
           session.id,
@@ -4071,6 +4072,7 @@ export class StoreCore<
         )
         .bind(session.id, this.userId, l),
     );
+    return endedAt;
   }
 
   // ---------- stats ----------

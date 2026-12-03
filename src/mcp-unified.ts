@@ -292,6 +292,7 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
                 ...body,
                 server_version: version,
                 tools_hash: toolsHash,
+                all_languages_connector: undefined, // this is the one
                 language_rules: rules(language as LangCode),
                 tool_notes_for: [...(toolNotes.get(language as LangCode)?.keys() ?? [])],
               };

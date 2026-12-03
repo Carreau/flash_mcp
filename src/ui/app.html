@@ -235,6 +235,9 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .sizes button { min-height: 52px; font-size: 1.05rem; }
 .sizes button small { display: block; font-size: .72rem; opacity: .8; }
 .sizes button.on { background: var(--new-bg); color: var(--accent); border-color: var(--accent); font-weight: 700; }
+.cardpick { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; margin: 14px 0; }
+.cardpick select { min-height: 44px; }
+.cardpick label { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; font-size: .9rem; color: var(--muted); }
 .home .start, .done .start { width: 100%; min-height: 54px; font-size: 1.1rem; }
 .sumgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 16px 0 22px; }
 .sumgrid div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 2px; }
@@ -794,7 +797,7 @@ function homeScreenLinks(l) {
  * the app is closed.
  */
 function updateBadge() {
-  if (!("setAppBadge" in navigator) || R.practice) return;
+  if (!("setAppBadge" in navigator) || R.practice || cardPick()) return;
   const n = totalDue();
   (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
@@ -1111,7 +1114,30 @@ const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   // The server's /due carries pending + unseen (remembered, so the first load needn't ask twice).
   dueCounts: store.get("dueCounts") === "1" };
 const askMode = () => store.get("askMode", "grouped");
-const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record].join("|");
+const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record, pickedDirs()].join("|");
+
+/** Cards picked on the review home: "" (all), "words", "sentences" or one direction. Kept until the page reloads. */
+const cardPick = () => (R.pick?.lang === LANG ? R.pick.key : "");
+/** The picked directions, comma-separated ("" = all). */
+function pickedDirs() {
+  const k = cardPick();
+  return (k === "words" ? L().wordDirs : k === "sentences" ? BASIC_DIRS : k ? [k] : []).join(",");
+}
+const pickText = (k) => (k === "words" ? "Words" : k === "sentences" ? "Sentences" : k ? DIR_NAME[k] || k : "All cards");
+
+/** Review home: which cards to review, and whether to include the ones that aren't due. */
+function cardPicker() {
+  const reload = () => { R.loaded = false; R.fcKey = null; route(); };
+  const opt = (k) => h("option", { value: k, selected: k === cardPick() }, pickText(k));
+  return h("div", { class: "cardpick" },
+    h("select", { id: "cardpick", "aria-label": "Cards to review", onchange: (e) => { R.pick = { lang: LANG, key: e.target.value }; reload(); } },
+      opt(""),
+      h("optgroup", { label: "Words" }, opt("words"), L().wordDirs.map((d) => opt(d))),
+      h("optgroup", { label: "Sentences" }, opt("sentences"), BASIC_DIRS.map((d) => opt(d)))),
+    h("label", null, h("input", { type: "checkbox", id: "notdue", checked: R.practice, onchange: (e) => {
+      R.practice = e.target.checked; store.set("practice", R.practice ? "1" : "0"); reload(); } }),
+      ` include cards not due (ratings ${R.record ? "saved" : "not saved"})`));
+}
 const saving = () => !R.practice || R.record;
 
 const SIZES = [10, 20, 50];
@@ -1148,8 +1174,8 @@ async function fetchDue(n, refill = false) {
   // Left-out notes may still come back from the server: ask for enough to replace them.
   const ask = Math.min(lim + R.skipped.size + obNotes().size + (refill ? R.queue.length : 0) + (skipSeen ? R.seen.size : 0), 100);
   const params = R.practice
-    ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz() }
-    : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz() };
+    ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz(), directions: pickedDirs() }
+    : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz(), directions: pickedDirs() };
   // /due carries pending and unseen on newer servers; until one says so, ask the old endpoints too.
   const extra = !refill && !R.dueCounts;
   const [d, pend, fb] = await Promise.all([
@@ -1255,7 +1281,7 @@ async function viewReview(tok, autostart) {
   if (autostart) {
     // From the home page's Review button: start straight away with the usual session size.
     history.replaceState(null, "", href("review"));
-    R.loaded = false;
+    R.loaded = false; R.pick = null;
   }
   if (!R.loaded || R.key !== reviewKey()) {
     R.key = reviewKey(); R.done = 0; R.screen = "home"; R.queue = [];
@@ -1305,10 +1331,11 @@ function drawHome() {
   const total = totalDue();
   const c = R.counts || {};
   ensureForecast();
-  const fc = forecastView();
+  const fc = cardPick() ? null : forecastView(); // the forecast counts every card
   if (!R.practice && !total) {
     main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
       h("div", { class: "big" }, "Nothing due"),
+      cardPicker(),
       h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available${newTodayText(c)}`),
       fc,
       R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
@@ -1329,6 +1356,7 @@ function drawHome() {
     h("p", { class: "sub" }, R.practice ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new${newTodayText(c)}. How many now?`),
     opts.length > 1 ? h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons) : null,
     h("button", { class: "primary start", id: "start", onclick: () => startSession(sel.n) }, `Start ${sel.n}`),
+    cardPicker(),
     h("div", { style: "margin-top:16px" }, fc)));
   $("#start")?.focus({ preventScroll: true });
 }
@@ -1368,6 +1396,7 @@ function topInfo() {
     R.screen === "run" ? h("span", { class: "count", title: "Cards done / session size" }, `${Math.min(R.done + 1, R.target)} / ${R.target}`) : null,
     R.pending && R.screen !== "run" ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
     R.practice ? h("span", { class: "badge" }, R.record ? "practice · saved" : "practice · not saved") : null,
+    cardPick() ? h("span", { class: "badge" }, pickText(cardPick())) : null,
     R.screen !== "run" ? h("a", { class: "deckname", href: href("settings"), title: "Change deck and review settings" }, curDeck() || "All decks") : null);
   const banner = R.unseen
     ? h("a", { class: "banner", href: href("feedback") }, `💬 ${R.unseen} new note${R.unseen === 1 ? "" : "s"} from your teacher`)
