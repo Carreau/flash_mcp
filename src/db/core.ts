@@ -104,6 +104,9 @@ interface PendingRow {
   source: string;
 }
 
+/** A measured time from the client, or null. */
+const validMs = (ms: unknown) => (typeof ms === "number" && Number.isInteger(ms) && ms >= 0 ? ms : null);
+
 /** What a rating batch reads up front (ratingReadQuery), shared by rate, planRatings and planSiblingPushes. */
 interface RatingContext<D extends string> {
   cards: CoreCardRow<D>[];
@@ -254,6 +257,9 @@ export interface ReviewInput {
   feedback?: string | null;
   /** Per-part result (e.g. {article: false}); stored only when the language logs parts (LanguageSchema.reviewParts). */
   parts?: Record<string, boolean> | null;
+  /** Milliseconds from the prompt to the first key typed, and to submitting (web UI). */
+  think_ms?: number | null;
+  answer_ms?: number | null;
   /**
    * Client-generated UUID (web UI retries): becomes the review_log id; a review whose id is
    * already logged for this user is skipped and reported as duplicate.
@@ -330,6 +336,8 @@ export interface RatingEntry<D extends string = string> {
   feedback?: string | null;
   /** Per-part result, logged when LanguageSchema.reviewParts. */
   parts?: Record<string, boolean> | null;
+  think_ms?: number | null;
+  answer_ms?: number | null;
   /** The review_log id to use (a client's review_id); default a new UUID. */
   logId?: string;
 }
@@ -1508,6 +1516,8 @@ export class StoreCore<
         early: p.r.early,
         feedback: p.r.feedback,
         parts: p.r.parts,
+        think_ms: p.r.think_ms,
+        answer_ms: p.r.answer_ms,
         logId: p.reviewId,
       })),
       { tz, context: ctx },
@@ -1664,6 +1674,8 @@ export class StoreCore<
           verified: p.verified === false ? 0 : 1,
           affects_schedule: p.early ? 0 : 1,
           feedback: clean(p.feedback),
+          think_ms: validMs(p.think_ms),
+          answer_ms: validMs(p.answer_ms),
           ...(this.schema.reviewParts && p.parts && Object.keys(p.parts).length
             ? { parts: JSON.stringify(p.parts) }
             : {}),

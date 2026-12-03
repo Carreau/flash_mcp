@@ -176,6 +176,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .r-close .yours { color: var(--warn); }
 .expected { font-size: 1.3rem; font-weight: 500; line-height: 1.4; margin-top: 2px; }
 .expected:has(ruby) { line-height: 1.8; }
+.expected > div + div { font-size: 1rem; font-weight: 400; }
 .also { font-size: .85rem; color: var(--muted); margin-top: 2px; }
 .warn-note { color: var(--warn); font-size: .85rem; margin-top: 4px; }
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: 8px; }
@@ -226,7 +227,8 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 /* Session: thin progress line under the sticky header, Stop in the header, home/summary screens. */
 #prog { position: absolute; left: 0; bottom: -1px; height: 3px; width: 0; background: var(--accent); transition: width .25s; }
 #stopbtn { min-height: var(--tap); padding: 0 14px; color: var(--bad); white-space: nowrap; }
-.rv-bar .count { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
+#revcount { margin: 0 8px; font-size: .9rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rv-bar:empty { display: none; }
 .home, .done { font-variant-numeric: tabular-nums; }
 .home { text-align: center; padding: 20px var(--pad); }
 .home .big { font-size: 1.6rem; font-weight: 600; }
@@ -565,6 +567,7 @@ a.set-row:hover { text-decoration: none; }
     <a data-tab="cards" data-path="cards">Cards</a>
     <a data-tab="stats" data-path="stats">Stats</a>
   </nav>
+  <span id="revcount" title="Cards done / session size" hidden></span>
   <button type="button" id="stopbtn" hidden title="Stop this review (Esc)">Stop</button>
   <a class="gear" data-tab="settings" data-path="settings" title="Settings" aria-label="Settings">⚙︎</a>
   <div id="prog"></div>
@@ -1382,18 +1385,18 @@ function drawSummary() {
 /** Stop button, progress line and header state follow the screen. */
 function syncHeader() {
   const run = curTab() === "review" && R.screen === "run";
-  $("#stopbtn").hidden = !run;
+  $("#stopbtn").hidden = $("#revcount").hidden = !run;
+  $("#revcount").textContent = run ? `${Math.min(R.done + 1, R.target)} / ${R.target}` : "";
   document.body.classList.toggle("running", run);
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; R.clock = null; hush(); }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
 function topInfo() {
   const bar = h("div", { class: "rv-bar" },
-    R.screen === "run" ? h("span", { class: "count", title: "Cards done / session size" }, `${Math.min(R.done + 1, R.target)} / ${R.target}`) : null,
     R.pending && R.screen !== "run" ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
     R.practice ? h("span", { class: "badge" }, R.record ? "practice · saved" : "practice · not saved") : null,
     cardPick() ? h("span", { class: "badge" }, pickText(cardPick())) : null,
@@ -1419,6 +1422,7 @@ function drawReview() {
     p.ask.length > 1 ? h("span", null, askLabel(p.ask.map((a) => a.face))) : null,
     item.is_new ? h("span", { class: "badge" }, "new") : null,
     h("span", { class: "push" }, curDeck() ? "" : item.deck || ""),
+    speakButtons(item, p),
     hasRuby(item) ? h("button", { type: "button", class: "furi-toggle hit" + (R.furi !== "auto" ? " on" : ""),
       title: `${FURI_TITLE[R.furi]} (click: ${FURI_TITLE[nextFuri(item, R.furi)].toLowerCase()})`,
       onclick: () => { R.furi = nextFuri(item, R.furi); drawReview(); } },
@@ -1427,8 +1431,62 @@ function drawReview() {
     h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furi)),
     R.phase === "ask" ? askForm(p) : resultView(item, p));
   main.replaceChildren(...topInfo(), card);
+  if (R.phase === "ask") R.clock ||= { at: performance.now() };
   if (R.phase === "ask") card.querySelector("input")?.focus();
   else card.querySelector("#next")?.focus({ preventScroll: true });
+}
+
+/**
+ * Answer times: from the prompt to the first key (2 minutes at most) and to Check / Show answer
+ * (10 minutes). Not measured if the page was left meanwhile.
+ */
+function elapsed(max) {
+  const c = R.clock, ms = c && !c.left ? Math.round(performance.now() - c.at) : Infinity;
+  return ms <= max ? ms : null;
+}
+const submitted = () => { if (R.clock) R.clock.total = elapsed(600e3); };
+function firstKey(a) {
+  const c = R.clock;
+  if (!c || c.card_id) return;
+  c.card_id = a.card_id;
+  c.ms = elapsed(120e3);
+}
+const leftPage = () => { if (R.clock) R.clock.left = true; };
+document.addEventListener("visibilitychange", leftPage);
+window.addEventListener("hashchange", leftPage);
+
+/**
+ * Read aloud (Japanese): the reading to speak and the field it comes from. Built from kana only, since
+ * voices misread kanji; null when a kanji has no reading. Instructions in English are left out.
+ */
+function spoken(item) {
+  if (LANG !== "ja" || !window.speechSynthesis) return null;
+  const ja = (f) => [...plain(item.faces?.[f])].filter(isJaText).length / (plain(item.faces?.[f]).length || 1);
+  const field = item.type === "basic" ? (ja("back") >= ja("front") ? "back" : "front") : "kana";
+  const spans = item.ruby?.[field];
+  const text = (spans ? spans.map((s) => s.reading || s.text).join("") : plain(item.faces?.[field]))
+    .replace(/[A-Za-z][^\u3040-\u30ff\u3400-\u9fff「]*/g, "").replace(/[〜~～]/g, "").trim();
+  return isJaText(text) && !KANJI_RE.test(text) ? { field, text } : null;
+}
+function hush() { window.speechSynthesis?.cancel(); }
+function speak(text, rate) {
+  const voices = speechSynthesis.getVoices(), none = () => toast("No Japanese voice on this device: add one in its speech settings");
+  const voice = voices.find((v) => /^ja\b/i.test(v.lang));
+  if (voices.length && !voice) return none();
+  const u = new SpeechSynthesisUtterance(text);
+  Object.assign(u, { lang: "ja-JP", rate, onerror: (e) => { if (/unavailable/.test(e.error)) none(); } });
+  if (voice) u.voice = voice;
+  hush();
+  speechSynthesis.speak(u);
+}
+/** 🔊 buttons: always with the answer; with the question only when it is the Japanese being read anyway. */
+function speakButtons(item, p) {
+  const s = spoken(item);
+  if (!s || (R.phase === "ask" && s.field !== p.show)) return null;
+  // mousedown: the answer box keeps the focus (and the phone its keyboard).
+  const btn = (label, title, rate) => h("button", { type: "button", class: "furi-toggle hit", title, "aria-label": title,
+    onmousedown: (e) => e.preventDefault(), onclick: () => speak(s.text, rate) }, label);
+  return [btn("🔊", "Listen", 1), btn("🔊 slow", "Listen slowly", 0.7)];
 }
 
 /**
@@ -1476,7 +1534,7 @@ function askForm(p) {
     const id = "ans-" + a.card_id;
     const inp = h("input", { id, type: "text", lang: inLang, dir: dirFor(inLang), autocapitalize: "off", autocomplete: "off",
       autocorrect: "off", spellcheck: "false", enterkeyhint: last ? "done" : "next", value: R.answers[a.card_id] || "",
-      oninput: (e) => (R.answers[a.card_id] = e.target.value),
+      oninput: (e) => { firstKey(a); R.answers[a.card_id] = e.target.value; },
       onkeydown: (e) => {
         if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return; // ignore IME confirm
         e.preventDefault(); e.stopPropagation();
@@ -1547,6 +1605,7 @@ async function doCheck() {
   if (R.busy) return;
   const p = curPrompt();
   if (!p) return;
+  submitted();
   const gen = R.gen, item = curItem(), local = localResults(p);
   const req = () => api("/api/check", "POST",
     { answers: p.ask.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim(), ime: imeOf(a) })) }, { quiet: !!local });
@@ -1575,7 +1634,7 @@ async function doCheck() {
   if (gen === R.gen) drawReview();
 }
 
-function doFlip() { R.results = null; R.ratings = {}; R.overrides = {}; R.phase = "checked"; drawReview(); }
+function doFlip() { submitted(); R.results = null; R.ratings = {}; R.overrides = {}; R.phase = "checked"; drawReview(); }
 
 const RATINGS = ["again", "hard", "good", "easy"];
 const PART_NAME = { article: "article", word: "word", plural: "plural", past: "past", participle: "past participle" };
@@ -1622,8 +1681,8 @@ function resultView(item, p) {
       R.results && !(r?.correct && expected.length === 1 && expected[0] === ans) ? h("div", { class: "yours" + (ans ? "" : " blank"), lang: ans ? langFor(a.face, ans) : null },
         h("span", { class: "lead", lang: "en" }, "you"), ans || "(blank)") : null,
       // Asked the word itself (German/English): the full form says it all ("der Kuchen, die Kuchen").
-      h("div", { class: "expected", lang }, model || (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || expected.join(" · ")),
-      others.length ? h("div", { class: "also", lang }, "also: " + others.join(" · ")) : null,
+      h("div", { class: "expected", lang }, model || (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || expected.map((x) => h("div", null, x))),
+      others.length ? h("div", { class: "also", lang }, h("span", { lang: "en" }, "also:"), others.map((x) => h("div", null, x))) : null,
       // "いぬ/犬": the kanji part is judged on its own (and recorded on the meaning>kanji card, if any).
       r?.kanji ? h("div", { class: "also" }, h("span", { lang: "ja" }, "kanji " + r.kanji.answer),
         r.kanji.correct ? " ✓" : h("span", null, " ✗ (", h("span", { lang: "ja" }, r.kanji.expected), ")"),
@@ -1694,8 +1753,10 @@ function submitCurrent() {
       reviews: rated.map((a) => {
         const ans = answerText(a);
         const review = { card_id: a.card_id, rating: R.ratings[a.card_id], review_id: uuid() };
+        if (R.clock?.total != null) review.answer_ms = R.clock.total;
         if (ans && R.phase === "checked" && R.results) {
           review.answer = ans;
+          if (R.clock?.card_id === a.card_id && R.clock.ms != null) review.think_ms = R.clock.ms;
           // Accepted via IME kanji: the reading itself wasn't checked.
           // Or the learner overrode the verdict with "I was right".
           if (R.results[a.card_id]?.verified === false || R.overrides[a.card_id]) review.verified = false;

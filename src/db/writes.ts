@@ -73,6 +73,10 @@ export interface LogInsert {
   feedback?: string | null;
   /** JSON per-part result; only written when the schema logs parts (LanguageSchema.reviewParts). */
   parts?: string | null;
+  /** Milliseconds from the prompt to the first key (review page only). */
+  think_ms?: number | null;
+  /** Milliseconds from the prompt to submitting the answer (review page only). */
+  answer_ms?: number | null;
 }
 
 /** Split rows into chunks of at most CHUNK rows and ~MAX_PARAM_BYTES of JSON. */
@@ -366,11 +370,11 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
       s.push(
         db
           .prepare(
-            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback${parts[0]}, created_at)
+            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, think_ms, answer_ms${parts[0]}, created_at)
              SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.rating'),
                json_extract(value, '$.reviewed_at'), json_extract(value, '$.source'), json_extract(value, '$.answer'),
                json_extract(value, '$.session_id'), json_extract(value, '$.verified'), json_extract(value, '$.affects_schedule'),
-               json_extract(value, '$.feedback')${parts[1]}, ?3
+               json_extract(value, '$.feedback'), json_extract(value, '$.think_ms'), json_extract(value, '$.answer_ms')${parts[1]}, ?3
              FROM json_each(?1) ORDER BY key`,
           )
           .bind(JSON.stringify(c), u, this.now),

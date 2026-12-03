@@ -69,17 +69,14 @@ Ours (not on the teacher's list):
 
 ### UI
 
-- After answering: the back and accepted answers (extra.alt_backs) as a list, one per line.
 - Move sentence-card instructions to Japanese on their own line (content, teacher).
-- 🔊 text-to-speech (speechSynthesis, ja-JP) from readings (furigana markup and kana, never the
-  kanji). Always on the answer side; on the question side only when sound doesn't give the answer
-  away (kana>meaning, Japanese>English; optional "listen only" mode). Slow toggle (rate ≈ 0.7);
-  message when no Japanese voice exists.
-- Review progress (position, count left) in the nav bar instead of its own line.
-- Maybe: answer time decides good or easy. Measure from the prompt to the first key (not the typing),
-  ignore long pauses and hidden tabs, compare with the learner's own usual time per direction. Store
-  the times first and suggest "easy" only once they show a clear pattern (easy also moves the word's
-  other directions forward); the learner can still change the rating.
+- 🔊 text-to-speech (Japanese, built): maybe a "listen only" mode (the question is only heard), and
+  the other languages.
+- Maybe: answer time decides good or easy. Every submission records its times since 3 Dec
+  (review_log.think_ms to the first key, answer_ms to Check). Once there are enough, work out what is
+  "fast" for this learner: answer_ms scaled by the length of the answer (kana for Japanese), per
+  direction. Suggest "easy" only if that shows a clear pattern (easy also moves the word's other
+  directions forward); the learner can still change the rating.
 - A deck-free practice view: saved filter (tag + directions), e.g. kanji / katakana reading.
 - Grading: accept IME kanji on kana-only notes, mixed kana / kanji spellings, extra.alt_*, small
   meaning typos; an "I was right" button.
@@ -110,7 +107,8 @@ contradicting ones reported, never graded).
 
 ## Adding a word language
 
-1. `migrations/00NN_<xx>.sql`: copy the `en_*` / `ar_*` tables with the language's columns.
+1. `migrations/00NN_<xx>.sql`: copy the `en_*` / `ar_*` tables with the language's columns (and
+   `think_ms` / `answer_ms` on the review log, added in 0023).
 2. `src/lang/<xx>/` (parse, fold, answers), `src/db/schema.ts` (`XX_SCHEMA`, with `topicDirections`), `src/db/store-<xx>.ts`
    (exported `WordLang` config + `WordStore` subclass): see docs/store-core.md "Adding a language".
 3. `src/mcp-<xx>.ts`: copy `src/mcp-pt.ts` (article languages) or `src/mcp-ar.ts` / `src/mcp-en.ts`

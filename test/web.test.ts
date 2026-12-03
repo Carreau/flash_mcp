@@ -317,6 +317,28 @@ describe("web ui", () => {
     expect(await (await api("/de/settings")).json()).toMatchObject({ staged_directions: false, new_per_day: 8 });
   });
 
+  it("rate keeps the answer times, and drops bad ones", async () => {
+    const store = new Store(env.DB, "u-web");
+    await store.addWords("Times", [{ kanji: "時計", kana: "とけい", meaning: "clock" }]);
+    const cards = (await store.searchNotes({ deck: "Times" }))[0]!.cards;
+    const reviews = [1234, "x"].map((think_ms, i) => ({
+      card_id: cards[i]!.card_id,
+      rating: "good",
+      think_ms,
+      answer_ms: 5000,
+    }));
+    expect((await api("/ja/rate", { method: "POST", body: JSON.stringify({ reviews }) })).status).toBe(200);
+    const { results } = await env.DB.prepare(
+      `SELECT think_ms, answer_ms FROM review_log WHERE card_id IN (?, ?) ORDER BY think_ms`,
+    )
+      .bind(cards[0]!.card_id, cards[1]!.card_id)
+      .all();
+    expect(results).toEqual([
+      { think_ms: null, answer_ms: 5000 },
+      { think_ms: 1234, answer_ms: 5000 },
+    ]);
+  });
+
   it("Portuguese: notes and due via the pt API", async () => {
     await new StorePt(env.DB, "u-web").addWords("Português", [{ lemma: "o gato, -s", meaning: "chat" }]);
     const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
