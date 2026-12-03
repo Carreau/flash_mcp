@@ -4,7 +4,7 @@ import { Store, UserError } from "../db/store";
 import { CONNECTORS, type StoreOf, type WordLangCode } from "../connectors";
 import { isLangCode, LANGUAGE_CODES, type LangCode } from "../languages";
 import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../model/directions";
-import { checkAnswer, kanjiMatches, splitKanaKanji } from "../model/grading";
+import { checkAnswer, imeReading, kanjiMatches, partlyKana, splitKanaKanji } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
@@ -39,8 +39,15 @@ async function body<T>(request: Request): Promise<T> {
   }
 }
 
+/** ime: what the learner typed before the Japanese keyboard made kanji of it (see imeReading). */
+interface AnswerToCheck {
+  card_id: string;
+  answer: string;
+  ime?: { shown?: string; keys?: string };
+}
+
 /** Look up cards + notes for answer checking, scoped to the user. */
-async function checkAnswers(env: Env, userId: string, answers: { card_id: string; answer: string }[]) {
+async function checkAnswers(env: Env, userId: string, answers: AnswerToCheck[]) {
   if (!Array.isArray(answers) || answers.length > 50) throw new UserError("answers must be a list of at most 50");
   const { results } = await env.DB.prepare(
     `SELECT c.id AS card_id, c.direction, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.extra,
@@ -63,7 +70,7 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
       kanji_card_id: string | null;
     }>();
   const byId = new Map(results.map((r) => [r.card_id, r]));
-  return answers.map(({ card_id, answer }) => {
+  return answers.map(({ card_id, answer, ime }) => {
     const c = byId.get(card_id);
     if (!c) throw new UserError(`No card ${card_id}`);
     const [show, face] = splitDirection(c.direction);
@@ -84,12 +91,24 @@ async function checkAnswers(env: Env, userId: string, answers: { card_id: string
     // meaning>kana answered with reading and kanji ("いぬ/犬"): the reading grades this card; the kanji
     // is checked against the note and, when the note has a meaning>kanji card, graded there (the
     // learner's app sends that review), so the two skills stay independent.
-    const split = face === "kana" && show === "meaning" && c.kanji ? splitKanaKanji(String(answer ?? "")) : null;
     const forms = [c.kanji, ...(Array.isArray(extra.alt_kanji) ? (extra.alt_kanji as string[]) : [])];
+    const given = String(answer ?? "");
+    const typed = face === "kana" && show === "meaning" && c.kanji ? splitKanaKanji(given) : null;
+    // Same when the reading was captured before the keyboard turned it into kanji.
+    const reading =
+      face === "kana" && ime && !typed
+        ? imeReading(String(ime.shown ?? ""), String(ime.keys ?? ""), [...expected, c.kana ?? ""])
+        : null;
+    const split =
+      typed ??
+      (reading && show === "meaning" && c.kanji && !partlyKana(given, forms, c.kana ?? "")
+        ? { kana: reading, kanji: given }
+        : null);
     return {
       card_id,
       face,
-      ...checkAnswer(face, split ? split.kana : String(answer ?? ""), expected, shownText, marked, withWarning),
+      ...checkAnswer(face, reading ?? typed?.kana ?? given, expected, shownText, marked, withWarning),
+      ...(reading ? { reading } : {}),
       expected,
       ...(split
         ? {
@@ -415,7 +434,7 @@ async function handleJa(api: Api): Promise<Response> {
     );
   }
   if (m === "POST" && path === "/check") {
-    const b = await body<{ answers: { card_id: string; answer: string }[] }>(request);
+    const b = await body<{ answers: AnswerToCheck[] }>(request);
     return json(await checkAnswers(env, user.userId, b.answers));
   }
   if (m === "GET" && path === "/settings") return json(await store.getSettings());

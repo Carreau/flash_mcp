@@ -1098,7 +1098,7 @@ function obShow() {
 
 // ---------- Review ----------
 const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
-  phase: "ask", results: null, ratings: {}, answers: {}, overrides: {}, busy: false, gen: 0, furi: "auto",
+  phase: "ask", results: null, ratings: {}, answers: {}, ime: {}, overrides: {}, busy: false, gen: 0, furi: "auto",
   // Practice: review cards that aren't due yet. Ratings are only saved if `record` is on.
   practice: store.get("practice") === "1",
   record: store.get("practiceRecord") === "1",
@@ -1359,7 +1359,7 @@ function syncHeader() {
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
@@ -1402,6 +1402,43 @@ function drawReview() {
   else card.querySelector("#next")?.focus({ preventScroll: true });
 }
 
+/**
+ * Remember what was typed before the Japanese keyboard turned it into kanji: the last kana shown and
+ * the letters typed (some browsers hide them; macOS live conversion hides the kana). `save` gets
+ * { text, shown, keys } for each committed word; the server decides whether that gives the reading.
+ */
+function watchIme(inp, save) {
+  let on = false, converted = false, shown = "", keys = "", before = "";
+  inp.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Backspace" && on) { shown = ""; keys = null; converted = false; }
+    else if (e.key.length !== 1 || e.key === " ") return;
+    else if (!on) before = e.key; // Chrome: the first key comes before compositionstart
+    else if (keys != null) keys += e.key;
+  });
+  inp.addEventListener("keyup", () => { before = ""; });
+  inp.addEventListener("compositionstart", () => { on = true; converted = false; shown = ""; keys = before; before = ""; });
+  inp.addEventListener("compositionupdate", (e) => {
+    const d = e.data || "";
+    if (KANJI_RE.test(d)) converted = true;
+    // After a conversion, kana is either the reading again or just another candidate.
+    else if (!converted || normLocal(shown, true).startsWith(normLocal(d, true))) { shown = d; converted = false; }
+  });
+  inp.addEventListener("compositionend", (e) => { on = false; save({ text: e.data || "", shown, keys: keys || "" }); });
+}
+
+/** The captured typing of an answer, if it is one word the keyboard turned into kanji. */
+function imeOf(a) {
+  const typed = (R.answers[a.card_id] || "").trim(), m = R.ime[a.card_id];
+  return a.face === "kana" && m && m.text === typed && KANJI_RE.test(typed) && m.shown ? { shown: m.shown, keys: m.keys } : undefined;
+}
+
+/** The answer as kept and shown: with its reading when that was captured ("いぬ/犬"). */
+function answerText(a) {
+  const typed = (R.answers[a.card_id] || "").trim(), reading = R.results?.[a.card_id]?.reading;
+  return reading ? reading + "/" + typed : typed;
+}
+
 function askForm(p) {
   const inputs = p.ask.map((a, i) => {
     const ja = JA_FACES.has(a.face) || askAccept(a).some(isJaText);
@@ -1416,6 +1453,7 @@ function askForm(p) {
         e.preventDefault(); e.stopPropagation();
         if (last) doCheck(); else $("#ans-" + p.ask[i + 1].card_id)?.focus();
       } });
+    if (a.face === "kana") watchIme(inp, (m) => (R.ime[a.card_id] = m));
     // Browsers can't switch the keyboard for us, so say which one this box expects.
     const kbLang = (inLang || "en").split("-")[0];
     const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
@@ -1482,7 +1520,7 @@ async function doCheck() {
   if (!p) return;
   const gen = R.gen, item = curItem(), local = localResults(p);
   const req = () => api("/api/check", "POST",
-    { answers: p.ask.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim() })) }, { quiet: !!local });
+    { answers: p.ask.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim(), ime: imeOf(a) })) }, { quiet: !!local });
   const byId = (res) => Object.fromEntries((res || []).map((r) => [r.card_id, r]));
   if (local) {
     // ✓ now; the server's answer only redraws if it adds something (a warning, parts, an
@@ -1515,7 +1553,7 @@ const PART_NAME = { article: "article", word: "word", plural: "plural", past: "p
 function resultView(item, p) {
   const rows = p.ask.map((a) => {
     const r = R.results?.[a.card_id];
-    const ans = (R.answers[a.card_id] || "").trim();
+    const ans = answerText(a);
     // An answer left to the teacher isn't judged here: no strike-through.
     const toTeacher = R.ratings[a.card_id] === "later";
     // "I was right": the learner overrode the verdict; shown as accepted.
@@ -1623,9 +1661,9 @@ function submitCurrent() {
   const rated = p.ask.filter((a) => R.ratings[a.card_id] !== "later");
   if (saving()) {
     obPush({ lang: LANG, note_id: item.note_id,
-      later: later.map((a) => ({ card_id: a.card_id, answer: (R.answers[a.card_id] || "").trim(), review_id: uuid() })),
+      later: later.map((a) => ({ card_id: a.card_id, answer: answerText(a), review_id: uuid() })),
       reviews: rated.map((a) => {
-        const ans = (R.answers[a.card_id] || "").trim();
+        const ans = answerText(a);
         const review = { card_id: a.card_id, rating: R.ratings[a.card_id], review_id: uuid() };
         if (ans && R.phase === "checked" && R.results) {
           review.answer = ans;

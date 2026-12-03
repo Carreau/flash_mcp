@@ -66,6 +66,11 @@ Ours (not on the teacher's list):
   reviews / add entries.
 - A pending answer keeps the card's front as the learner saw it.
 - Maybe: delete or rename a teaching item.
+- Maybe: a changelog the teacher reads over MCP, showing only what changed since the version they
+  knew, so nobody has to tell teachers what is new (replaces the "Tell the teacher" list above).
+  Short dated entries, stripped regularly: assume at most a month between updates. Open: the teacher
+  passes the `server_version` they knew (it starts with a date), or the server remembers the version
+  of the last lesson and session_start returns the new entries by itself (a fresh chat knows no version).
 
 ### UI
 
@@ -76,6 +81,10 @@ Ours (not on the teacher's list):
   away (kana>meaning, Japanese>English; optional "listen only" mode). Slow toggle (rate ≈ 0.7);
   message when no Japanese voice exists.
 - Review progress (position, count left) in the nav bar instead of its own line.
+- Maybe: answer time decides good or easy. Measure from the prompt to the first key (not the typing),
+  ignore long pauses and hidden tabs, compare with the learner's own usual time per direction. Store
+  the times first and suggest "easy" only once they show a clear pattern (easy also moves the word's
+  other directions forward); the learner can still change the rating.
 - A deck-free practice view: saved filter (tag + directions), e.g. kanji / katakana reading.
 - Grading: accept IME kanji on kana-only notes, mixed kana / kanji spellings, extra.alt_*, small
   meaning typos; an "I was right" button.

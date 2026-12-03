@@ -159,6 +159,29 @@ describe("web ui", () => {
     expect(await check("いぬ")).not.toHaveProperty("kanji");
   });
 
+  it("kanji from the Japanese keyboard is graded on the reading typed before it", async () => {
+    const notes = await (await api("/ja/notes?query=" + encodeURIComponent("犬"))).json<any[]>();
+    const check = async (direction: string, answer: string, shown: string, keys = "") => {
+      const card_id = notes[0].cards.find((c: any) => c.direction === direction).card_id;
+      const body = JSON.stringify({ answers: [{ card_id, answer, ime: { shown, keys } }] });
+      return (await (await api("/ja/check", { method: "POST", body })).json<any[]>())[0];
+    };
+    // kanji>kana: the reading is now known, right or wrong.
+    const ok = await check("kanji>kana", "犬", "いぬ");
+    expect(ok).toMatchObject({ correct: true, reading: "いぬ" });
+    expect(ok).not.toHaveProperty("verified");
+    expect(await check("kanji>kana", "犬", "けん")).toMatchObject({ correct: false, reading: "けん" });
+    // Picked from the predictions after one kana: unchecked, as before.
+    const partial = await check("kanji>kana", "犬", "い");
+    expect(partial).toMatchObject({ correct: true, verified: false });
+    expect(partial).not.toHaveProperty("reading");
+    // Live conversion cut the kana short: the letters typed complete it.
+    expect(await check("kanji>kana", "犬", "い", "inu")).toMatchObject({ correct: true, reading: "いぬ" });
+    // meaning>kana: the reading and the kanji are judged separately.
+    expect(await check("meaning>kana", "犬", "いぬ")).toMatchObject({ correct: true, kanji: { correct: true } });
+    expect(await check("meaning>kana", "戌", "いぬ")).toMatchObject({ correct: true, kanji: { correct: false } });
+  });
+
   it("an unverified (IME kanji) answer is stored as verified: false", async () => {
     const notes = await (await api("/ja/notes?query=" + encodeURIComponent("犬"))).json<any[]>();
     const card = notes[0].cards.find((c: any) => c.direction === "kanji>kana").card_id;

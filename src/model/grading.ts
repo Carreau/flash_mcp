@@ -54,6 +54,9 @@ export function levenshtein(a: string, b: string): number {
   return prev[B.length]!;
 }
 
+/** "nn" before a vowel: んあ on a Japanese keyboard, んな in textbook romaji (onna), so both. */
+const nnSpellings = (s: string) => [...new Set([s, s.replace(/nn(?=[aiueoy])/gi, "n'n")])];
+
 export interface Verdict {
   correct: boolean;
   /** Not right, but one small slip away (a missing っ or ゛, a typo). */
@@ -224,7 +227,7 @@ export function checkAnswer(
     const kanaAlts = alts.filter((a) => !HAS_KANJI.test(a)).map(expandChoon);
     // ō is ambiguous (べんきょう vs とおい): try both readings, exact matches first.
     const readings = (["ou", "oo"] as const)
-      .map((longO) => romajiToHiragana(answer, longO))
+      .flatMap((longO) => nnSpellings(answer).map((a) => romajiToHiragana(a, longO)))
       .filter((k): k is string => k != null)
       .map((k) => expandChoon(normalizeJa(k)));
     if (readings.some((k) => kanaAlts.includes(k))) return { correct: true, close: false, warning: WARN.romaji };
@@ -272,4 +275,38 @@ export function splitKanaKanji(answer: string): { kana: string; kanji: string } 
 export function kanjiMatches(kanji: string, forms: readonly (string | null | undefined)[]) {
   const g = normalizeJa(kanji);
   return forms.some((f) => !!f && normalizeJa(f) === g);
+}
+
+/** Hiragana an IME makes of typed letters. */
+function keysToKana(keys: string): string[] {
+  const k = keys.toLowerCase();
+  if (!/^[a-z']+$/.test(k)) return [];
+  return nnSpellings(k)
+    .flatMap((x) => romajiToHiragana(x) ?? [])
+    .map(normalizeJa);
+}
+
+/**
+ * The reading typed before the IME turned it into kanji, as the app captured it, or null when it
+ * isn't known in full (the answer is then checked as typed).
+ * @param shown the last kana shown before the conversion; live conversion may cut it short
+ * @param keys the letters typed, when the browser tells ("" otherwise)
+ */
+export function imeReading(shown: string, keys: string, accept: readonly string[]): string | null {
+  const start = normalizeJa(shown).replace(/n$/, "ん");
+  const kana = start.replace(/[a-z]+$/, "");
+  const expected = accept.map(normalizeJa).filter((a) => a && !HAS_KANJI.test(a));
+  // The keys count only if they agree with what was shown (not a kana-layout keyboard).
+  const typed = keysToKana(keys).filter((k) => kana && k.startsWith(kana));
+  const reading = typed.find((k) => expected.includes(k)) ?? typed[0] ?? start;
+  if (!/^[ぁ-ゖー]+$/.test(reading)) return null;
+  // "きょ" then 今日 picked from the predictions: the rest of the reading was never typed.
+  if (!expected.includes(reading) && expected.some((a) => a.startsWith(reading))) return null;
+  return reading;
+}
+
+/** Is `answer` one of the kanji forms with some kanji left in kana (お茶わん for お茶碗)? */
+export function partlyKana(answer: string, forms: readonly (string | null | undefined)[], reading: string) {
+  const g = normalizeJa(answer);
+  return forms.some((f) => !!f && normalizeJa(f) !== g && matchesMixed(g, normalizeJa(f), normalizeJa(reading)));
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../src/model/directions";
-import { checkAnswer, normalizeJa } from "../src/model/grading";
+import { checkAnswer, imeReading, normalizeJa, partlyKana } from "../src/model/grading";
 
 type Note = Parameters<typeof acceptedAnswers>[0];
 /** What POST /api/ja/check does for one card. */
@@ -80,6 +80,8 @@ describe("grading", () => {
     const v = checkAnswer("kana", "neko", ["ねこ", "猫"]);
     expect(v).toMatchObject({ correct: true, warning: expect.stringMatching(/romaji/) });
     expect(checkAnswer("kana", "kamera", ["カメラ"]).correct).toBe(true);
+    expect(checkAnswer("kana", "onna", ["おんな"]).correct).toBe(true);
+    expect(checkAnswer("kana", "onnna", ["おんな"]).correct).toBe(true);
     expect(checkAnswer("kana", "kaado", ["カード"]).correct).toBe(true);
     expect(checkAnswer("kana", "benkyō", ["べんきょう"]).correct).toBe(true);
     expect(checkAnswer("kana", "tōi", ["とおい"]).correct).toBe(true);
@@ -239,5 +241,30 @@ describe("parenthesised words are optional in meanings", () => {
   it("never turns a Japanese note in parentheses into an answer", () => {
     const a = acceptedAnswers({ type: "word" as const, kana: "ぼうし", meaning: "hat (帽子)" }, "meaning", "kana");
     expect(a.some((x) => x.includes("帽子") && !x.includes("("))).toBe(false);
+  });
+});
+
+describe("imeReading", () => {
+  it("uses the kana shown, completed by the letters typed", () => {
+    expect(imeReading("ほn", "", ["ほん"])).toBe("ほん");
+    expect(imeReading("べn", "benkyou", ["べんきょう"])).toBe("べんきょう");
+    expect(imeReading("こn", "konnnichiha", ["こんにちは"])).toBe("こんにちは");
+    expect(imeReading("こn", "konnichiha", ["こんにちは"])).toBe("こんにちは");
+    expect(imeReading("ほ", "honn", ["ほん"])).toBe("ほん");
+    expect(imeReading("がっこ", "gakkou", ["がっこう"])).toBe("がっこう");
+  });
+  it("is null when the reading isn't known in full", () => {
+    expect(imeReading("きょ", "kyo", ["きょう"])).toBeNull();
+    expect(imeReading("", "kyou", ["きょう"])).toBeNull();
+    expect(imeReading("ky", "", ["きょう"])).toBeNull();
+  });
+  it("ignores keys that don't match what was shown (kana-layout keyboard)", () => {
+    expect(imeReading("いぬ", "e1", ["いぬ"])).toBe("いぬ");
+    expect(imeReading("いぬ", "ka", ["いぬ"])).toBe("いぬ");
+  });
+  it("partlyKana: some kanji left in kana", () => {
+    expect(partlyKana("お茶わん", ["お茶碗"], "おちゃわん")).toBe(true);
+    expect(partlyKana("お茶碗", ["お茶碗"], "おちゃわん")).toBe(false);
+    expect(partlyKana("戌", ["犬"], "いぬ")).toBe(false);
   });
 });
