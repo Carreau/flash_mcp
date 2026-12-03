@@ -2034,7 +2034,8 @@ const meterPos = (days) => (days <= 1 ? 0 : Math.min(1, Math.log(days) / Math.lo
 const meterTicks = [7, 30, 90].map(meterPos);
 const fmtDays = (d) => (d == null ? "–" : d < 1 ? fmtNum(d * 24, 0) + " h" : d < 100 ? fmtNum(d, d < 10 ? 1 : 0) + " d"
   : d < 365 ? Math.round(d / 30) + " mo" : fmtNum(d / 365, 1) + " y");
-const stateName = (c) => (c.suspended ? "suspended" : c.state);
+// A suspended meaning>kanji card with reviews: graded from typed answers, never asked.
+const stateName = (c) => (!c.suspended ? c.state : c.direction === "meaning>kanji" && c.state !== "new" ? "tracked, not asked" : "suspended");
 const stateClass = (c) => (c.suspended ? "st-suspended" : "st-" + (c.state === "relearning" ? "learning" : c.state));
 const spaced = (s) => s.replace(/(\d)([a-z])/, "$1 $2");
 

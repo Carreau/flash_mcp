@@ -688,7 +688,7 @@ export class StoreCore<
       .prepare(
         `SELECT c.note_id, c.direction FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
          JOIN json_each(?3) s ON s.key = c.direction
-         WHERE r.user_id = ?1 AND r.reviewed_at >= ?2
+         WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND c.suspended = 0
            AND NOT EXISTS (SELECT 1 FROM ${t.reviewLog} e WHERE e.card_id = c.id AND e.reviewed_at < ?2)
            AND EXISTS (SELECT 1 FROM ${t.cards} g JOIN ${t.reviewLog} e ON e.card_id = g.id
                        WHERE g.note_id = c.note_id AND g.direction = json_extract(s.value, '$.from') AND e.reviewed_at < ?2)

@@ -192,6 +192,33 @@ describe("web ui", () => {
     expect(await check("meaning>kana", "戌", "いぬ")).toMatchObject({ correct: true, kanji: { correct: false } });
   });
 
+  it("kanji picked while typing is tracked on a card that is never asked, once its reading is solid", async () => {
+    const store = new Store(env.DB, "u-web");
+    await store.addWords("Kanji", [{ kanji: "机", kana: "つくえ", meaning: "desk" }]);
+    const note = async () => (await store.searchNotes({ deck: "Kanji" }))[0]!;
+    const card = async (d: string) => (await note()).cards.find((c) => c.direction === d);
+    const card_id = (await card("meaning>kana"))!.card_id;
+    const body = JSON.stringify({ answers: [{ card_id, answer: "机", ime: { shown: "つくえ", keys: "" } }] });
+    const check = async () => (await (await api("/ja/check", { method: "POST", body })).json<any[]>())[0].kanji;
+    expect(await check()).toMatchObject({ correct: true, card_id: null });
+    expect(await card("meaning>kanji")).toBeUndefined();
+    await env.DB.prepare(`UPDATE cards SET state = 2, stability = 21 WHERE id = ?`)
+      .bind((await card("kanji>kana"))!.card_id)
+      .run();
+    const id = (await check()).card_id as string;
+    expect((await check()).card_id).toBe(id);
+    const reviews = [{ card_id: id, rating: "good", answer: "机" }];
+    expect((await api("/ja/rate", { method: "POST", body: JSON.stringify({ reviews }) })).status).toBe(200);
+    expect(await card("meaning>kanji")).toMatchObject({ card_id: id, suspended: true });
+    expect((await card("meaning>kanji"))!.state).not.toBe("new");
+    // Editing the note doesn't turn it into a question.
+    await store.updateNote((await note()).note_id, { meaning: "desk, table" });
+    expect(await card("meaning>kanji")).toMatchObject({ suspended: true });
+    const due = await store.getDue({ deck: "Kanji", include_not_due: true, all_prompts: true, limit: 50 });
+    expect(JSON.stringify(due.items)).not.toContain(id);
+    await store.deleteNote((await note()).note_id);
+  });
+
   it("an unverified (IME kanji) answer is stored as verified: false", async () => {
     const notes = await (await api("/ja/notes?query=" + encodeURIComponent("犬"))).json<any[]>();
     const card = notes[0].cards.find((c: any) => c.direction === "kanji>kana").card_id;

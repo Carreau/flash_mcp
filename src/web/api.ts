@@ -1,5 +1,5 @@
 import { type BrowseOptions, BROWSE_DUE, BROWSE_LINKS, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
-import { type LanguageTables } from "../db/schema";
+import { JA_SCHEMA, type LanguageTables } from "../db/schema";
 import { Store, UserError } from "../db/store";
 import { CONNECTORS, type StoreOf, type WordLangCode } from "../connectors";
 import { isLangCode, LANGUAGE_CODES, type LangCode } from "../languages";
@@ -51,14 +51,17 @@ async function checkAnswers(env: Env, userId: string, answers: AnswerToCheck[]) 
   if (!Array.isArray(answers) || answers.length > 50) throw new UserError("answers must be a list of at most 50");
   const { results } = await env.DB.prepare(
     `SELECT c.id AS card_id, c.direction, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.extra,
-            (SELECT k.id FROM cards k WHERE k.note_id = n.id AND k.direction = 'meaning>kanji' AND k.suspended = 0) AS kanji_card_id
+            c.note_id, (SELECT k.id FROM cards k WHERE k.note_id = n.id AND k.direction = 'meaning>kanji') AS kanji_card_id,
+            EXISTS (SELECT 1 FROM cards k WHERE k.note_id = n.id AND k.direction = 'kanji>kana' AND k.suspended = 0
+                      AND k.state != 0 AND k.stability >= ?3) AS kanji_known
      FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN cards c ON c.id = j.value
      JOIN notes n ON n.id = c.note_id
      WHERE c.user_id = ?1`,
   )
-    .bind(userId, JSON.stringify(answers.map((a) => a.card_id)))
+    .bind(userId, JSON.stringify(answers.map((a) => a.card_id)), JA_SCHEMA.stages!["meaning>kanji"]!.days)
     .all<{
       card_id: string;
+      note_id: string;
       direction: Direction;
       type: "word" | "basic";
       kanji: string | null;
@@ -68,9 +71,10 @@ async function checkAnswers(env: Env, userId: string, answers: AnswerToCheck[]) 
       back: string | null;
       extra: string | null;
       kanji_card_id: string | null;
+      kanji_known: number;
     }>();
   const byId = new Map(results.map((r) => [r.card_id, r]));
-  return answers.map(({ card_id, answer, ime }) => {
+  const checked = answers.map(({ card_id, answer, ime }) => {
     const c = byId.get(card_id);
     if (!c) throw new UserError(`No card ${card_id}`);
     const [show, face] = splitDirection(c.direction);
@@ -122,6 +126,21 @@ async function checkAnswers(env: Env, userId: string, answers: AnswerToCheck[]) 
         : {}),
     };
   });
+  // Writing the kanji is tracked without being asked: once its reading is solid, the word gets a
+  // meaning>kanji card, suspended, which only these verdicts review. (Switched on, it is asked too.)
+  for (const r of checked) {
+    const c = byId.get(r.card_id)!;
+    if (!r.kanji || r.kanji.card_id || !c.kanji_known) continue;
+    const [, row] = await env.DB.batch<{ id: string }>([
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO cards (id, user_id, note_id, direction, suspended, due, created_at)
+         VALUES (?1, ?2, ?3, 'meaning>kanji', 1, ?4, ?4)`,
+      ).bind(crypto.randomUUID(), userId, c.note_id, Date.now()),
+      env.DB.prepare(`SELECT id FROM cards WHERE note_id = ? AND direction = 'meaning>kanji'`).bind(c.note_id),
+    ]);
+    r.kanji.card_id = row!.results[0]!.id;
+  }
+  return checked;
 }
 
 /**

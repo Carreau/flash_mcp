@@ -17,6 +17,11 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-03T21:09Z",
+    languages: ["ja"],
+    text: "Kanji picked while typing: when the learner types a meaning>kana answer and converts it to kanji in the app, the kanji is graded on its own as meaning>kanji, once the word's kanji reading is stable for 21 days. Those cards stay suspended (never asked); switch meaning>kanji on with set_directions to ask them too.",
+  },
+  {
     at: "2026-12-03T20:43Z",
     languages: ["ja"],
     text: "Staged directions: a new word starts with kana>meaning only. Kanji directions open once that is stable for 7 days, meaning>kana after 21, at most 5 words a day (session_start unlocked_today). To open one early, review it or nudge its card (sooner). For a word usually written in kana, switch its kanji directions off (set_directions).",
