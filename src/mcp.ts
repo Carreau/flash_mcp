@@ -307,6 +307,13 @@ export const lessonFields = <N extends z.ZodType>(nudge: N) => ({
     .max(4000)
     .optional()
     .describe("What the next lesson should do (words or patterns to reinforce, what to introduce)."),
+  ended_at: z
+    .string()
+    .max(40)
+    .optional()
+    .describe(
+      "When the lesson ended (ISO or local 'YYYY-MM-DD HH:mm'), if not now. Default: now, or for a voice lesson the latest reviewed_at you gave. Also sets the end of an append.",
+    ),
   ...teachingFields,
 });
 
@@ -322,7 +329,12 @@ const teachItem = z.object({
     .describe("Set it to confirm a status_proposal or decide yourself; new items start as new"),
   priority: z.number().int().min(-1000).max(1000).optional().describe("Higher comes first in the queue (default 0)"),
   next_action: z.string().max(500).nullish().describe("One line: what to do with it next"),
-  note_ids: z.array(z.string()).max(50).nullish().describe("Linked notes (cards are not created or rescheduled)"),
+  note_ids: z
+    .array(z.string())
+    .max(50)
+    .nullish()
+    .describe("Linked notes, replacing the item's list (cards are not created or rescheduled)"),
+  add_note_ids: z.array(z.string()).max(50).optional().describe("Notes added to the item's links (others kept)"),
   note_refs: z
     .array(z.record(z.string(), z.unknown()))
     .max(50)

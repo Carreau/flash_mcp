@@ -3085,7 +3085,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
   "recent_lessons": [
     {
       "again": 3,
-      "ended_at": "2026-11-20T11:00:00.000Z",
+      "ended_at": "2026-11-20T10:00:00.000Z",
       "ended_by": "session_end",
       "ended_reason": "closed by a session_end call",
       "hard": 1,
@@ -3105,7 +3105,7 @@ exports[`golden: sessions > session_end with ambiguous / unmatched / not_applica
 }
 `;
 
-exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T11:00:00.000Z (ended_by: session_end: closed by a session_end call; what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0,"recalled":0.57}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
+exports[`golden: sessions > session_end with ambiguous / unmatched / not_applicable problems, then session_start overview 3`] = `"Session <id:1> already ended at 2026-11-20T10:00:00.000Z (ended_by: session_end: closed by a session_end call; what it saved: {"reviews_applied":7,"ratings":{"again":3,"hard":1,"good":3,"easy":0},"notes_created":3,"problems":4,"deck_mismatch":0,"graded_pending":0,"recalled":0.57}). Nothing was written. To add these reviews anyway, call session_end again with append: true (reviews identical to ones already saved in this session are skipped), or start a new session."`;
 
 exports[`golden: sessions > session_start 1`] = `
 {

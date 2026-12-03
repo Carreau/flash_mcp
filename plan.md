@@ -38,17 +38,12 @@ all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 
 ### Teacher requests (3 Dec list, after lesson 47)
 
-Small, next:
-
-- session_end: resolve items' `note_refs` after the call's own add_words / add_basic (today they
-  are resolved before the batch, so a word created in the same call can't be linked).
-- teaching_items / session_end items: `add_note_ids` (note_ids replaces the list; note_refs already
-  add to it when note_ids is left out).
-- session_end `ended_at` (or the last reviewed_at as the default end of a voice lesson): lessons 46
-  and 47 were stored 5–6 min late (the end of the update call).
-- session_start flags "Grade later" answers older than a few days.
-- Furigana auto-link: fixed 2 Dec (841dfba) for new writes; links written before stay (私 → 私たち).
-  Re-link the existing notes once (a script or a re-resolve over every note with links).
+Small ones: done 3 Dec (not yet deployed): session_end note_refs also match the notes the same
+call creates; `add_note_ids` on items; session_end `ended_at` (default for a voice lesson: the
+latest reviewed_at given); session_start `pending_grading_old` (Grade later answers waiting > 3
+days); old wrong furigana links repaired (scripts/relink-furigana.ts; one note fixed in D1, the
+私 → 私たち one). Left as is: {忘|わす|忘れました}れないで, linked to the word note 忘れました
+(probably on purpose; the teacher may relink it to a 忘れる note).
 
 Already done, tell the teacher: front_contains with no basic note lists `word_candidates` in
 problems; append keeps the lesson's ended_at; empty sessions don't set `since`; line breaks shown

@@ -17,6 +17,7 @@ import { csvObjects, splitTags } from "../model/csv";
 import {
   badReadings,
   bareBases,
+  continuesOkurigana,
   displayText,
   hasMarkup,
   isKana,
@@ -304,6 +305,8 @@ export interface SessionEndInput extends TeachingInput {
   /** The teacher's notes for the next lessons (see LessonInput). */
   lesson_note?: string | null;
   next_steps?: string | null;
+  /** When the lesson ended, if not now (see LessonInput). */
+  ended_at?: string | null;
   reviews?: SessionReviewInput[];
   add_words?: (WordInput & { deck?: string })[];
   add_basic?: (BasicInput & { deck?: string })[];
@@ -369,33 +372,6 @@ function brief(n: {
  * Language-neutral tools (rate, gradeLater, setSchedule, markFeedbackSeen, listDecks,
  * stats) are inherited from StoreCore.
  */
-/**
- * Kana a conjugated form can continue with right after the stem, per dictionary-form ending
- * (verbs and i-adjectives): 行く → 行か/行き/行け/行こ/行い(て), 読む → 読ん(で), 高い → 高か(った)/高く/高さ.
- */
-const INFLECTED_NEXT: Record<string, string> = {
-  う: "わいうえおっ",
-  く: "かきくけこい",
-  ぐ: "がぎぐげごい",
-  す: "さしすせそ",
-  つ: "たちつてとっ",
-  ぬ: "なにぬねのん",
-  ぶ: "ばびぶべぼん",
-  む: "まみむめもん",
-  る: "らりるれろっ",
-  い: "かくけさ",
-};
-
-/** Does the text after a span continue a word's okurigana `rest` (in full, or conjugated)? */
-function continuesOkurigana(rest: string, after: string) {
-  if (after.startsWith(rest)) return true;
-  const next = INFLECTED_NEXT[rest.slice(-1)];
-  if (!next) return false;
-  const stem = rest.slice(0, -1);
-  // 食べる → 食べ…: the stem is the evidence; 行く → 行き…: the next kana must inflect the ending.
-  return stem ? after.startsWith(stem) : !!after && next.includes(after[0]!);
-}
-
 export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
   constructor(db: D1Database, userId: string, clock: () => number = Date.now, defaultTz: string = FALLBACK_TZ) {
     super(db, userId, clock, defaultTz, JA_SCHEMA);
@@ -1968,8 +1944,6 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       return dryRun
         ? { ...duplicate, dry_run: true as const, problems: [] }
         : { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
-    // Teaching items, results and plan: validated now (throws), written in the same batch.
-    const teach = await this.planTeaching(input, sessionId, now, tz);
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
 
     // ---- validation (throws, nothing written) ----
@@ -2009,7 +1983,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       }
       return { i, r, rating, at, timeGiven: r.reviewed_at != null && r.reviewed_at !== "", kind, direction };
     });
-    this.spreadVoiceTimes(session, parsedReviews, now);
+    // Explicit times only (before spreading the others); spread up to an explicit end.
+    const end = this.lessonEnd(session, input.ended_at, parsedReviews, now, tz);
+    this.spreadVoiceTimes(session, parsedReviews, end.explicit ? end.at : now);
     addWords.forEach((w, i) => {
       if (!this.parseWord(w)) throw new UserError(`add_words[${i}]: needs kana and meaning`);
     });
@@ -2367,6 +2343,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const progress = await this.lessonProgress(sessionId, entries, final);
     if (progress) (summary as Record<string, unknown>).recalled = progress.recalled;
     // Nudges go in the same batch; a card rated above keeps its review instead.
+    // Teaching items, results and plan, written in the same batch; note_refs may name the notes
+    // this call creates.
+    const teach = await this.planTeaching(input, sessionId, now, tz, createdNotes);
     const nudged = await this.planNudges(
       w,
       input.nudges ?? [],
@@ -2405,7 +2384,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       return teach ? { ...dry, teaching: teach.report } : dry;
     }
     if (teach) w.post.push(...teach.stmts);
-    this.closeSession(w, session, summary, requestHash, now, input, appending);
+    this.closeSession(w, session, summary, requestHash, now, input, appending, end);
     await this.commit(w);
 
     const base = {

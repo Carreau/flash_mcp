@@ -138,3 +138,53 @@ export function fullDisplay(s: string): string {
 export function displayText(spans: readonly RubySpan[]): string {
   return spans.map((x) => (x.show && x.reading ? `${x.text}(${x.reading})` : x.text)).join("");
 }
+
+/**
+ * Kana a conjugated form can continue with right after the stem, per dictionary-form ending
+ * (verbs and i-adjectives): 行く → 行か/行き/行け/行こ/行い(て), 読む → 読ん(で), 高い → 高か(った)/高く/高さ.
+ */
+const INFLECTED_NEXT: Record<string, string> = {
+  う: "わいうえおっ",
+  く: "かきくけこい",
+  ぐ: "がぎぐげごい",
+  す: "さしすせそ",
+  つ: "たちつてとっ",
+  ぬ: "なにぬねのん",
+  ぶ: "ばびぶべぼん",
+  む: "まみむめもん",
+  る: "らりるれろっ",
+  い: "かくけさ",
+};
+
+/** Does the text after a span continue a word's okurigana `rest` (in full, or conjugated)? */
+export function continuesOkurigana(rest: string, after: string) {
+  if (after.startsWith(rest)) return true;
+  const next = INFLECTED_NEXT[rest.slice(-1)];
+  if (!next) return false;
+  const stem = rest.slice(0, -1);
+  // 食べる → 食べ…: the stem is the evidence; 行く → 行き…: the next kana must inflect the ending.
+  return stem ? after.startsWith(stem) : !!after && next.includes(after[0]!);
+}
+
+/**
+ * Links an earlier auto-link added wrongly (before 2 Dec): {私|わたし|私たち}は linked 私 to 私たち
+ * although the text after doesn't continue it. Dropped when the word is the base plus kana that
+ * isn't a conjugating ending (verbs / i-adjectives are left alone: irregular links like
+ * {来|き|来る}ます are written on purpose) and the text after doesn't continue it.
+ */
+export function dropWrongLinks(s: string): { text: string; dropped: string[] } {
+  const all = parseMarkup(s);
+  const dropped: string[] = [];
+  const kept = all.map((x, j): Segment => {
+    if (!("base" in x) || !x.word || !x.word.startsWith(x.base)) return x;
+    const rest = x.word.slice(x.base.length);
+    if (!rest || !isKana(rest) || INFLECTED_NEXT[rest.slice(-1)]) return x;
+    const next = all[j + 1];
+    const after = next && "text" in next ? next.text.trimStart() : "";
+    if (continuesOkurigana(rest, after)) return x;
+    dropped.push(spanMarkup(x));
+    return { base: x.base, reading: x.reading };
+  });
+  if (!dropped.length) return { text: s, dropped };
+  return { text: kept.map((x) => ("base" in x ? spanMarkup(x) : x.text)).join(""), dropped };
+}

@@ -644,6 +644,11 @@
      "type": "string",
      "maxLength": 4000
     },
+    "ended_at": {
+     "description": "When the lesson ended (ISO or local 'YYYY-MM-DD HH:mm'), if not now. Default: now, or for a voice lesson the latest reviewed_at you gave. Also sets the end of an append.",
+     "type": "string",
+     "maxLength": 40
+    },
     "items": {
      "description": "Teaching items: points that are not one word card (grammar pattern, particle rule, a phrase of the learner's (phrase_em) or yours (phrase_teacher), a listening skill, a word check). Created or edited by id: only the fields given change.",
      "maxItems": 200,
@@ -731,7 +736,7 @@
         ]
        },
        "note_ids": {
-        "description": "Linked notes (cards are not created or rescheduled)",
+        "description": "Linked notes, replacing the item's list (cards are not created or rescheduled)",
         "anyOf": [
          {
           "maxItems": 50,
@@ -744,6 +749,14 @@
           "type": "null"
          }
         ]
+       },
+       "add_note_ids": {
+        "description": "Notes added to the item's links (others kept)",
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        },
        "note_refs": {
         "description": "Link notes by content instead of note_ids, with the same fields as a review or nudge (e.g. the word's fields, or {front_contains}; deck narrows). Added to note_ids; unmatched or ambiguous ones are listed in problems",
@@ -2933,7 +2946,7 @@
         ]
        },
        "note_ids": {
-        "description": "Linked notes (cards are not created or rescheduled)",
+        "description": "Linked notes, replacing the item's list (cards are not created or rescheduled)",
         "anyOf": [
          {
           "maxItems": 50,
@@ -2946,6 +2959,14 @@
           "type": "null"
          }
         ]
+       },
+       "add_note_ids": {
+        "description": "Notes added to the item's links (others kept)",
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        },
        "note_refs": {
         "description": "Link notes by content instead of note_ids, with the same fields as a review or nudge (e.g. the word's fields, or {front_contains}; deck narrows). Added to note_ids; unmatched or ambiguous ones are listed in problems",

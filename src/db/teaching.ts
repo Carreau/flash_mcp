@@ -24,6 +24,8 @@ export interface TeachItemInput {
   priority?: number;
   next_action?: string | null;
   note_ids?: string[] | null;
+  /** Notes added to the item's links (note_ids replaces them). */
+  add_note_ids?: string[] | null;
   /** Notes named by content (like reviews / nudges); the store resolves them into ref_note_ids. */
   note_refs?: Record<string, unknown>[] | null;
   /** Set by the store: note ids resolved from note_refs, added to the item's note_ids. */
@@ -117,7 +119,7 @@ function line(v: string | null | undefined, field: string, max: number) {
 function withRefs(ids: string | null, refs: readonly string[] | undefined) {
   if (!refs?.length) return ids;
   const all = [...new Set([...jsonArr(ids), ...refs])];
-  if (all.length > 50) throw new UserError("An item links at most 50 notes (note_ids + note_refs)");
+  if (all.length > 50) throw new UserError("An item links at most 50 notes (note_ids + add_note_ids + note_refs)");
   return JSON.stringify(all);
 }
 
@@ -228,7 +230,10 @@ export class Teaching {
         priority: it.priority ?? cur?.priority ?? 0,
         next_action:
           it.next_action !== undefined ? line(it.next_action, `${at}.next_action`, 500) : (cur?.next_action ?? null),
-        note_ids: withRefs(json(it.note_ids, "note_ids", 50, 64, cur?.note_ids ?? null), it.ref_note_ids),
+        note_ids: withRefs(json(it.note_ids, "note_ids", 50, 64, cur?.note_ids ?? null), [
+          ...(list(it.add_note_ids, `${at}.add_note_ids`, 50, 64) ?? []),
+          ...(it.ref_note_ids ?? []),
+        ]),
         tags: json(it.tags, "tags", 20, 50, cur?.tags ?? null),
         created_at: cur?.created_at ?? now,
         updated_at: now,

@@ -97,7 +97,8 @@ describe("session_end", () => {
     const row = await env.DB.prepare(`SELECT ended_at, summary FROM study_sessions WHERE id = ?`)
       .bind(s.session_id)
       .first<{ ended_at: number; summary: string }>();
-    expect(row!.ended_at).toBe(time.now);
+    // A voice lesson ends at the latest reviewed_at the teacher gave (written up afterwards).
+    expect(row!.ended_at).toBe(Date.parse("2026-11-01T09:30:00.000Z"));
     expect(JSON.parse(row!.summary)).toMatchObject({ reviews_applied: 6, notes_created: 2, problems: 2 });
 
     // Ending twice is refused; the next session starts from this lesson's start, so the voice

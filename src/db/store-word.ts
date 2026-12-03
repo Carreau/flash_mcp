@@ -254,6 +254,8 @@ export interface SessionEndBody<WI, RI> extends TeachingInput {
   /** The teacher's notes for the next lessons (see LessonInput). */
   lesson_note?: string | null;
   next_steps?: string | null;
+  /** When the lesson ended, if not now (see LessonInput). */
+  ended_at?: string | null;
   reviews?: RI[];
   add_words?: (WI & { deck?: string })[];
   add_basic?: (BasicInput & { deck?: string })[];
@@ -1688,8 +1690,6 @@ export class WordStore<
       return dryRun
         ? { ...duplicate, dry_run: true as const, problems: [] }
         : { ...duplicate, reviews: [], problems: [], notes_created: [], add_words: [], add_basic: [] };
-    // Teaching items, results and plan: validated now (throws), written in the same batch.
-    const teach = await this.planTeaching(input, sessionId, now, tz);
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
     const rw = (r: RI) => r as unknown as Rec;
     const wordOf = (r: RI) => clean(rw(r)[wc] as string | null | undefined);
@@ -1732,7 +1732,9 @@ export class WordStore<
       }
       return { i, r, rating, at, timeGiven: r.reviewed_at != null && r.reviewed_at !== "", kind, direction };
     });
-    this.spreadVoiceTimes(session, parsedReviews, now);
+    // Explicit times only (before spreading the others); spread up to an explicit end.
+    const end = this.lessonEnd(session, input.ended_at, parsedReviews, now, tz);
+    this.spreadVoiceTimes(session, parsedReviews, end.explicit ? end.at : now);
     const words = addWords.map((x, i) => {
       const p = this.parseWord(x, tz);
       if (!p) throw new UserError(`add_words[${i}]: needs ${wc} (or entry) and meaning`);
@@ -2101,6 +2103,9 @@ export class WordStore<
     const progress = await this.lessonProgress(sessionId, entries, final);
     if (progress) (summary as Record<string, unknown>).recalled = progress.recalled;
     // Nudges go in the same batch; a card rated above keeps its review instead.
+    // Teaching items, results and plan, written in the same batch; note_refs may name the notes
+    // this call creates.
+    const teach = await this.planTeaching(input, sessionId, now, tz, createdNotes);
     const nudged = await this.planNudges(
       w,
       input.nudges ?? [],
@@ -2145,7 +2150,7 @@ export class WordStore<
       return teach ? { ...dry, teaching: teach.report } : dry;
     }
     if (teach) w.post.push(...teach.stmts);
-    this.closeSession(w, session, summary, requestHash, now, input, appending);
+    this.closeSession(w, session, summary, requestHash, now, input, appending, end);
     await this.commit(w);
 
     const base = {

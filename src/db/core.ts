@@ -338,8 +338,12 @@ export interface LessonInput {
   lesson_note?: string | null;
   /** What the next lesson should do. */
   next_steps?: string | null;
+  /** When the lesson ended, if not now (ISO or local). */
+  ended_at?: string | null;
 }
 const LESSON_MAX = 4000;
+/** session_start flags "Grade later" answers older than this. */
+const PENDING_OLD_DAYS = 3;
 function lessonText(v: string | null | undefined, field: string) {
   const s = clean(v);
   if (s && s.length > LESSON_MAX) throw new UserError(`${field} is too long (max ${LESSON_MAX} characters)`);
@@ -2909,6 +2913,14 @@ export class StoreCore<
       )
       .bind(this.userId, this.schema.language, since)
       .all<{ note_id: string; front: string; back: string; card_id: string; direction: string; retired_at: number }>();
+    // "Grade later" answers waiting for longer than PENDING_OLD_DAYS.
+    const old = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS n, MIN(answered_at) AS oldest FROM ${t.pendingAnswers}
+         WHERE user_id = ? AND graded_at IS NULL AND answered_at < ?`,
+      )
+      .bind(this.userId, now - PENDING_OLD_DAYS * DAY)
+      .first<{ n: number; oldest: number | null }>();
     return {
       sessionId,
       since,
@@ -2922,6 +2934,15 @@ export class StoreCore<
         ...(stale.total ? { stale_words: { days: STALE_DAYS, total: stale.total, words: stale.words } } : {}),
         // The teacher's own state: the plan for this lesson, the queue of items, the red thread.
         ...(teaching ? { teaching } : {}),
+        ...(old?.n
+          ? {
+              pending_grading_old: {
+                note: `"Grade later" answers waiting more than ${PENDING_OLD_DAYS} days: grade them first (get_pending_grading).`,
+                answers: old.n,
+                oldest_answered_at: iso(old.oldest),
+              },
+            }
+          : {}),
         ...(retired.length
           ? {
               retired_cards: {
@@ -2945,8 +2966,14 @@ export class StoreCore<
    * session_end's teaching fields: validated (throws), then the statements to add to the session's
    * batch and the report for the result; null when there are none.
    */
-  protected async planTeaching(input: TeachingInput, sessionId: string, now: number, tz: string) {
-    const refs = await this.resolveNoteRefs(input.items ?? []);
+  protected async planTeaching(
+    input: TeachingInput,
+    sessionId: string,
+    now: number,
+    tz: string,
+    created: readonly Record<string, unknown>[] = [],
+  ) {
+    const refs = await this.resolveNoteRefs(input.items ?? [], created);
     const res = await this.teaching.plan({ ...input, items: refs.items }, sessionId, now, (v) =>
       this.parseReviewTime(v, now, tz),
     );
@@ -2957,9 +2984,10 @@ export class StoreCore<
 
   /**
    * Items' note_refs (content references, as in reviews and nudges) → ref_note_ids, through the
-   * language's matchNudgeNotes. Unmatched or ambiguous references are reported, not linked.
+   * language's matchNudgeNotes; a reference nothing matches may name a note created in the same
+   * session_end (`created`, its face fields). Unmatched or ambiguous references are reported, not linked.
    */
-  private async resolveNoteRefs(items: readonly TeachItemInput[]) {
+  private async resolveNoteRefs(items: readonly TeachItemInput[], created: readonly Record<string, unknown>[] = []) {
     const refs = items.flatMap((it, i) => (it.note_refs ?? []).map((ref, k) => ({ i, k, ref })));
     if (refs.length > 500) throw new UserError("At most 500 note_refs per call");
     const problems: {
@@ -2975,7 +3003,8 @@ export class StoreCore<
     const ids = new Map<number, string[]>();
     refs.forEach((r, j) => {
       const m = matches[j]!;
-      if ("note_id" in m) ids.set(r.i, [...(ids.get(r.i) ?? []), m.note_id]);
+      const fresh = "note_id" in m || m.status !== "unmatched" ? null : matchCreated(r.ref, created);
+      if ("note_id" in m || fresh) ids.set(r.i, [...(ids.get(r.i) ?? []), "note_id" in m ? m.note_id : fresh!]);
       else
         problems.push({
           index: r.i,
@@ -3687,6 +3716,35 @@ export class StoreCore<
    * the session's start and its end (now, or the time it was already closed at), instead of all
    * being stamped now. Text sessions and explicit times are unchanged.
    */
+  /**
+   * The lesson's end: session_end's ended_at (between the start and now), else for a voice lesson
+   * the latest reviewed_at the teacher gave (voice lessons are written up after they end), else now.
+   * `explicit`: an append moves the stored end only when ended_at is given.
+   */
+  protected lessonEnd(
+    session: SessionRow,
+    endedAt: string | null | undefined,
+    given: readonly { at: number; timeGiven: boolean }[],
+    now: number,
+    tz: string,
+  ) {
+    if (endedAt) {
+      let at: number;
+      try {
+        at = this.parseReviewTime(endedAt, now, tz);
+      } catch (e) {
+        throw new UserError(`ended_at: ${(e as Error).message}`);
+      }
+      if (at < session.started_at)
+        throw new UserError(`ended_at: before the session started (${new Date(session.started_at).toISOString()})`);
+      return { at, explicit: true };
+    }
+    const times = given.filter((x) => x.timeGiven).map((x) => x.at);
+    if (session.kind === "voice" && times.length)
+      return { at: Math.min(now, Math.max(session.started_at, ...times)), explicit: false };
+    return { at: now, explicit: false };
+  }
+
   protected spreadVoiceTimes(session: SessionRow, items: { at: number; timeGiven: boolean }[], now: number) {
     if (session.kind !== "voice") return;
     const open = items.filter((x) => !x.timeGiven);
@@ -3714,6 +3772,7 @@ export class StoreCore<
     now: number,
     lesson: LessonInput = {},
     appending = false,
+    end: { at: number; explicit: boolean } = { at: now, explicit: false },
   ) {
     const t = this.t;
     const note = lessonText(lesson.lesson_note, "lesson_note");
@@ -3730,7 +3789,7 @@ export class StoreCore<
              AND COALESCE(end_request_hash, '') = ?10`,
         )
         .bind(
-          appending && session.ended_at != null ? session.ended_at : now,
+          appending && session.ended_at != null && !end.explicit ? session.ended_at : end.at,
           JSON.stringify(summary),
           requestHash,
           session.id,
@@ -4187,4 +4246,34 @@ export function dryRunSessionEnd(o: {
 export function nudgeOutcome(n: { nudges: Record<string, unknown>[]; problems: EntryProblem[] }) {
   const skipped = n.nudges.filter((x) => "skipped" in x).length;
   return { applied: n.nudges.length - skipped, problems: n.problems.length + skipped };
+}
+
+/** Compared without case, width or furigana markup ({今日|きょう} → 今日). */
+const refText = (v: unknown) =>
+  typeof v === "string"
+    ? v
+        .normalize("NFKC")
+        .replace(/\{([^|}]*)(\|[^}]*)?\}/g, "$1")
+        .trim()
+        .toLowerCase()
+    : null;
+const REF_CONTEXT = new Set(["deck", "direction", "action", "weight", "reason"]);
+
+/**
+ * A note_ref against the notes a session_end creates (face fields as in its notes_created): every
+ * face the ref gives must equal the note's (front_contains / back_contains: contained); exactly
+ * one note must match.
+ */
+function matchCreated(ref: Record<string, unknown>, created: readonly Record<string, unknown>[]) {
+  const keys = Object.keys(ref).filter((k) => !REF_CONTEXT.has(k) && refText(ref[k]));
+  if (!keys.length) return null;
+  const hits = created.filter((n) =>
+    keys.every((k) => {
+      const want = refText(ref[k])!;
+      const contains = /^(front|back)_contains$/.exec(k);
+      const have = refText(n[contains ? k.replace("_contains", "") : k]);
+      return have != null && (contains ? have.includes(want) : have === want);
+    }),
+  );
+  return hits.length === 1 ? (hits[0]!.note_id as string) : null;
 }
