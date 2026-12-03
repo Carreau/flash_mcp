@@ -242,7 +242,7 @@ The steps below describe the lower-level route (a store directly on `StoreCore`)
    `sessionLanguage: "de"`. If you share the table, also set `sessionLanguage: "ja"` in
    `JA_SCHEMA`; until then, Japanese sees every session.
 3. **`DE_SCHEMA: LanguageSchema`** with those table names, `faceColumns`, `summaryColumns`,
-   `summaryFaces` (what struggled_since / hardest_notes / held_back show for a note) and
+   `summaryFaces` (what struggled_since / hardest_notes / held_back show for a note), `topicDirections` and
    `uniqueReason` for the identity index.
 4. **`class GermanStore extends StoreCore<DeDirection, DeNoteInsert, DeNoteUpdate>`** with:
    - input parsing and validation, identity/match keys, the existing-note lookup and the

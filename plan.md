@@ -15,7 +15,7 @@ lesson in a few calls? Keep results compact and ranked (the agent's context is t
 top items with counts, ids to drill down, never full dumps by default.
 
 Connectors: one per language at `/mcp/<code>` (ja, de, en, pt, ar), and `/mcp` serving all of the
-user's languages with a `language` parameter (deployed 2 Dec, not yet tried by a teacher).
+supported language with a `language` parameter (deployed 2 Dec, not yet tried by a teacher).
 
 ## Open work
 
@@ -30,9 +30,6 @@ short instructions; session_start returns `language_rules` and `tool_notes_for`;
 tool text is read on demand with `tool_notes(language, tools)`. Size: ~21k tokens of schemas for
 all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 
-0. Done 3 Dec: `/mcp` serves every supported language for every user (one tools_hash for all);
-   `list_decks` without `language` lists each language with its decks, and create_deck in a
-   language without decks starts it.
 1. Run one Japanese lesson with only `/mcp` enabled and get the teacher's report (instructions,
    language_rules, tool_notes, passing `language` on every call).
 2. If it works: retire `/mcp/<code>` (breaking changes are fine), keeping one tools_hash.
@@ -41,37 +38,29 @@ all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 
 ### Teacher requests (3 Dec list, after lesson 47)
 
-Small ones: done 3 Dec (not yet deployed): session_end note_refs also match the notes the same
-call creates; `add_note_ids` on items; session_end `ended_at` (default for a voice lesson: the
-latest reviewed_at given); session_start `pending_grading_old` (Grade later answers waiting > 3
-days); old wrong furigana links repaired (scripts/relink-furigana.ts; one note fixed in D1, the
-私 → 私たち one). Left as is: {忘|わす|忘れました}れないで, linked to the word note 忘れました
-(probably on purpose; the teacher may relink it to a 忘れる note).
+Furigana: {忘|わす|忘れました}れないで was left linked to the word note 忘れました (probably on
+purpose; the teacher may relink it to a 忘れる note).
 
-Already done, tell the teacher: front_contains with no basic note lists `word_candidates` in
+Tell the teacher (already done): front_contains with no basic note lists `word_candidates` in
 problems; append keeps the lesson's ended_at; empty sessions don't set `since`; line breaks shown
-in fronts; いぬ/犬 graded as two directions.
+in fronts; いぬ/犬 graded as two directions; session_start `topics` (tag word notes `topic:<name>`).
 
 Bigger:
 
-- **Topic summary** (Em): one topic tag per word note (people, places, food, …); per topic in
-  session_start (or stats by tag): word count, share known by ear (kana>meaning stable ≥ 7 days),
-  share known in production (meaning>kana), the 3 weakest words. Listening and production stay
-  separate (fail share 18% vs 40%). Teaching items may carry the same tags.
+- Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2
+  lessons, used by `topics`) on search_notes too.
 - **Look-alike groups** (Em): tag notes with a group; a kanji card suspended because nothing
   similar existed comes back when a new note joins its group.
 - `exercises` (prompt ja + en, answer, result, hint step, by ear / screen), searchable so a prompt
   is never reused; replaces the daily log. See the exercises proposal below.
 - `teaching_export`: markdown views (queue + plan; solid items + well-known words; words by topic).
-- Word status: "new" until seen or reviewed in two different lesson sessions.
 - Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words
   (session_start has them; the UI uses /api, not MCP); ask_mode "grouped" and include_held_cards
   only if the UI uses them.
 
 Ours (not on the teacher's list):
 
-- `format: "md"`: done (src/format-md.ts) on session_start, teaching_items, get_pending_grading,
-  lesson_history, stale_words, search_notes. Waiting for the teacher's verdict; maybe the default.
+- `format: "md"`: waiting for the teacher's verdict; maybe the default.
 - Lean output for session_start, get_due, teaching_items, lesson_history (done for search_notes,
   rate, update_notes, get_pending_grading, session_end dry_run).
 - Write tools return counts, ids and problems: open for teaching_items upsert, nudge_cards, dry_run
@@ -119,7 +108,7 @@ contradicting ones reported, never graded).
 ## Adding a word language
 
 1. `migrations/00NN_<xx>.sql`: copy the `en_*` / `ar_*` tables with the language's columns.
-2. `src/lang/<xx>/` (parse, fold, answers), `src/db/schema.ts` (`XX_SCHEMA`), `src/db/store-<xx>.ts`
+2. `src/lang/<xx>/` (parse, fold, answers), `src/db/schema.ts` (`XX_SCHEMA`, with `topicDirections`), `src/db/store-<xx>.ts`
    (exported `WordLang` config + `WordStore` subclass): see docs/store-core.md "Adding a language".
 3. `src/mcp-<xx>.ts`: copy `src/mcp-pt.ts` (article languages) or `src/mcp-ar.ts` / `src/mcp-en.ts`
    (pos identity); set code / language / meaningLanguage, INSTRUCTIONS, direction and ask-mode

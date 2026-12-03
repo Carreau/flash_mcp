@@ -1,5 +1,5 @@
 import type { SchedState } from "../model/scheduler";
-import { JA_SCHEMA, type LanguageSchema } from "./schema";
+import { JA_SCHEMA, TOPIC_PREFIX, type LanguageSchema } from "./schema";
 
 // Collects every write of one operation and turns it into a handful of
 // set-based statements (`... FROM json_each(?)`), executed in one db.batch:
@@ -147,7 +147,10 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
   }
 
   addTags(noteId: string, tags: readonly string[] | undefined) {
-    for (const t of new Set((tags ?? []).map((x) => x.trim()).filter(Boolean))) this.tags.push([noteId, t]);
+    const all = [...new Set((tags ?? []).map((x) => x.trim()).filter(Boolean))];
+    // One topic per note: of several topic tags given, the last wins.
+    const topic = all.findLast((x) => x.startsWith(TOPIC_PREFIX));
+    for (const t of all) if (!t.startsWith(TOPIC_PREFIX) || t === topic) this.tags.push([noteId, t]);
   }
 
   get empty() {
@@ -334,6 +337,18 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
              WHERE ${t.cards}.id = json_extract(j.value, '$[0]') AND +${t.cards}.user_id = ?2`,
           )
           .bind(JSON.stringify(c), u),
+      );
+    }
+    // One topic per note: a new topic:<x> tag replaces the note's other topic tags.
+    for (const c of chunks(this.tags.filter(([, tag]) => tag.startsWith(TOPIC_PREFIX)))) {
+      s.push(
+        db
+          .prepare(
+            `DELETE FROM ${t.noteTags} WHERE substr(tag, 1, ${TOPIC_PREFIX.length}) = ?2 AND EXISTS (
+               SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$[0]') = ${t.noteTags}.note_id
+                 AND json_extract(j.value, '$[1]') <> ${t.noteTags}.tag)`,
+          )
+          .bind(JSON.stringify(c), TOPIC_PREFIX),
       );
     }
     for (const c of chunks(this.tags)) {

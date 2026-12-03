@@ -58,6 +58,9 @@ export interface NoteAdapter {
   uniqueReason?(msg: string): string | null;
 }
 
+/** Tags with this prefix name a word's topic (one per note: adding one replaces the others). */
+export const TOPIC_PREFIX = "topic:";
+
 /** Everything the core needs to run against one language's tables. */
 export interface LanguageSchema {
   /** Short code, e.g. "ja", "de". */
@@ -69,6 +72,11 @@ export interface LanguageSchema {
    * filtered and inserted with it).
    */
   sessionLanguage: string;
+  /**
+   * Word directions for the topic summary: `ear` understands the language (kana>meaning, de>meaning),
+   * `production` produces it (meaning>kana, meaning>de).
+   */
+  topicDirections: { ear: string; production: string };
   /** The review log has a `parts` JSON column (per-part results of an answer, e.g. a German noun's article). */
   reviewParts?: boolean;
 }
@@ -96,6 +104,7 @@ export const JA_SCHEMA: LanguageSchema = {
       msg.includes("notes_word_unique") ? "Another word with the same kanji and kana already exists" : null,
   },
   sessionLanguage: "ja",
+  topicDirections: { ear: "kana>meaning", production: "meaning>kana" },
 };
 
 const deFaces = (n: { type: string } & Record<string, unknown>) =>
@@ -136,6 +145,7 @@ export const DE_SCHEMA: LanguageSchema = {
         : null,
   },
   sessionLanguage: "de",
+  topicDirections: { ear: "de>meaning", production: "meaning>de" },
   reviewParts: true,
 };
 
@@ -177,6 +187,7 @@ export const EN_SCHEMA: LanguageSchema = {
         : null,
   },
   sessionLanguage: "en",
+  topicDirections: { ear: "en>meaning", production: "meaning>en" },
   reviewParts: true,
 };
 
@@ -217,6 +228,7 @@ export const PT_SCHEMA: LanguageSchema = {
         : null,
   },
   sessionLanguage: "pt",
+  topicDirections: { ear: "pt>meaning", production: "meaning>pt" },
   reviewParts: true,
 };
 
@@ -259,5 +271,6 @@ export const AR_SCHEMA: LanguageSchema = {
         : null,
   },
   sessionLanguage: "ar",
+  topicDirections: { ear: "ar>meaning", production: "meaning>ar" },
   reviewParts: true,
 };

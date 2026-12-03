@@ -11,7 +11,7 @@ import {
 } from "../model/scheduler";
 import { formatLocal, isValidTz, localDayBounds, parseTime } from "../model/time";
 import { BASIC_DIRECTIONS, type BasicDirection, DEFAULT_BASIC_DIRECTIONS } from "../model/directions";
-import type { LanguageSchema, LanguageTables } from "./schema";
+import { type LanguageSchema, type LanguageTables, TOPIC_PREFIX } from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
 import { Teaching, type TeachItemInput, type TeachPlanInput, type TeachingInput } from "./teaching";
 import type { ItemKind, ItemStatus } from "../model/teaching";
@@ -360,6 +360,10 @@ export type SeenResolution =
 
 /** Lesson sightings older than this many days make a word stale (stale_words, session_start). */
 const STALE_DAYS = 7;
+/** Topic summary: a direction counts as known once its card's stability reaches this many days. */
+const TOPIC_KNOWN_DAYS = 7;
+/** A word stays "new" until it was reviewed or seen in this many different lessons (teacher, 3 Dec). */
+const NEW_UNTIL_LESSONS = 2;
 
 export interface SessionRow {
   id: string;
@@ -2902,6 +2906,7 @@ export class StoreCore<
     // The last 3 lessons, plus any other closed in the last 24 h (up to 10); empty sessions are only counted.
     const recent = await this.recentLessons(10, (l, i) => i < 3 || Date.parse(l.ended_at!) >= now - 24 * HOUR);
     const stale = await this.staleRows({ days: STALE_DAYS, decks: opts.decks ?? undefined, limit: 5 }, now);
+    const topics = await this.topicSummary(opts.decks ?? undefined);
     const teaching = await this.teaching.brief();
     // Sentence cards retired since (extra.retire_after_good): the teacher writes replacements.
     const { results: retired } = await this.db
@@ -2932,6 +2937,8 @@ export class StoreCore<
         ...(recent.empty_sessions_skipped ? { empty_sessions_skipped: recent.empty_sessions_skipped } : {}),
         // The words not seen in a lesson for the longest (see staleWords), first 5.
         ...(stale.total ? { stale_words: { days: STALE_DAYS, total: stale.total, words: stale.words } } : {}),
+        // Per topic tag: words known by ear / in production, the weakest ones.
+        ...(topics.length ? { topics } : {}),
         // The teacher's own state: the plan for this lesson, the queue of items, the red thread.
         ...(teaching ? { teaching } : {}),
         ...(old?.n
@@ -3417,6 +3424,84 @@ export class StoreCore<
     });
     for (const [id, at] of latest) w.seen.push([id, sessionId, at]);
     return { seen, problems };
+  }
+
+  /**
+   * Topic summary (session_start `topics`): per topic tag (topic:food), the word notes in it, the
+   * share known by ear (of the words with an ear card, those stable for TOPIC_KNOWN_DAYS; new words
+   * count as not known; null when no word has that direction) and in production,
+   * and the 3 weakest started words (lowest stability over both directions). Listening and production
+   * stay separate: a learner may understand a topic well and still fail to produce it.
+   */
+  protected async topicSummary(decks?: string[]) {
+    const t = this.t;
+    const { ear, production } = this.schema.topicDirections;
+    const { results } = await this.db
+      .prepare(
+        `SELECT g.tag, n.id AS note_id, n.type, ${this.summarySql},
+           MAX(CASE WHEN c.direction = ?3 THEN c.state > 0 END) AS ear_has,
+           MAX(CASE WHEN c.direction = ?3 AND c.state > 0 THEN c.stability END) AS ear_days,
+           MAX(CASE WHEN c.direction = ?4 THEN c.state > 0 END) AS prod_has,
+           MAX(CASE WHEN c.direction = ?4 AND c.state > 0 THEN c.stability END) AS prod_days,
+           (SELECT COUNT(*) FROM (
+              SELECT session_id FROM note_seen WHERE user_id = ?1 AND language = ?6 AND note_id = n.id
+              UNION
+              SELECT r.session_id FROM ${t.reviewLog} r JOIN ${t.cards} rc ON rc.id = r.card_id
+              WHERE rc.note_id = n.id AND r.session_id IS NOT NULL AND r.source IN ('lesson', 'chat'))) AS lessons
+         FROM ${t.noteTags} g JOIN ${t.notes} n ON n.id = g.note_id JOIN ${t.decks} d ON d.id = n.deck_id
+         JOIN ${t.cards} c ON c.note_id = n.id AND c.suspended = 0
+         WHERE n.user_id = ?1 AND n.type = 'word' AND substr(g.tag, 1, ${TOPIC_PREFIX.length}) = ?2
+           AND (?5 IS NULL OR d.name IN (SELECT value FROM json_each(?5)))
+         GROUP BY g.tag, n.id ORDER BY g.tag`,
+      )
+      .bind(
+        this.userId,
+        TOPIC_PREFIX,
+        ear,
+        production,
+        decks?.length ? JSON.stringify(decks) : null,
+        this.schema.language,
+      )
+      .all<
+        Record<string, unknown> & {
+          tag: string;
+          /** 1 started, 0 new, null no active card in that direction. */
+          ear_has: number | null;
+          ear_days: number | null;
+          prod_has: number | null;
+          /** Lesson sessions the word was reviewed or seen in. */
+          lessons: number;
+          prod_days: number | null;
+        }
+      >();
+    const byTopic = new Map<string, typeof results>();
+    for (const r of results) byTopic.set(r.tag, [...(byTopic.get(r.tag) ?? []), r]);
+    const share = (rows: typeof results, card: "ear_has" | "prod_has", days: "ear_days" | "prod_days") => {
+      const has = rows.filter((r) => r[card] != null);
+      return has.length
+        ? Math.round((100 * has.filter((r) => (r[days] ?? 0) >= TOPIC_KNOWN_DAYS).length) / has.length)
+        : null;
+    };
+    const round = (d: number | null) => (d == null ? null : Math.round(d * 10) / 10);
+    return [...byTopic].map(([tag, rows]) => {
+      const weakest = rows
+        .map((r) => ({ r, min: Math.min(r.ear_days ?? Infinity, r.prod_days ?? Infinity) }))
+        .filter((x) => x.min < TOPIC_KNOWN_DAYS)
+        .sort((a, b) => a.min - b.min)
+        .slice(0, 3)
+        .map(({ r }) => {
+          const [faces, rest] = this.splitSummary(r);
+          return { note_id: rest.note_id, ...faces, ear_days: round(r.ear_days), production_days: round(r.prod_days) };
+        });
+      return {
+        topic: tag.slice(TOPIC_PREFIX.length),
+        words: rows.length,
+        new: rows.filter((r) => r.lessons < NEW_UNTIL_LESSONS).length,
+        known_by_ear_pct: share(rows, "ear_has", "ear_days"),
+        known_in_production_pct: share(rows, "prod_has", "prod_days"),
+        weakest,
+      };
+    });
   }
 
   /**

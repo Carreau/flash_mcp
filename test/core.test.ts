@@ -28,6 +28,7 @@ const XX: LanguageSchema = {
     summaryFaces: (n) => (n.type === "word" ? { word: n.word, meaning: n.meaning } : { front: n.front }),
   },
   sessionLanguage: "xx",
+  topicDirections: { ear: "xx>meaning", production: "meaning>xx" },
 };
 
 interface XxNote extends BaseNoteInsert {
