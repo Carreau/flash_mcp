@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "backup": "tsx scripts/backup.ts",
+    "predeploy": "npm run backup",
     "deploy": "wrangler deploy --var GIT_COMMIT:$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo -dirty) --var DEPLOYED_AT:$(date -u +%Y-%m-%dT%H:%M:%SZ)",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",

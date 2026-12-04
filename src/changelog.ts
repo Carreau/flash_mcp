@@ -17,6 +17,10 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-04T11:45Z",
+    text: "Nothing is dropped silently any more. A field a tool doesn't have is refused, with the one you probably meant. session_end append: true adds to the lesson note and next steps instead of replacing them. Editing a note no longer brings back cards you suspended or sentences that retired (set_directions or unsuspend does).",
+  },
+  {
     at: "2026-12-03T21:09Z",
     languages: ["ja"],
     text: "Kanji picked while typing: when the learner types a meaning>kana answer and converts it to kanji in the app, the kanji is graded on its own as meaning>kanji, once the word's kanji reading is stable for 21 days. Those cards stay suspended (never asked); switch meaning>kanji on with set_directions to ask them too.",

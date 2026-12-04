@@ -1,11 +1,12 @@
 import { type BrowseOptions, BROWSE_DUE, BROWSE_LINKS, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
 import { JA_SCHEMA, type LanguageTables } from "../db/schema";
-import { Store, UserError } from "../db/store";
+import { FIELD_MAX, Store, UserError } from "../db/store";
 import { CONNECTORS, type StoreOf, type WordLangCode } from "../connectors";
 import { isLangCode, LANGUAGE_CODES, type LangCode } from "../languages";
 import { acceptedAnswers, acceptedWithWarning, splitDirection, type Direction } from "../model/directions";
 import { checkAnswer, imeReading, kanjiMatches, partlyKana, splitKanaKanji } from "../model/grading";
 import { FALLBACK_TZ, formatLocal, isValidTz, parseTime } from "../model/time";
+import { signOutEverywhere } from "./session";
 
 // JSON API behind the browser UI. Every handler runs as the session's user
 // through a store, which scopes all queries by user_id.
@@ -32,11 +33,28 @@ const str = (v: string | null) => (v == null || v === "" ? undefined : v);
 const bool = (v: string | null) => (v == null || v === "" ? undefined : v === "true" || v === "1");
 
 async function body<T>(request: Request): Promise<T> {
+  let b: unknown;
   try {
-    return await request.json();
+    b = await request.json();
   } catch {
     throw new UserError("Body must be JSON");
   }
+  if (b == null || typeof b !== "object") throw new UserError("Body must be a JSON object");
+  checkSizes(b);
+  return b as T;
+}
+
+/** The length limit of the teacher tools, for every text in a request. */
+function checkSizes(v: unknown): void {
+  if (typeof v === "string" && v.length > FIELD_MAX) throw new UserError(`Text too long (max ${FIELD_MAX} characters)`);
+  if (v && typeof v === "object") Object.values(v).forEach(checkSizes);
+}
+
+/** A request's list of objects. */
+function entries<T extends object>(v: readonly T[] | undefined, name: string): readonly T[] {
+  if (!Array.isArray(v) || v.length > 500 || v.some((x) => x == null || typeof x !== "object"))
+    throw new UserError(`${name} must be a list of at most 500 objects`);
+  return v;
 }
 
 /** ime: what the learner typed before the Japanese keyboard made kanji of it (see imeReading). */
@@ -211,6 +229,8 @@ export async function handleApi(
         languages: LANGUAGE_CODES,
         version: { commit: env.GIT_COMMIT ?? null, deployed_at: env.DEPLOYED_AT ?? null },
       });
+    if (m === "POST" && url.pathname === "/api/signout-everywhere")
+      return json(await signOutEverywhere(env, user.userId));
     if (m === "GET" && url.pathname === "/api/languages") return json(await languageCounts(env, user.userId));
     const route = /^\/api\/([a-z]+)(\/.*)$/.exec(url.pathname);
     const lang = route?.[1];
@@ -222,6 +242,7 @@ export async function handleApi(
     return await handleWord(api, lang, makeWordStore(lang, env.DB, user.userId));
   } catch (e) {
     if (e instanceof UserError) return err(e.message, 400);
+    if (e instanceof URIError) return err("Bad URL", 400);
     throw e;
   }
 }
@@ -277,16 +298,14 @@ async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promi
   }
   if (m === "POST" && path === "/rate") {
     const b = await body<{ reviews: Parameters<Store["rate"]>[0] }>(request);
-    if (!Array.isArray(b.reviews)) throw new UserError("reviews must be a list");
-    return json(await store.rate(b.reviews.map((r) => ({ ...r, source: "ui" as const }))));
+    return json(await store.rate(entries(b.reviews, "reviews").map((r) => ({ ...r, source: "ui" as const }))));
   }
   if (m === "POST" && path === "/grade-later") {
     const b = await body<{ answers: { card_id: string; answer?: string; review_id?: string }[] }>(request);
-    if (!Array.isArray(b.answers)) throw new UserError("answers must be a list");
     // Time is the server's: the learner answers now. review_id: client UUID, retries are duplicates.
     return json(
       await store.gradeLater(
-        b.answers.map((a) => ({
+        entries(b.answers, "answers").map((a) => ({
           card_id: String(a.card_id),
           answer: a.answer == null ? null : String(a.answer),
           review_id: a.review_id,
@@ -409,7 +428,7 @@ async function handleWord(api: Api, lang: WordLangCode, store: WordStore): Promi
   }
   if (m === "POST" && path === "/check") {
     const b = await body<{ answers: { card_id: string; answer: string }[] }>(request);
-    return json(await store.checkAnswers(b.answers));
+    return json(await store.checkAnswers([...entries(b.answers, "answers")]));
   }
   return err("Not found", 404);
 }
@@ -458,7 +477,7 @@ async function handleJa(api: Api): Promise<Response> {
   }
   if (m === "POST" && path === "/check") {
     const b = await body<{ answers: AnswerToCheck[] }>(request);
-    return json(await checkAnswers(env, user.userId, b.answers));
+    return json(await checkAnswers(env, user.userId, [...entries(b.answers, "answers")]));
   }
   return err("Not found", 404);
 }

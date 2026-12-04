@@ -109,9 +109,20 @@ async function serveApp(request: Request, lang: string | null) {
   return html(body, 200, extra);
 }
 
-/** Only same-site paths, never "//host" or a scheme. */
-function safeNext(next: string | null) {
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/app";
+/** Where to go after signing in: only a page of this site, as a browser would read the URL. */
+function safeNext(next: string | null, origin: string) {
+  if (!next?.startsWith("/") || !URL.canParse(next, origin)) return "/app";
+  const u = new URL(next, origin);
+  // A path can itself start with "//" after normalising ("/.//host"): that would be another site again.
+  return u.origin === origin && !u.pathname.startsWith("//") ? u.pathname + u.search + u.hash : "/app";
+}
+
+/** A form another site submitted (it could sign someone in to an account that isn't theirs). */
+function fromOtherSite(request: Request, origin: string) {
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site) return site !== "same-origin" && site !== "none";
+  const from = request.headers.get("Origin");
+  return from != null && from !== origin;
 }
 
 function loginPage(next: string, error?: string, email = "") {
@@ -158,10 +169,11 @@ export async function handleWeb(request: Request, env: Env): Promise<Response | 
   if (path === "/") return redirect("/app");
 
   if (path === "/login") {
-    if (request.method === "GET") return html(loginPage(safeNext(url.searchParams.get("next"))));
+    if (request.method === "GET") return html(loginPage(safeNext(url.searchParams.get("next"), url.origin)));
     if (request.method === "POST") {
+      if (fromOtherSite(request, url.origin)) return html(loginPage("/app", "Please sign in from this page."), 403);
       const form = await request.formData();
-      const next = safeNext(formString(form, "next"));
+      const next = safeNext(formString(form, "next"), url.origin);
       const email = formString(form, "email").trim().toLowerCase();
       const login = await checkLogin(env, request, email, formString(form, "password"));
       if (!login.userId) return html(loginPage(next, login.error, email), 401);

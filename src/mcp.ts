@@ -7,6 +7,7 @@ import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
 import { type NudgeInput, compactSessionEnd } from "./db/core";
 import { leanDryRun, leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
 import { ITEM_KINDS, ITEM_RESULTS, ITEM_STATUSES } from "./model/teaching";
+import { refuseUnknownFields } from "./strict-args";
 import { FIELD_MAX, type Store, UserError } from "./db/store";
 
 // Length limits keep every value (and every set-based insert chunk) far below D1's limits.
@@ -740,6 +741,7 @@ const noteEdit = {
 export function buildServer(store: Store): McpServer {
   const server = new McpServer({ name: "flash-mcp", version: SERVER_VERSION }, { instructions: INSTRUCTIONS });
   registerTools(server, store);
+  refuseUnknownFields(server);
   return server;
 }
 

@@ -15,6 +15,7 @@ import {
   type SeenResolution,
   StoreCore,
   UserError,
+  mapEntries,
   clean,
   dedupe,
   groupBy,
@@ -782,7 +783,8 @@ export class WordStore<
           const requested = this.wordDirections(
             it.input.directions ?? it.deck.default_directions ?? this.lang.defaultWordDirections,
           );
-          const enabled = [...new Set([...parseJson<D[]>(target.enabled_directions, []), ...requested])];
+          const already = parseJson<D[]>(target.enabled_directions, []);
+          const enabled = [...new Set([...already, ...requested])];
           target.enabled_directions = JSON.stringify(enabled);
           const u: Rec = { id: target.id, enabled_directions: target.enabled_directions };
           if (!target.notes && this.lang.cleanText(it.input.notes))
@@ -793,7 +795,7 @@ export class WordStore<
           w.patchNote(u as unknown as NU);
           w.addTags(target.id, it.input.tags);
           const existing = cards.get(target.id) ?? [];
-          const plan = this.planReconcile(w, target, enabled, existing);
+          const plan = this.planReconcile(w, target, enabled, existing, already);
           for (const d of plan.create)
             existing.push({
               ...emptyState(this.clock()),
@@ -1708,7 +1710,7 @@ export class WordStore<
     const allDirs = [...L.wordDirections, ...L.basicDirections] as readonly string[];
 
     // ---- validation ----
-    const parsedReviews = reviews.map((r, i) => {
+    const parsedReviews = mapEntries("reviews", reviews, (r, i) => {
       const rating = RATINGS[r.rating];
       if (!rating) throw new UserError(`reviews[${i}]: unknown rating "${r.rating}" (again|hard|good|easy)`);
       let at: number;
@@ -1747,12 +1749,12 @@ export class WordStore<
     // Explicit times only (before spreading the others); spread up to an explicit end.
     const end = this.lessonEnd(session, input.ended_at, parsedReviews, now, tz);
     this.spreadVoiceTimes(session, parsedReviews, end.explicit ? end.at : now);
-    const words = addWords.map((x, i) => {
+    const words = mapEntries("add_words", addWords, (x, i) => {
       const p = this.parseWord(x, tz);
       if (!p) throw new UserError(`add_words[${i}]: needs ${wc} (or entry) and meaning`);
       return { ...p, deckName: clean(x.deck) };
     });
-    const basics = addBasic.map((b, i) => {
+    const basics = mapEntries("add_basic", addBasic, (b, i) => {
       const p = this.parseBasic(withAccept(b), tz);
       if (!p) throw new UserError(`add_basic[${i}]: needs front and back`);
       return { ...p, deckName: clean(b.deck) };

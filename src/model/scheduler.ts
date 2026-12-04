@@ -65,27 +65,69 @@ export function applyReview(s: SchedState, rating: number, at: number): SchedSta
   return fromCard(scheduler.next(toCard(s), new Date(at), rating).card);
 }
 
+const DAY = 86_400_000;
+
 /**
- * Rebuild a card's state from its full history. Used when a review arrives
- * with a timestamp earlier than the card's last review (e.g. ratings from a
- * lesson entered the next day, after a self-review already happened).
+ * A schedule change that is not a review (teacher nudge or sibling push), replayed in time order:
+ * - later: `weight` (0..1) of what a good review would give; a new card becomes a review card;
+ * - sooner: due at `at` at the latest; due: due at `due`; reset: back to new, earlier reviews don't count.
+ */
+export type NudgeEvent =
+  | { type: "later"; at: number; weight: number }
+  | { type: "sooner"; at: number }
+  | { type: "due"; at: number; due: number }
+  | { type: "reset"; at: number };
+
+export function applyNudge(s: SchedState, e: NudgeEvent): SchedState {
+  switch (e.type) {
+    case "later": {
+      // A good on a new card only starts the 10-minute learning steps, so easy is the reference there.
+      const isNew = s.state === STATE_NEW;
+      const next = applyReview(s, isNew ? Rating.Easy : Rating.Good, e.at);
+      // Never earlier than the current due date; reps and lapses don't change.
+      const due = Math.max(s.due, Math.round(e.at + e.weight * (next.due - e.at)));
+      return {
+        ...(isNew ? next : s),
+        stability: isNew ? e.weight * next.stability : s.stability + e.weight * (next.stability - s.stability),
+        due,
+        last_review: e.at,
+        elapsed_days: 0,
+        scheduled_days: Math.round((due - e.at) / DAY),
+        reps: s.reps,
+        lapses: s.lapses,
+      };
+    }
+    case "sooner":
+      // No lapse: the next real review decides.
+      return { ...s, due: Math.min(s.due, e.at) };
+    case "due":
+      return { ...s, due: e.due };
+    case "reset":
+      return { ...emptyState(e.at), last_review: e.at };
+  }
+}
+
+/**
+ * Rebuild a card's state from its reviews and nudges, in time order. Used when a review arrives
+ * with a timestamp earlier than the card's last review (e.g. ratings from a lesson entered the
+ * next day, after a self-review already happened) or is regraded. `initial`: an imported schedule,
+ * which already accounts for everything up to its last_review.
  */
 export function replay(
   createdAt: number,
   reviews: ReadonlyArray<{ rating: number; reviewed_at: number }>,
   initial?: SchedState | null,
+  nudges: readonly NudgeEvent[] = [],
 ): SchedState {
-  const sorted = [...reviews].sort((a, b) => a.reviewed_at - b.reviewed_at);
-  if (initial) {
-    // Imported schedule: it already accounts for everything up to its last_review.
-    const from = initial.last_review ?? -Infinity;
-    let s = initial;
-    for (const r of sorted) if (r.reviewed_at >= from) s = applyReview(s, r.rating, r.reviewed_at);
-    return s;
-  }
-  const start = Math.min(createdAt, sorted[0]?.reviewed_at ?? createdAt);
-  let s = emptyState(start);
-  for (const r of sorted) s = applyReview(s, r.rating, r.reviewed_at);
+  const from = initial?.last_review ?? -Infinity;
+  const events = [
+    ...reviews
+      .filter((r) => r.reviewed_at > from)
+      .map((r) => ({ at: r.reviewed_at, apply: (s: SchedState) => applyReview(s, r.rating, r.reviewed_at) })),
+    ...nudges.filter((e) => e.at >= from).map((e) => ({ at: e.at, apply: (s: SchedState) => applyNudge(s, e) })),
+  ].sort((a, b) => a.at - b.at);
+  let s = initial ?? emptyState(Math.min(createdAt, events[0]?.at ?? createdAt));
+  for (const e of events) s = e.apply(s);
   return s;
 }
 

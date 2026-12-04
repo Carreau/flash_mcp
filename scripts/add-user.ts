@@ -53,7 +53,9 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const sql =
   `INSERT INTO users (id, email, name, password_hash, created_at) VALUES ` +
   `(${q(crypto.randomUUID())}, ${q(email.trim().toLowerCase())}, ${name ? q(name) : "NULL"}, ${q(await hashPassword(pw, Number(process.env.PBKDF2_ITERATIONS) || undefined))}, ${Date.now()}) ` +
-  `ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash, name = COALESCE(excluded.name, users.name);`;
+  `ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash, name = COALESCE(excluded.name, users.name); ` +
+  // A new password signs every browser out (teachers: "Sign out everywhere" in the app's Settings).
+  `DELETE FROM web_sessions WHERE user_id = (SELECT id FROM users WHERE email = ${q(email.trim().toLowerCase())});`;
 
 console.log("\nRun this where wrangler is logged in (add --local instead of --remote for `wrangler dev`):\n");
 console.log(`npx wrangler d1 execute flash-mcp --remote --command "${sql.replace(/(["$`\\])/g, "\\$1")}"`);

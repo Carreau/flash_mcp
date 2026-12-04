@@ -52,6 +52,56 @@ describe("web ui", () => {
     expect(cookie).toMatch(/^__Host-flash_session=/);
   });
 
+  it("after signing in, next stays on this site however it is written", async () => {
+    for (const [next, to] of [
+      ["/\t/evil.example", "/app"],
+      ["/\\evil.example", "/app"],
+      ["/.//evil.example", "/app"],
+      ["/app?lang=de", "/app?lang=de"],
+    ]) {
+      const res = await call("/login", {
+        method: "POST",
+        body: new URLSearchParams({ email: "web@example.com", password: "correct horse", next: next! }),
+      });
+      expect(res.headers.get("Location"), next).toBe(to);
+    }
+  });
+
+  it("another site can't submit the login form", async () => {
+    for (const headers of [
+      ["Origin", "https://evil.example"],
+      ["Sec-Fetch-Site", "cross-site"],
+    ] as const) {
+      const res = await call("/login", {
+        method: "POST",
+        headers: [[...headers]],
+        body: new URLSearchParams({ email: "web@example.com", password: "correct horse" }),
+      });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("Set-Cookie")).toBeNull();
+    }
+  });
+
+  it("failed logins store little and are cleaned up", async () => {
+    const fail = (email: string) =>
+      call("/login", { method: "POST", body: new URLSearchParams({ email, password: "nope" }) });
+    const rows = async () =>
+      (await env.DB.prepare(`SELECT key FROM login_failures`).all<{ key: string }>()).results.map((r) => r.key);
+    await fail(`${"x".repeat(500)}@example.com`);
+    expect((await rows()).some((k) => k.length > 320)).toBe(false);
+    await env.DB.prepare(`INSERT INTO login_failures (key, count, window_start) VALUES ('old', 3, 1)`).run();
+    await fail("someone@example.com");
+    expect(await rows()).not.toContain("old");
+  });
+
+  it("malformed requests are refused, not crashes", async () => {
+    const post = (path: string, b: unknown) => api(path, { method: "POST", body: JSON.stringify(b) });
+    expect((await post("/ja/check", { answers: [null] })).status).toBe(400);
+    expect((await post("/de/check", {})).status).toBe(400);
+    expect((await post("/ja/rate", { reviews: [{ card_id: "x", answer: "x".repeat(2001) }] })).status).toBe(400);
+    expect((await api("/ja/notes/%E0%A4%A")).status).toBe(400);
+  });
+
   it("serves the app with security headers", async () => {
     const app = await call("/app", { headers: { Cookie: cookie } });
     expect(app.status).toBe(200);
@@ -446,6 +496,25 @@ describe("web ui", () => {
       parts: { word: true, past: true, participle: false },
     });
     expect(checked[1]).toMatchObject({ face: "meaning", correct: true });
+  });
+
+  it("sign out everywhere ends every browser session", async () => {
+    const login = await call("/login", {
+      method: "POST",
+      body: new URLSearchParams({ email: "web@example.com", password: "correct horse" }),
+    });
+    const other = login.headers.get("Set-Cookie")!.split(";")[0]!;
+    expect((await api("/me", { headers: { Cookie: other } })).status).toBe(200);
+    expect((await api("/signout-everywhere", { method: "POST", headers: { Cookie: other }, body: "{}" })).status).toBe(
+      200,
+    );
+    expect((await api("/me")).status).toBe(401);
+    expect((await api("/me", { headers: { Cookie: other } })).status).toBe(401);
+    const again = await call("/login", {
+      method: "POST",
+      body: new URLSearchParams({ email: "web@example.com", password: "correct horse" }),
+    });
+    cookie = again.headers.get("Set-Cookie")!.split(";")[0]!;
   });
 
   it("logout ends the session", async () => {

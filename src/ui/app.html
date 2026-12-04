@@ -614,7 +614,7 @@ function toLogin() {
 
 /** The language being studied: every /api/ call goes to /api/<lang>/ except the language-neutral ones. */
 let LANG = "ja";
-const NEUTRAL_API = /^\/api\/(me|languages)\b/;
+const NEUTRAL_API = /^\/api\/(me|languages|signout-everywhere)\b/;
 /** JSON API call. quiet: no toast on failure (background requests report their own way). */
 async function api(path, method = "GET", body, { quiet = false } = {}) {
   if (path.startsWith("/api/") && !NEUTRAL_API.test(path)) path = "/api/" + LANG + path.slice(4);
@@ -821,6 +821,12 @@ async function logout() {
     await fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual",
       headers: { "X-Requested-With": "flash", "Content-Type": "application/json" }, body: "{}" });
   } catch {}
+  location.href = "/login";
+}
+
+async function signOutEverywhere() {
+  if (!confirm("Sign out of every browser and disconnect every teacher? Each will have to sign in again.")) return;
+  await api("/api/signout-everywhere", "POST");
   location.href = "/login";
 }
 
@@ -1897,6 +1903,9 @@ async function viewSettings(tok) {
     group("Account",
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Signed in", h("small", null, me?.email || "")),
         h("button", { type: "button", onclick: logout }, "Log out")),
+      h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Other devices and teachers",
+        h("small", null, "After a lost phone or a changed password")),
+        h("button", { type: "button", onclick: signOutEverywhere }, "Sign out everywhere")),
       // For debugging: which build is live.
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Version",
         h("small", { class: "mono" }, me?.version?.commit

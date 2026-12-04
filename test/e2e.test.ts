@@ -263,6 +263,14 @@ describe("oauth + mcp end to end", () => {
       arguments: { deck: "Japanese", words: [{ kana: "ながい", meaning: "x".repeat(2001) }] },
     });
     expect(tooLong.error ?? tooLong.result.isError).toBeTruthy();
+    // A misspelled field is refused (it used to be dropped), with the one that was meant.
+    const typo = await mcp("tools/call", {
+      name: "session_end",
+      arguments: { session_id: "x", lesson_notes: "Lost?", reviews: [{ card_id: "y", rating: "good", answr: "z" }] },
+    });
+    const said = JSON.stringify(typo);
+    expect(said).toContain("lesson_notes: did you mean lesson_note?");
+    expect(said).toContain("reviews[0].answr: did you mean answer?");
     const del = await tool("delete_note", { note_ids: [end.data.notes_created[0].note_id], confirm: true });
     expect(del.data.deleted[0]).toMatchObject({ kanji: "猫", reviews: 1 });
   });
@@ -530,5 +538,20 @@ describe("oauth + mcp end to end", () => {
     expect(start.tools_hash).toMatch(/^[0-9a-f]{12}$/);
     const decks = JSON.parse((await all("list_decks", { language: "ja" })).text);
     expect(decks.map((d: { name: string }) => d.name)).toContain("All");
+  });
+
+  it("sign out everywhere disconnects the teachers too", async () => {
+    const login = await call("/login", {
+      method: "POST",
+      body: new URLSearchParams({ email: "me@example.com", password: "correct horse" }),
+      redirect: "manual",
+    });
+    const out = await call("/api/signout-everywhere", {
+      method: "POST",
+      headers: { Cookie: cookiesFrom(login), "X-Requested-With": "flash" },
+    });
+    expect((await out.json<{ teachers_disconnected: number }>()).teachers_disconnected).toBeGreaterThan(0);
+    const res = await call("/mcp", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: "{}" });
+    expect(res.status).toBe(401);
   });
 });

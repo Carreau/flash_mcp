@@ -116,6 +116,9 @@ describe("all-language connector, new learner", () => {
     expect((await one._registeredTools.session_start!.handler({}, {})).content[0]!.text).toContain(
       "all_languages_connector",
     );
+    expect(await call("session_end", { language: "pt", session_id: "x", next_step: "Lost?" })).toContain(
+      "next_step: did you mean next_steps?",
+    );
     // export returns plain markdown, not JSON.
     expect(await call("teaching_items", { language: "pt", export: "vocabulary" })).toMatch(/^# Vocabulary \(pt, /);
   });

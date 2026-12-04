@@ -492,7 +492,7 @@ describe("review fixes", () => {
           return (sql: string) =>
             target.prepare(
               sql.startsWith("SELECT * FROM study_sessions WHERE id")
-                ? "SELECT id, user_id, kind, decks, since, started_at, NULL AS ended_at, summary FROM study_sessions WHERE id = ? AND user_id = ? AND language = ?"
+                ? "SELECT id, user_id, kind, decks, since, started_at, NULL AS ended_at, summary, lesson_note, next_steps FROM study_sessions WHERE id = ? AND user_id = ? AND language = ?"
                 : sql,
             );
         }

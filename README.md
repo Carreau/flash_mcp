@@ -74,8 +74,8 @@ descendants of it.
 
 There is one connector per language, each with its own URL under `MCP_RESOURCE` (`…/mcp`):
 Japanese is `…/mcp/ja`, German is `…/mcp/de`, English (for French speakers: meanings in French) is
-`…/mcp/en`, Brazilian Portuguese (for French speakers too) is `…/mcp/pt`, Modern Standard Arabic (for English speakers) is `…/mcp/ar`. Each has its own decks, tools and instructions. Bare `/mcp` is not a connector URL
-(it returns 404). Add one connector per language you study; they share the same login.
+`…/mcp/en`, Brazilian Portuguese (for French speakers too) is `…/mcp/pt`, Modern Standard Arabic (for English speakers) is `…/mcp/ar`. Each has its own decks, tools and instructions. Bare `…/mcp` serves all languages in one connector
+(each tool takes a `language`). They share the same login.
 
 1. Go to **Settings → Connectors → Add custom connector**.
 2. Name it `Flashcards (Japanese)` and set the URL to
@@ -105,7 +105,17 @@ command with `--local` instead of `--remote`.
 ## Adding another person
 
 `npm run add-user -- friend@example.com`, then run the printed command. Running it again for an
-existing email resets that person's password.
+existing email resets that person's password and signs out their browsers. To also disconnect their
+teachers (or a lost device), use **Settings → Sign out everywhere** in the app.
+
+## Backups
+
+`npm run backup` exports the whole database to `backups/` (gitignored, last 30 kept); `npm run deploy` does it
+first. It holds every learner's data, so keep it private.
+
+- Undo a recent mistake for everyone: `npx wrangler d1 time-travel restore flash-mcp --timestamp=<before it>`.
+- Get one person's deleted cards back: load a backup into a separate database and copy the rows over:
+  `sqlite3 /tmp/old.db < backups/<file>.sql`.
 
 ## Importing Kuliko flashcards
 

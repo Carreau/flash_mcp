@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { CONNECTORS } from "./connectors";
 import { LANGUAGE_CODES, LANGUAGE_META, type LangCode } from "./languages";
+import { unknownFieldsError } from "./strict-args";
 import { SERVER_DATE, hashToolDefs, listToolDefs, type ToolDef } from "./mcp";
 
 type Json = Record<string, unknown>;
@@ -275,6 +276,8 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
             `${def.name}: give language, one of ${Object.keys(servers).join(", ")}` +
               (typeof language === "string" && servers[language] ? ` (${def.name} doesn't exist for ${language})` : ""),
           );
+        const unknown = tool.inputSchema && unknownFieldsError(tool.inputSchema, rest);
+        if (unknown) return errorResult(unknown);
         const parsed = tool.inputSchema ? tool.inputSchema.safeParse(rest) : { success: true as const, data: rest };
         if (!parsed.success)
           return errorResult(`Invalid arguments for ${String(language)}: ${z.prettifyError(parsed.error)}`);

@@ -31,6 +31,7 @@ import {
   tzSchema,
   wrap,
 } from "./mcp";
+import { refuseUnknownFields } from "./strict-args";
 
 // Shared tool surface of the word-language connectors (/mcp/de, /mcp/en, /mcp/pt, /mcp/ar): the same
 // 24 tools in the same order; each language's src/mcp-xx.ts only gives a WordConnectorConfig (texts,
@@ -688,6 +689,7 @@ export async function makeWordConnector<S extends object>(cfg: WordConnectorConf
     build: (store: S): McpServer => {
       const server = new McpServer({ name, version: ids.serverVersion }, { instructions: cfg.instructions });
       registerWordTools(server, store as unknown as AnyWordStore, cfg, ids);
+      refuseUnknownFields(server);
       return server;
     },
   };

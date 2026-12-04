@@ -16,6 +16,7 @@ wrangler.jsonc
 worker-configuration.d.ts
 
 # Personal data and notes
+backups/
 import/
 handoff.md
 

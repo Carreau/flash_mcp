@@ -110,7 +110,7 @@ Both live in the core, so every language behaves the same.
   returns `new_today` once at the top level (also in compact mode).
 
 **Easy pushes siblings** (`planSiblingPushes`, called at the end of `planRatings`, so rate,
-session_end and UI reviews all get it; `planUndoPushes` for regrades):
+session_end and UI reviews all get it; `regradeReviews` undoes them):
 
 - For each card whose latest scheduling review in the batch is a verified Easy (not early, not
   `verified: false`), the note's other cards are pushed at the Easy review's time with weight 0.5:
@@ -123,16 +123,18 @@ session_end and UI reviews all get it; `planUndoPushes` for regrades):
   the last 24 h. Cards created in the same session_end batch count as siblings. An explicit nudge
   in the same session_end on a pushed card is skipped.
 - Each push is a `card_nudges` row: action `later`, weight 0.5, reason
-  `sibling rated easy (<direction>)`, `review_id` = the Easy review, `undo` = `{before,
-initial_state, after}` (migration `0016_sibling_push.sql`). Like any nudge the new state becomes
-  the card's `initial_state`, so later replays of that card start from it (deterministic). The
-  Easy card's own replays don't re-run pushes; pushes are events tied to that review row.
+  `sibling rated easy (<direction>)`, `review_id` = the Easy review, and its `event` (see below).
 - Regrades follow: a review regraded TO easy pushes (as of its own time, same rules); one
-  regraded AWAY from easy restores `before` / `initial_state` on each pushed card whose schedule
-  is still exactly the pushed one (else the card keeps its schedule), logged as an `undo` nudge.
+  regraded AWAY from easy drops its pushes' events and replays those cards, logged as an `undo` nudge.
 - Reported as `siblings_pushed` (rate: on the Easy entry; session_end: in summary; regrade:
   `siblings_pushed` / `siblings_restored`). Patterns count them as `sibling_later` /
   `sibling_undo`.
+
+**Replay** (`replay` in src/model/scheduler.ts): a late or regraded review rebuilds the card from its
+reviews and its nudges together, in time order. A nudge that changes the schedule stores what it did in
+`card_nudges.event` (later, sooner, due, reset; migration `0024_nudge_events.sql`). `cards.initial_state` is
+an imported schedule (bulk import, set_schedule), which replaces everything before it; nudges made before
+0024 are part of it too.
 
 ## D1 round trips and rows read (2026-11-29)
 

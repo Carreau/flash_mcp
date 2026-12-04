@@ -56,3 +56,18 @@ export async function destroySession(env: Env, request: Request): Promise<string
       .run();
   return `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
+
+/** Sign the user out of every browser and disconnect every teacher (they can all sign in again). */
+export async function signOutEverywhere(env: Env, userId: string) {
+  await env.DB.prepare(`DELETE FROM web_sessions WHERE user_id = ?`).bind(userId).run();
+  const oauth = env.OAUTH_PROVIDER;
+  const grants: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await oauth.listUserGrants(userId, { cursor });
+    grants.push(...page.items.map((g) => g.id));
+    cursor = page.cursor;
+  } while (cursor);
+  for (const id of grants) await oauth.revokeGrant(id, userId);
+  return { teachers_disconnected: grants.length };
+}

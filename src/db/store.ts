@@ -57,6 +57,7 @@ import {
   type SessionStartOptions,
   StoreCore,
   UserError,
+  mapEntries,
   clean,
   dedupe,
   groupBy,
@@ -866,6 +867,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           );
           const enabled =
             merge.enabled.get(target.id) ?? new Set(parseJson<Direction[]>(target.enabled_directions, []));
+          const already = [...enabled];
           requested.forEach((d) => enabled.add(d));
           merge.enabled.set(target.id, enabled);
           const list = [...enabled];
@@ -875,7 +877,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
           w.patchNote(u);
           w.addTags(target.id, it.input.tags);
           const cards = merge.cards.get(target.id) ?? [];
-          const plan = this.planReconcile(w, target, list, cards);
+          const plan = this.planReconcile(w, target, list, cards, already);
           // Later items merging into the same note see these cards as existing.
           for (const d of plan.create)
             cards.push({
@@ -1275,7 +1277,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         w.addTags(n.id, u.tags);
       }
       for (const t of u.remove_tags ?? []) if (t.trim()) w.untag.push([n.id, t.trim()]);
-      this.planReconcile(w, n, parseJson<Direction[]>(n.enabled_directions, []), cards.get(n.id) ?? []);
+      // Only a face added by this edit brings suspended cards back.
+      const enabled = parseJson<Direction[]>(n.enabled_directions, []);
+      this.planReconcile(w, n, enabled, cards.get(n.id) ?? [], activeDirections(orig, enabled));
     }
     await this.commit(w);
     const out = await this.presentNotes(ids);
@@ -1951,7 +1955,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const defaultSource: ReviewSource = input.source ?? (session.kind === "voice" ? "lesson" : "chat");
 
     // ---- validation (throws, nothing written) ----
-    const parsedReviews = reviews.map((r, i) => {
+    const parsedReviews = mapEntries("reviews", reviews, (r, i) => {
       const rating = RATINGS[r.rating];
       if (!rating) throw new UserError(`reviews[${i}]: unknown rating "${r.rating}" (again|hard|good|easy)`);
       let at: number;
@@ -1990,10 +1994,10 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     // Explicit times only (before spreading the others); spread up to an explicit end.
     const end = this.lessonEnd(session, input.ended_at, parsedReviews, now, tz);
     this.spreadVoiceTimes(session, parsedReviews, end.explicit ? end.at : now);
-    addWords.forEach((w, i) => {
+    mapEntries("add_words", addWords, (w, i) => {
       if (!this.parseWord(w)) throw new UserError(`add_words[${i}]: needs kana and meaning`);
     });
-    addBasic.forEach((b, i) => {
+    mapEntries("add_basic", addBasic, (b, i) => {
       if (!this.parseBasic(b)) throw new UserError(`add_basic[${i}]: needs front and back`);
     });
     // Furigana: bare {漢字} spans get the reading of the single word note written that way.
