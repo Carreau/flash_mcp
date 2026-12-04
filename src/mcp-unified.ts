@@ -10,6 +10,7 @@ import { z } from "zod";
 import { CONNECTORS } from "./connectors";
 import { LANGUAGE_CODES, LANGUAGE_META, type LangCode } from "./languages";
 import { unknownFieldsError } from "./strict-args";
+import { expandSessionEnd, sessionEndTool, wordIndexes } from "./session-end";
 import { serverVersion, shortHash, hashToolDefs, listToolDefs, type ToolDef } from "./mcp";
 
 type Json = Record<string, unknown>;
@@ -123,6 +124,9 @@ function mergeDescription(langs: readonly LangCode[], texts: readonly (string | 
   return { description: best, notes };
 }
 
+/** Tools whose work others do (update_notes, session_start, schedules given when adding words). */
+const DROPPED = new Set(["update_note", "set_schedule", "stats", "stale_words"]);
+
 /** The merged tool list of these languages (JSON schemas with `language`), cached per language set. */
 const mergedCache = new Map<
   string,
@@ -133,7 +137,7 @@ function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string
   const hit = mergedCache.get(key);
   if (hit) return hit;
   const perLang = langs.map((l) => new Map(listToolDefs(servers[l]!).map((t) => [t.name, t])));
-  const names = [...new Set(perLang.flatMap((m) => [...m.keys()]))];
+  const names = [...new Set(perLang.flatMap((m) => [...m.keys()]))].filter((n) => !DROPPED.has(n));
   const language = {
     type: "string",
     enum: [...langs],
@@ -152,6 +156,15 @@ function mergedTools(langs: readonly LangCode[], servers: Readonly<Record<string
       ls,
       has.map(([, t]) => t!.description),
     );
+    if (name === "session_end") {
+      const properties = { language: { ...language, enum: ls }, ...(sessionEndTool.inputSchema.properties as Json) };
+      return {
+        name,
+        description: sessionEndTool.description,
+        inputSchema: { ...sessionEndTool.inputSchema, properties, required: ["language", "session_id"] },
+        annotations: has[0]![1]!.annotations,
+      };
+    }
     for (const [l, text] of notes) toolNotes.set(l, (toolNotes.get(l) ?? new Map<string, string>()).set(name, text));
     // list_decks without language: every language with its decks (see the handler).
     const all = name === "list_decks";
@@ -246,7 +259,8 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
         annotations: def.annotations as never,
       },
       async (raw: unknown, ctx: unknown) => {
-        const { language, ...rest } = raw as Json;
+        const { language, ...given } = raw as Json;
+        let rest = given;
         if (def.name === "tool_notes") {
           if (typeof language !== "string" || !servers[language])
             return errorResult(`tool_notes: give language, one of ${Object.keys(servers).join(", ")}`);
@@ -278,6 +292,9 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
             `${def.name}: give language, one of ${Object.keys(servers).join(", ")}` +
               (typeof language === "string" && servers[language] ? ` (${def.name} doesn't exist for ${language})` : ""),
           );
+        const end = def.name === "session_end" ? expandSessionEnd(language as LangCode, rest) : null;
+        if (end && "error" in end) return errorResult(end.error);
+        if (end) rest = end.args;
         const unknown = tool.inputSchema && unknownFieldsError(tool.inputSchema, rest);
         if (unknown) return errorResult(unknown);
         const parsed = tool.inputSchema ? tool.inputSchema.safeParse(rest) : { success: true as const, data: rest };
@@ -287,6 +304,12 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
         const md = def.name === "session_start" && (parsed.data as Json).format === "md";
         const args = md ? { ...(parsed.data as Json), format: "json" } : parsed.data;
         const res = (await tool.handler(args, ctx)) as { content?: { type: string; text?: string }[] };
+        if (end?.origin && res.content?.[0]?.text && !(res as Json).isError)
+          res.content[0].text = JSON.stringify(
+            wordIndexes(JSON.parse(res.content[0].text) as Json, end.origin),
+            null,
+            1,
+          );
         // session_start reports this connector's version (not the language server's) and the
         // language's rules (its /mcp/<code> instructions).
         if (def.name === "session_start" && res.content?.[0]?.text) {

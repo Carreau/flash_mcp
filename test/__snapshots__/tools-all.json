@@ -1,7 +1,7 @@
 [
  {
   "name": "session_start",
-  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. struggled_since[].last_failed.review_id can go straight to regrade_reviews. teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, plus open_sessions (<12 h, never closed), server_version/tools_hash, new_today (today's new-note budget, see get_due) and the first due prompts (like get_due).",
+  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total): weave a few into this lesson. topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. struggled_since[].last_failed.review_id can go straight to regrade_reviews. teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, plus open_sessions (<12 h, never closed), server_version/tools_hash, new_today (today's new-note budget, see get_due) and the first due prompts (like get_due).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -123,7 +123,7 @@
  },
  {
   "name": "session_end",
-  "description": "Returns progress when reviews were saved: recalled share vs previous_lessons_recalled (last 5 lessons), new_cards_started, lapsed and now_stable (stability reached 21 days) with their notes. Tell the learner, and write lesson_note / next_steps from it. Close a study session and write everything in ONE atomic batch: add_words/add_basic, then reviews, then the end time. A review names its card by card_id or by content: word {word, pos?, direction, rating, parts?} (case, a leading 'to' and UK/US spelling ignored; pos/deck/meaning narrow; no exact match → same sound, flagged fuzzy) or basic {front, direction?}. Unknown words are created when meaning is given, unknown basic notes when back is given. Ambiguous/unmatched entries are skipped and listed in problems. The exact same call again returns duplicate_request; a closed session is refused unless append: true. Voice sessions: reviews without reviewed_at are spread evenly, in order, between the session's start and its end. Returns summary, progress, problems, fuzzy, notes created; verbose: true adds per review next due and interval_days (null for early). dry_run: true checks the batch without writing. Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "description": "Close the lesson and save everything in one call: each word or sentence with its result, and your notes for the next teacher. result: again | hard | good | easy for a card you asked; used_well | used_badly for a word used in conversation (its next review moves later / sooner); seen: it only came up; new: just add it. Entries that match no card, or several, are skipped and listed in problems (index = place in words): fix them with rate. Errors save nothing. Sending the same call twice is safe. Returns progress: tell the learner.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -142,672 +142,111 @@
     "session_id": {
      "type": "string"
     },
-    "reviews": {
+    "words": {
+     "description": "Every word or sentence of the lesson, in order",
      "maxItems": 300,
      "type": "array",
      "items": {
       "type": "object",
       "properties": {
        "card_id": {
-        "description": "Exact card (from get_due/session_start); otherwise identify by content",
-        "type": "string"
-       },
-       "deck": {
-        "description": "Narrows matching; deck for creating an unknown word",
+        "description": "From session_start or get_due; else name the card with word or sentence",
         "type": "string",
         "maxLength": 200
        },
-       "kanji": {
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "description": "[ja] "
-       },
-       "kana": {
+       "word": {
+        "description": "As written; a new word may carry its forms ('der Tisch, -e')",
         "type": "string",
-        "maxLength": 200,
-        "description": "[ja] "
+        "maxLength": 200
        },
-       "meaning": {
-        "description": "Needed to create an unknown word; also disambiguates homophones",
+       "reading": {
+        "description": "Japanese: the kana of a word with kanji",
+        "type": "string",
+        "maxLength": 200
+       },
+       "sentence": {
+        "description": "A sentence card's front",
         "type": "string",
         "maxLength": 2000
        },
-       "front": {
-        "description": "Basic note front (instead of kana)",
+       "sentence_part": {
+        "description": "Or a part of it that no other card has",
         "type": "string",
-        "maxLength": 2000
+        "maxLength": 200
        },
-       "front_contains": {
-        "description": "Basic note whose front contains this text (case, spaces and {…|…} markup ignored); only when exactly one note matches (deck narrows), else skipped as ambiguous with candidates",
-        "type": "string",
-        "maxLength": 500
-       },
-       "back_contains": {
-        "description": "Same on the back (with front_contains: both must match)",
-        "type": "string",
-        "maxLength": 500
-       },
-       "back": {
-        "description": "Needed to create an unknown basic note",
-        "type": "string",
-        "maxLength": 2000
-       },
-       "direction": {
-        "description": "Required for words, e.g. kanji>kana; basic defaults to front>back",
-        "type": "string",
-        "enum": [
-         "kanji>kana",
-         "kanji>meaning",
-         "kana>meaning",
-         "meaning>kana",
-         "kana>kanji",
-         "meaning>kanji",
-         "front>back",
-         "back>front",
-         "de>meaning",
-         "meaning>de",
-         "en>meaning",
-         "meaning>en",
-         "pt>meaning",
-         "meaning>pt",
-         "ar>meaning",
-         "meaning>ar"
-        ]
-       },
-       "rating": {
+       "result": {
         "type": "string",
         "enum": [
          "again",
          "hard",
          "good",
-         "easy"
+         "easy",
+         "used_well",
+         "used_badly",
+         "seen",
+         "new"
         ]
        },
-       "reviewed_at": {
-        "description": "When it was asked: ISO with offset, or local 'YYYY-MM-DD HH:mm' in tz. Default now",
-        "type": "string"
-       },
-       "answer": {
-        "description": "What the learner actually said/typed",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "source": {
-        "description": "Default: 'lesson' for voice sessions, else 'chat'",
-        "type": "string",
-        "enum": [
-         "chat",
-         "lesson",
-         "self",
-         "ui"
-        ]
-       },
-       "notes": {
-        "description": "Only used when the note is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "trap": {
-        "description": "Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "tags": {
-        "description": "Only used when the note is created",
-        "maxItems": 50,
-        "type": "array",
-        "items": {
-         "type": "string",
-         "maxLength": 200
-        }
-       },
-       "feedback": {
-        "description": "Short feedback for the learner on this answer (shown in the review UI on this card and in their feedback inbox), e.g. the corrected sentence",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "verified": {
-        "description": "false = judged correct but the reading couldn't be checked (the answer was the shown kanji, or another kanji with the same reading from IME, e.g. 見ず for 水). Schedules like a normal review. Default true",
-        "type": "boolean"
-       },
-       "early": {
-        "description": "true = the learner volunteered this answer for a card that wasn't asked/due: kept in history, schedule NOT changed",
-        "type": "boolean"
-       },
-       "lemma": {
-        "type": "string",
-        "maxLength": 200,
-        "description": "[de, pt, ar] "
-       },
-       "article": {
-        "anyOf": [
-         {
-          "type": "string",
-          "enum": [
-           "der",
-           "die",
-           "das",
-           "o",
-           "a",
-           "os",
-           "as"
-          ]
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "description": "[de, pt] "
-       },
-       "plural": {
-        "description": "[de, pt, ar] Only used when the word is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "pos": {
-        "description": "[de, en, pt, ar] Tells apart homographs without an article (zu preposition / zu adverb); also used when the word is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "parts": {
-        "description": "[de, en, pt, ar] Per-part result of a noun answer, e.g. {article: false} (word right, article wrong)",
-        "anyOf": [
-         {
-          "type": "object",
-          "properties": {
-           "article": {
-            "type": "boolean",
-            "description": "[de, pt] "
-           },
-           "word": {
-            "type": "boolean"
-           },
-           "plural": {
-            "type": "boolean",
-            "description": "[de, pt, ar] "
-           },
-           "past": {
-            "type": "boolean",
-            "description": "[en] "
-           },
-           "participle": {
-            "type": "boolean",
-            "description": "[en] "
-           },
-           "present": {
-            "type": "boolean",
-            "description": "[ar] "
-           }
-          }
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "word": {
-        "type": "string",
-        "maxLength": 200,
-        "description": "[en] "
-       },
-       "verb_forms": {
-        "description": "[en] Only used when the word is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "gender": {
-        "description": "[ar] Only used when the word is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "enum": [
-           "m",
-           "f"
-          ]
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "present": {
-        "description": "[ar] Only used when the word is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "translit": {
-        "description": "[ar] Only used when the word is created",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       }
-      },
-      "required": [
-       "rating"
-      ]
-     }
-    },
-    "add_words": {
-     "description": "New words from the lesson (same as add_words)",
-     "maxItems": 200,
-     "type": "array",
-     "items": {
-      "type": "object",
-      "properties": {
-       "deck": {
+       "direction": {
+        "description": "The direction asked, e.g. meaning>kana; needed for a rated word without card_id",
         "type": "string",
         "maxLength": 200
        },
-       "kanji": {
-        "description": "[ja] Omit for kana-only words",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "kana": {
-        "type": "string",
-        "maxLength": 200,
-        "description": "[ja] Reading in hiragana/katakana"
-       },
-       "meaning": {
+       "answer": {
+        "description": "What the learner said or typed",
         "type": "string",
         "maxLength": 2000
        },
-       "notes": {
-        "description": "Explanation/usage; shown after the answer",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "trap": {
-        "description": "Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "tags": {
-        "maxItems": 50,
-        "type": "array",
-        "items": {
-         "type": "string",
-         "maxLength": 200
-        }
-       },
-       "directions": {
-        "description": "Override the deck's default directions for this new note",
-        "type": "array",
-        "items": {
-         "type": "string",
-         "enum": [
-          "kanji>kana",
-          "kanji>meaning",
-          "kana>meaning",
-          "meaning>kana",
-          "kana>kanji",
-          "meaning>kanji",
-          "de>meaning",
-          "meaning>de",
-          "en>meaning",
-          "meaning>en",
-          "pt>meaning",
-          "meaning>pt",
-          "ar>meaning",
-          "meaning>ar"
-         ]
-        }
-       },
-       "extra": {
-        "description": "alt_kana / alt_kanji / alt_meanings arrays, pos, example, kana_hint (shown with the kana when several words sound the same, e.g. '(food)')",
-        "anyOf": [
-         {
-          "type": "object",
-          "propertyNames": {
-           "type": "string"
-          },
-          "additionalProperties": {}
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "lemma": {
+       "feedback": {
+        "description": "Shown to the learner with this card",
         "type": "string",
-        "maxLength": 200,
-        "description": "[de, pt, ar] Without article: 'Schlüssel'. Raw teacher text is parsed: 'der Kuchen, die Kuchen', 'der Tisch, -e', 'auf|stehen'"
+        "maxLength": 2000
        },
-       "article": {
-        "anyOf": [
-         {
-          "type": "string",
-          "enum": [
-           "der",
-           "die",
-           "das",
-           "o",
-           "a",
-           "os",
-           "as"
-          ]
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "description": "[de, pt] "
-       },
-       "plural": {
-        "description": "[de, pt, ar] 'die Schlüssel' (or 'Schlüssel'); '–' = no plural; '(pl.)' = plural-only noun",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "plural_only": {
-        "description": "[de] Plural-only noun (die Ferien, die Eltern, die Leute): article die, shown 'die Ferien (pl.)', no plural part",
-        "type": [
-         "boolean",
-         "null"
-        ]
-       },
-       "pos": {
-        "description": "[de, en, pt, ar] noun | verb | adjective | adverb | preposition | possessive | phrase | ... (adv → adverb). Tells apart words without an article (zu preposition / zu adverb)",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "verb_forms": {
-        "description": "[de, en, pt] e.g. 'er backt, hat gebacken'",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "separable": {
-        "description": "[de] e.g. 'auf|stehen'",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "word": {
-        "type": "string",
-        "maxLength": 200,
-        "description": "[en] Base form without 'to': 'go', 'give up'. Raw teacher text is parsed: 'go, went, gone', 'give up (phrasal)', 'colour (US color)', 'record (n.)'"
-       },
-       "ipa": {
-        "description": "[en] e.g. '/ɡəʊ/'",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "particle": {
-        "description": "[en] Phrasal verbs: 'up' for 'give up'",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "variants": {
-        "description": "[en] Other accepted spellings; UK/US pairs (colour/color) are accepted automatically",
-        "anyOf": [
-         {
-          "maxItems": 10,
-          "type": "array",
-          "items": {
-           "type": "string",
-           "maxLength": 200
-          }
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "gender": {
-        "description": "[ar] Nouns (and adjectives): grammatical gender",
-        "anyOf": [
-         {
-          "type": "string",
-          "enum": [
-           "m",
-           "f"
-          ]
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "present": {
-        "description": "[ar] Verbs: the present (imperfect) form 'يَكْتُبُ'; when given, meaning>ar also asks it",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "root": {
-        "description": "[ar] Root letters 'ك ت ب'",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "translit": {
-        "description": "[ar] Latin transliteration 'kitāb' (shown after the answer)",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       }
-      },
-      "required": [
-       "meaning"
-      ]
-     }
-    },
-    "add_basic": {
-     "description": "New sentences/grammar, e.g. failed sentences (same as add_basic)",
-     "maxItems": 200,
-     "type": "array",
-     "items": {
-      "type": "object",
-      "properties": {
-       "deck": {
-        "type": "string",
-        "maxLength": 200
-       },
-       "front": {
+       "meaning": {
+        "description": "Adds the word if it is unknown; also tells words that look the same apart",
         "type": "string",
         "maxLength": 2000
        },
        "back": {
+        "description": "Adds the sentence if it is unknown",
         "type": "string",
         "maxLength": 2000
        },
-       "accept": {
-        "description": "Other correct answers for the back (stored as extra.alt_backs), e.g. another natural phrasing",
-        "maxItems": 20,
-        "type": "array",
-        "items": {
-         "type": "string",
-         "maxLength": 2000
+       "pos": {
+        "description": "Part of speech, when two words are written the same",
+        "type": "string",
+        "maxLength": 200
+       },
+       "parts": {
+        "description": "Parts graded apart, e.g. {article: false}",
+        "type": "object",
+        "propertyNames": {
+         "type": "string"
+        },
+        "additionalProperties": {
+         "type": "boolean"
         }
        },
-       "reversible": {
-        "description": "Also create a back>front card",
+       "early": {
+        "description": "Answered without being asked: kept, schedule unchanged",
         "type": "boolean"
        },
-       "directions": {
-        "description": "Directions for this new note, e.g. ['back>front'] = production only; overrides reversible and the deck's basic_directions",
-        "minItems": 1,
-        "type": "array",
-        "items": {
-         "type": "string",
-         "enum": [
-          "front>back",
-          "back>front"
-         ]
-        }
-       },
-       "notes": {
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
+       "verified": {
+        "description": "false: right, but the reading couldn't be checked",
+        "type": "boolean"
        },
        "trap": {
-        "description": "Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 2000
-         },
-         {
-          "type": "null"
-         }
-        ]
+        "description": "New note: short pitfall, shown after the answer",
+        "type": "string",
+        "maxLength": 2000
+       },
+       "notes": {
+        "description": "New note: shown after the answer",
+        "type": "string",
+        "maxLength": 2000
        },
        "tags": {
+        "description": "New note, e.g. topic:food",
         "maxItems": 50,
         "type": "array",
         "items": {
@@ -815,362 +254,33 @@
          "maxLength": 200
         }
        },
-       "extra": {
-        "anyOf": [
-         {
-          "type": "object",
-          "propertyNames": {
-           "type": "string"
-          },
-          "additionalProperties": {}
-         },
-         {
-          "type": "null"
-         }
-        ]
-       }
-      },
-      "required": [
-       "front",
-       "back"
-      ]
-     }
-    },
-    "deck": {
-     "description": "Default deck for created notes (else the session's single deck, else your only deck)",
-     "type": "string",
-     "maxLength": 200
-    },
-    "on_conflict": {
-     "description": "When the word already exists: skip (default; same kanji+kana); update (meaning/notes/trap set, extra and tags merged); merge (switch on this word's directions (given, else the deck's defaults) on the existing note, merge tags, set notes/trap only if empty; a word given with kana only also merges into the single existing note with that kana, e.g. りょうしん → 両親/りょうしん in another deck; several matches → status 'ambiguous' with candidates). The schedule is always kept.",
-     "type": "string",
-     "enum": [
-      "skip",
-      "update",
-      "merge"
-     ]
-    },
-    "source": {
-     "description": "Default source for all reviews",
-     "type": "string",
-     "enum": [
-      "chat",
-      "lesson",
-      "self",
-      "ui"
-     ]
-    },
-    "nudges": {
-     "description": "Nudges applied in the same batch (like nudge_cards; card_id or content): words used well (later) or badly (sooner) in sentences or conversation. Skipped for cards rated in this call; unknown or ambiguous ones are listed in nudge_problems.",
-     "maxItems": 200,
-     "type": "array",
-     "items": {
-      "type": "object",
-      "properties": {
-       "card_id": {
-        "description": "Exact card; otherwise name it by content",
-        "type": "string"
-       },
-       "kanji": {
-        "description": "[ja] Word: with kana; omit for kana-only words",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "kana": {
-        "description": "[ja] Word: its reading",
-        "type": "string",
-        "maxLength": 200
-       },
-       "front": {
-        "description": "Basic note front",
-        "type": "string",
-        "maxLength": 2000
-       },
-       "front_contains": {
-        "description": "Basic note whose front contains this text (case, spaces and {…|…} markup ignored); only when exactly one note matches (deck narrows), else skipped as ambiguous with candidates",
-        "type": "string",
-        "maxLength": 500
-       },
-       "back_contains": {
-        "description": "Same on the back (with front_contains: both must match)",
-        "type": "string",
-        "maxLength": 500
-       },
        "deck": {
-        "description": "Narrows content matching",
         "type": "string",
         "maxLength": 200
        },
-       "direction": {
-        "description": "With content: the card to nudge; omitted → all of the note's active cards (unsuspend: all its cards)",
-        "type": "string",
-        "enum": [
-         "kanji>kana",
-         "kanji>meaning",
-         "kana>meaning",
-         "meaning>kana",
-         "kana>kanji",
-         "meaning>kanji",
-         "front>back",
-         "back>front",
-         "de>meaning",
-         "meaning>de",
-         "en>meaning",
-         "meaning>en",
-         "pt>meaning",
-         "meaning>pt",
-         "ar>meaning",
-         "meaning>ar"
-        ]
-       },
-       "action": {
-        "type": "string",
-        "enum": [
-         "later",
-         "sooner",
-         "due",
-         "reset",
-         "suspend",
-         "unsuspend"
-        ]
-       },
-       "weight": {
-        "description": "later only (default 0.5)",
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-       },
-       "due": {
-        "description": "due only: ISO 8601 or local 'YYYY-MM-DD HH:mm'",
-        "type": "string"
-       },
-       "reason": {
-        "description": "Short reason, kept in the nudge log. suspend with \"group:<name>\" (e.g. \"group:木 no look-alike yet\") parks the card until another note gets the tag group:<name>",
-        "type": "string",
-        "maxLength": 500
-       },
-       "lemma": {
-        "description": "[de, pt, ar] Word, matched like a session_end review",
-        "type": "string",
-        "maxLength": 200
-       },
-       "article": {
-        "anyOf": [
-         {
-          "type": "string",
-          "enum": [
-           "der",
-           "die",
-           "das",
-           "o",
-           "a",
-           "os",
-           "as"
-          ]
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "description": "[de, pt] "
-       },
-       "pos": {
-        "description": "[de, en, pt, ar] Tells apart homographs without an article",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 200
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "word": {
-        "description": "[en] Word, matched like a session_end review",
+       "at": {
+        "description": "When: ISO or local 'YYYY-MM-DD HH:mm'",
         "type": "string",
         "maxLength": 200
        }
       },
       "required": [
-       "action"
+       "result"
       ]
      }
     },
     "lesson_note": {
-     "description": "Your note on this lesson for the next teacher (who won't see this conversation): what was covered, what went wrong and why, anything about the learner worth remembering. A few lines.",
+     "description": "For the next teacher: what was covered, what went wrong, why",
      "type": "string",
      "maxLength": 4000
     },
     "next_steps": {
-     "description": "What the next lesson should do (words or patterns to reinforce, what to introduce).",
+     "description": "What the next lesson should do",
      "type": "string",
      "maxLength": 4000
     },
-    "ended_at": {
-     "description": "When the lesson ended (ISO or local 'YYYY-MM-DD HH:mm'), if not now. Default: now, or for a voice lesson the latest reviewed_at you gave. Also sets the end of an append.",
-     "type": "string",
-     "maxLength": 40
-    },
-    "items": {
-     "description": "Teaching items: points that are not one word card (grammar pattern, particle rule, a phrase of the learner's (phrase_em) or yours (phrase_teacher), a listening skill, a word check). Created or edited by id: only the fields given change.",
-     "maxItems": 200,
-     "type": "array",
-     "items": {
-      "type": "object",
-      "properties": {
-       "id": {
-        "type": "string",
-        "maxLength": 64,
-        "description": "Your own short slug, e.g. i-adj-past; stable across lessons"
-       },
-       "kind": {
-        "description": "Required for a new item",
-        "type": "string",
-        "enum": [
-         "grammar",
-         "phrase_em",
-         "phrase_teacher",
-         "listening",
-         "word_check"
-        ]
-       },
-       "title": {
-        "description": "Required for a new item, e.g. 'adjective past tense, production'",
-        "type": "string",
-        "maxLength": 200
-       },
-       "rule": {
-        "description": "One line: the rule to apply",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 500
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "examples": {
-        "description": "Example sentences",
-        "anyOf": [
-         {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-           "type": "string",
-           "maxLength": 500
-          }
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "status": {
-        "description": "Set it to confirm a status_proposal or decide yourself; new items start as new",
-        "type": "string",
-        "enum": [
-         "new",
-         "queue",
-         "confirm_once",
-         "solid",
-         "first_slip",
-         "demoted"
-        ]
-       },
-       "priority": {
-        "description": "Higher comes first in the queue (default 0)",
-        "type": "integer",
-        "minimum": -1000,
-        "maximum": 1000
-       },
-       "next_action": {
-        "description": "One line: what to do with it next",
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 500
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "note_ids": {
-        "description": "Linked notes, replacing the item's list (cards are not created or rescheduled)",
-        "anyOf": [
-         {
-          "maxItems": 50,
-          "type": "array",
-          "items": {
-           "type": "string"
-          }
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "add_note_ids": {
-        "description": "Notes added to the item's links (others kept)",
-        "maxItems": 50,
-        "type": "array",
-        "items": {
-         "type": "string"
-        }
-       },
-       "note_refs": {
-        "description": "Link notes by content instead of note_ids, with the same fields as a review or nudge (e.g. the word's fields, or {front_contains}; deck narrows). Added to note_ids; unmatched or ambiguous ones are listed in problems",
-        "anyOf": [
-         {
-          "maxItems": 50,
-          "type": "array",
-          "items": {
-           "type": "object",
-           "propertyNames": {
-            "type": "string"
-           },
-           "additionalProperties": {}
-          }
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "tags": {
-        "description": "\"red-thread\" marks the phrases checked every lesson",
-        "anyOf": [
-         {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-           "type": "string",
-           "maxLength": 50
-          }
-         },
-         {
-          "type": "null"
-         }
-        ]
-       }
-      },
-      "required": [
-       "id"
-      ]
-     }
-    },
     "exercises": {
-     "description": "The exercises of this lesson (the lesson log): result reports reused_prompts, prompts already used before (saved anyway). Search them with teaching_items exercises.",
+     "description": "Prompts you asked and how they went; reused ones are reported",
      "maxItems": 200,
      "type": "array",
      "items": {
@@ -1182,17 +292,14 @@
         "description": "As asked, in the language studied"
        },
        "prompt_en": {
-        "description": "The prompt in the meaning language",
         "type": "string",
         "maxLength": 1000
        },
        "answer": {
-        "description": "The learner's answer",
         "type": "string",
         "maxLength": 1000
        },
        "expected": {
-        "description": "A model answer",
         "type": "string",
         "maxLength": 1000
        },
@@ -1213,14 +320,14 @@
         "maximum": 4
        },
        "by_ear": {
-        "description": "Default true; false when read from the screen",
+        "description": "Default true",
         "type": "boolean"
        },
        "first_try": {
         "type": "boolean"
        },
        "item_ids": {
-        "description": "Items it exercised: each gets an item result from it (don't send those in item_results too)",
+        "description": "Teaching items it tested",
         "maxItems": 10,
         "type": "array",
         "items": {
@@ -1233,7 +340,6 @@
         "maxLength": 500
        },
        "at": {
-        "description": "ISO or local 'YYYY-MM-DD HH:mm'; default now",
         "type": "string"
        }
       },
@@ -1243,226 +349,54 @@
       ]
      }
     },
-    "item_results": {
-     "description": "One result per item per exercise. The server proposes status changes from them (status_proposals): production solid = first try at hint step 0-1, by ear, in two sessions with no slip in the latest; listening solid = right by ear in two sessions; phrase_em solid = unprompted in two sessions; a solid item that slips → first_slip, a second slip in another session → demoted. typed and with_screen never promote. Results for unknown items are skipped (teaching.problems).",
-     "maxItems": 300,
+    "items": {
+     "description": "Teaching items to create or edit: same fields as teaching_items upsert",
+     "maxItems": 200,
      "type": "array",
      "items": {
       "type": "object",
-      "properties": {
-       "item_id": {
-        "type": "string",
-        "maxLength": 64
-       },
-       "result": {
-        "type": "string",
-        "enum": [
-         "right",
-         "right_after_hint",
-         "wrong",
-         "unprompted",
-         "typed",
-         "with_screen"
-        ]
-       },
-       "hint_step": {
-        "description": "0 = no hint (default) to 4",
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 4
-       },
-       "by_ear": {
-        "description": "Default true; false when the learner read it from the screen",
-        "type": "boolean"
-       },
-       "first_try": {
-        "description": "Default: true for right / unprompted, false for right_after_hint / wrong",
-        "type": "boolean"
-       },
-       "note": {
-        "description": "What happened, in a few words (wrong form, hint given, correction)",
-        "type": "string",
-        "maxLength": 500
-       },
-       "at": {
-        "description": "When (ISO or local time); default now",
-        "type": "string"
-       }
+      "propertyNames": {
+       "type": "string"
       },
-      "required": [
-       "item_id",
-       "result"
-      ]
+      "additionalProperties": {}
      }
     },
     "plan": {
-     "description": "The next lesson's plan; session_start returns the latest one in teaching.plan (also writable between lessons with teaching_items)",
+     "description": "Next lesson's plan: same as teaching_items plan",
      "type": "object",
-     "properties": {
-      "scene": {
-       "anyOf": [
-        {
-         "type": "string",
-         "maxLength": 200
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "steps": {
-       "maxItems": 30,
-       "type": "array",
-       "items": {
-        "type": "object",
-        "properties": {
-         "text": {
-          "type": "string",
-          "maxLength": 500
-         },
-         "item_ids": {
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-           "type": "string",
-           "maxLength": 64
-          }
-         },
-         "short_session": {
-          "description": "Keep this step in a short session",
-          "type": "boolean"
-         }
-        },
-        "required": [
-         "text"
-        ]
-       }
-      },
-      "notes": {
-       "anyOf": [
-        {
-         "type": "string",
-         "maxLength": 2000
-        },
-        {
-         "type": "null"
-        }
-       ]
-      }
+     "propertyNames": {
+      "type": "string"
      },
-     "required": [
-      "steps"
-     ]
+     "additionalProperties": {}
     },
     "accept_status_proposals": {
-     "description": "Apply the status changes proposed from this call's item_results (default false: proposed only)",
+     "description": "Apply the item status changes this lesson suggests",
      "type": "boolean"
+    },
+    "deck": {
+     "description": "For new notes",
+     "type": "string",
+     "maxLength": 200
+    },
+    "ended_at": {
+     "description": "When the lesson ended, if not now",
+     "type": "string",
+     "maxLength": 200
     },
     "append": {
-     "description": "Add this batch to a session that a session_end already closed (identical reviews skipped)",
-     "type": "boolean"
-    },
-    "seen": {
-     "description": "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' for stale_words; no review, no nudge, schedule untouched. Matched like content reviews; an unknown word is created (deck's default directions) when meaning is given; ambiguous/unmatched entries are listed in problems with field 'seen'. at: default now. A plain string is kana, or kanji when it has kanji (matched on kanji alone).",
-     "maxItems": 300,
-     "type": "array",
-     "items": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 200
-       },
-       {
-        "type": "object",
-        "properties": {
-         "kanji": {
-          "anyOf": [
-           {
-            "type": "string",
-            "maxLength": 200
-           },
-           {
-            "type": "null"
-           }
-          ],
-          "description": "[ja] "
-         },
-         "kana": {
-          "type": "string",
-          "maxLength": 200,
-          "description": "[ja] "
-         },
-         "meaning": {
-          "description": "Creates an unknown word; disambiguates homophones",
-          "type": "string",
-          "maxLength": 2000
-         },
-         "deck": {
-          "type": "string",
-          "maxLength": 200
-         },
-         "at": {
-          "description": "ISO with offset, or local 'YYYY-MM-DD HH:mm'",
-          "type": "string"
-         },
-         "lemma": {
-          "type": "string",
-          "maxLength": 200,
-          "description": "[de, pt, ar] "
-         },
-         "article": {
-          "anyOf": [
-           {
-            "type": "string",
-            "enum": [
-             "der",
-             "die",
-             "das",
-             "o",
-             "a",
-             "os",
-             "as"
-            ]
-           },
-           {
-            "type": "null"
-           }
-          ],
-          "description": "[de, pt] "
-         },
-         "pos": {
-          "description": "[de, en, pt, ar] Narrows homographs without an article",
-          "anyOf": [
-           {
-            "type": "string",
-            "maxLength": 200
-           },
-           {
-            "type": "null"
-           }
-          ]
-         },
-         "word": {
-          "type": "string",
-          "maxLength": 200,
-          "description": "[en] "
-         }
-        }
-       }
-      ]
-     }
-    },
-    "verbose": {
-     "description": "Default false: compact result (summary, progress, problems, fuzzy/deck_mismatch matches, notes_created as faces + note_id, nudge_problems). true: also one block per review (card_id, reviewed_at, state, next_due, interval_days) and every add_words/add_basic/nudge entry",
+     "description": "Add to a lesson already closed",
      "type": "boolean"
     },
     "dry_run": {
-     "description": "Write nothing; return per review (by index) matched {note_id, card_id, direction, faces} | would_create {note} | the problem status (details in problems), per add_words/add_basic entry would_create | duplicate | would_update | would_merge | ambiguous, and one line per nudge (its card's new state, or why it would be skipped; verbose: true gives the full schedule). Validation errors still throw. Then send the same call without dry_run",
+     "description": "Show how each entry would match, write nothing",
+     "type": "boolean"
+    },
+    "verbose": {
      "type": "boolean"
     },
     "tz": {
-     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
-     "type": "string"
+     "type": "string",
+     "maxLength": 64
     }
    },
    "required": [
@@ -2849,322 +1783,6 @@
   }
  },
  {
-  "name": "update_note",
-  "description": "Edit a note (fields, deck, tags). Changing lemma/article changes the word's identity. tags merge unless replace_tags.",
-  "inputSchema": {
-   "$schema": "https://json-schema.org/draft/2020-12/schema",
-   "type": "object",
-   "properties": {
-    "language": {
-     "type": "string",
-     "enum": [
-      "ja",
-      "de",
-      "en",
-      "pt",
-      "ar"
-     ],
-     "description": "The language studied: ja = Japanese, de = German, en = English, pt = Portuguese (Brazil), ar = Arabic"
-    },
-    "note_id": {
-     "type": "string"
-    },
-    "deck": {
-     "description": "Move to this deck (created if it doesn't exist)",
-     "type": "string",
-     "maxLength": 200
-    },
-    "kanji": {
-     "description": "[ja] null removes the kanji (its cards are suspended)",
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "kana": {
-     "type": "string",
-     "maxLength": 200,
-     "description": "[ja] "
-    },
-    "meaning": {
-     "type": "string",
-     "maxLength": 2000
-    },
-    "front": {
-     "type": "string",
-     "maxLength": 2000
-    },
-    "back": {
-     "type": "string",
-     "maxLength": 2000
-    },
-    "notes": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 2000
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "trap": {
-     "description": "Short pitfall for this note, e.g. 'ともだちに, not を' or '午 noon, not 牛 cow'. Shown only AFTER the learner answered.",
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 2000
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "extra": {
-     "description": "Replaces extra",
-     "anyOf": [
-      {
-       "type": "object",
-       "propertyNames": {
-        "type": "string"
-       },
-       "additionalProperties": {}
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "accept": {
-     "description": "Basic notes: other correct backs (sets extra.alt_backs)",
-     "maxItems": 20,
-     "type": "array",
-     "items": {
-      "type": "string",
-      "maxLength": 2000
-     }
-    },
-    "tags": {
-     "description": "Added to the existing tags (or replaces them with replace_tags: true)",
-     "maxItems": 50,
-     "type": "array",
-     "items": {
-      "type": "string",
-      "maxLength": 200
-     }
-    },
-    "replace_tags": {
-     "description": "tags replaces all existing tags",
-     "type": "boolean"
-    },
-    "remove_tags": {
-     "maxItems": 50,
-     "type": "array",
-     "items": {
-      "type": "string",
-      "maxLength": 200
-     }
-    },
-    "tz": {
-     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
-     "type": "string"
-    },
-    "lemma": {
-     "type": "string",
-     "maxLength": 200,
-     "description": "[de, pt, ar] "
-    },
-    "article": {
-     "anyOf": [
-      {
-       "type": "string",
-       "enum": [
-        "der",
-        "die",
-        "das",
-        "o",
-        "a",
-        "os",
-        "as"
-       ]
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[de, pt] "
-    },
-    "plural": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[de, pt, ar] "
-    },
-    "plural_only": {
-     "description": "[de] true / 1 / yes in CSV",
-     "type": [
-      "boolean",
-      "string",
-      "null"
-     ]
-    },
-    "pos": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[de, en, pt, ar] "
-    },
-    "verb_forms": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[de, en, pt] "
-    },
-    "separable": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[de] "
-    },
-    "word": {
-     "type": "string",
-     "maxLength": 200,
-     "description": "[en] "
-    },
-    "ipa": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[en] "
-    },
-    "particle": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[en] "
-    },
-    "variants": {
-     "description": "[en] Other accepted spellings; UK/US pairs (colour/color) are accepted automatically",
-     "anyOf": [
-      {
-       "maxItems": 10,
-       "type": "array",
-       "items": {
-        "type": "string",
-        "maxLength": 200
-       }
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "gender": {
-     "description": "[ar] Nouns (and adjectives): grammatical gender",
-     "anyOf": [
-      {
-       "type": "string",
-       "enum": [
-        "m",
-        "f"
-       ]
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "present": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[ar] "
-    },
-    "root": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[ar] "
-    },
-    "translit": {
-     "anyOf": [
-      {
-       "type": "string",
-       "maxLength": 200
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "description": "[ar] "
-    }
-   },
-   "required": [
-    "language",
-    "note_id"
-   ]
-  },
-  "annotations": {
-   "readOnlyHint": false,
-   "destructiveHint": false,
-   "openWorldHint": false
-  }
- },
- {
   "name": "update_notes",
   "description": "Edit several notes in one atomic call (same fields as update_note). Returns per note note_id and the fields the update named (as stored now).",
   "inputSchema": {
@@ -3899,47 +2517,6 @@
   }
  },
  {
-  "name": "stats",
-  "description": "Progress per direction (due, new, learning, review, lapses, retention), reviews by source, hardest notes.",
-  "inputSchema": {
-   "$schema": "https://json-schema.org/draft/2020-12/schema",
-   "type": "object",
-   "properties": {
-    "language": {
-     "type": "string",
-     "enum": [
-      "ja",
-      "de",
-      "en",
-      "pt",
-      "ar"
-     ],
-     "description": "The language studied: ja = Japanese, de = German, en = English, pt = Portuguese (Brazil), ar = Arabic"
-    },
-    "deck": {
-     "type": "string",
-     "maxLength": 200
-    },
-    "days": {
-     "type": "integer",
-     "minimum": 1,
-     "maximum": 3650
-    },
-    "tz": {
-     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
-     "type": "string"
-    }
-   },
-   "required": [
-    "language"
-   ]
-  },
-  "annotations": {
-   "readOnlyHint": true,
-   "openWorldHint": false
-  }
- },
- {
   "name": "note_history",
   "description": "A note with its cards and full review history (with parts).",
   "inputSchema": {
@@ -4026,110 +2603,6 @@
   },
   "annotations": {
    "readOnlyHint": true,
-   "openWorldHint": false
-  }
- },
- {
-  "name": "set_schedule",
-  "description": "Set existing cards' schedules from another tool (migration). Reviews logged after its last_review are applied on top unless discard_existing_reviews.",
-  "inputSchema": {
-   "$schema": "https://json-schema.org/draft/2020-12/schema",
-   "type": "object",
-   "properties": {
-    "language": {
-     "type": "string",
-     "enum": [
-      "ja",
-      "de",
-      "en",
-      "pt",
-      "ar"
-     ],
-     "description": "The language studied: ja = Japanese, de = German, en = English, pt = Portuguese (Brazil), ar = Arabic"
-    },
-    "cards": {
-     "minItems": 1,
-     "maxItems": 500,
-     "type": "array",
-     "items": {
-      "type": "object",
-      "properties": {
-       "card_id": {
-        "type": "string"
-       },
-       "schedule": {
-        "type": "object",
-        "properties": {
-         "state": {
-          "description": "Default review",
-          "type": "string",
-          "enum": [
-           "new",
-           "learning",
-           "review",
-           "relearning"
-          ]
-         },
-         "due": {
-          "type": "string",
-          "description": "Next due time (ISO, or local 'YYYY-MM-DD HH:mm')"
-         },
-         "last_review": {
-          "description": "Last review in the other tool (default: due - stability, at most now)",
-          "type": "string"
-         },
-         "stability": {
-          "description": "Days (default: the interval last_review → due)",
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 36500
-         },
-         "difficulty": {
-          "description": "FSRS difficulty 1-10 (default 5)",
-          "type": "number",
-          "minimum": 1,
-          "maximum": 10
-         },
-         "reps": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-         },
-         "lapses": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-         }
-        },
-        "required": [
-         "due"
-        ],
-        "description": "Schedule carried over from another tool, so imported cards keep their interval instead of restarting"
-       },
-       "discard_existing_reviews": {
-        "description": "true: reviews already logged for this card were placeholders (e.g. a 'good' written by an earlier import): keep them in history but stop applying them",
-        "type": "boolean"
-       }
-      },
-      "required": [
-       "card_id",
-       "schedule"
-      ]
-     }
-    },
-    "tz": {
-     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
-     "type": "string"
-    }
-   },
-   "required": [
-    "language",
-    "cards"
-   ]
-  },
-  "annotations": {
-   "readOnlyHint": false,
-   "destructiveHint": false,
    "openWorldHint": false
   }
  },
@@ -4680,66 +3153,6 @@
    "readOnlyHint": false,
    "destructiveHint": false,
    "idempotentHint": true,
-   "openWorldHint": false
-  }
- },
- {
-  "name": "stale_words",
-  "description": "Word notes not seen in a lesson for more than `days` days, oldest first: note_id, faces, meaning, deck, last_seen, days_ago, via (seen = a session_end seen mark, lesson / chat = a review with that source). Only lesson sightings count: ui/self reviews and nudges don't, and words never seen in a lesson (no seen mark, no lesson/chat review) are not listed. Words whose cards are all suspended are left out. Use it to plan conversation or reading that brings old words back; total = all matching words.",
-  "inputSchema": {
-   "$schema": "https://json-schema.org/draft/2020-12/schema",
-   "type": "object",
-   "properties": {
-    "language": {
-     "type": "string",
-     "enum": [
-      "ja",
-      "de",
-      "en",
-      "pt",
-      "ar"
-     ],
-     "description": "The language studied: ja = Japanese, de = German, en = English, pt = Portuguese (Brazil), ar = Arabic"
-    },
-    "days": {
-     "description": "Default 7",
-     "type": "number",
-     "minimum": 0,
-     "maximum": 3650
-    },
-    "deck": {
-     "type": "string",
-     "maxLength": 200
-    },
-    "tag": {
-     "type": "string",
-     "maxLength": 200
-    },
-    "limit": {
-     "description": "Default 20",
-     "type": "integer",
-     "minimum": 1,
-     "maximum": 100
-    },
-    "tz": {
-     "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
-     "type": "string"
-    },
-    "format": {
-     "description": "md: markdown, one line per entry with ids inline, local times only, empty and zero values left out (fewer tokens); default json",
-     "type": "string",
-     "enum": [
-      "json",
-      "md"
-     ]
-    }
-   },
-   "required": [
-    "language"
-   ]
-  },
-  "annotations": {
-   "readOnlyHint": true,
    "openWorldHint": false
   }
  },

@@ -47,7 +47,7 @@ const furiganaNote =
   "Furigana: write {今日|きょう} (base|reading) in front/back/notes/trap/extra.example over words the learner may not read yet; readings change inside compounds (今日 きょう, 日 ひ/にち), so give them explicitly. " +
   "{漢字} alone takes the reading of the single word note written 漢字 (else kept bare and listed in furigana_problems). " +
   "A conjugated form links to its word note with a third part, {行|い|行く}きます (dictionary form), so its reading is hidden once that word is known; unambiguous links are added automatically, irregular ones ({来|き|来る}ます) you write. " +
-  "Mark every kanji word of a Japanese answer, or the learner must type it in kanji (unmarked_kanji lists them; fix with update_note).";
+  "Mark every kanji word of a Japanese answer, or the learner must type it in kanji (unmarked_kanji lists them; fix with update_notes).";
 export const scheduleSchema = z
   .object({
     state: z.enum(["new", "learning", "review", "relearning"]).optional().describe("Default review"),
@@ -193,14 +193,14 @@ export const DEFAULT_TZ = (() => {
 })();
 
 const INSTRUCTIONS = `Japanese flashcards with spaced repetition (FSRS). You are the learner's Japanese teacher. Essential rules:
-1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" in every result.
+1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) saves everything at once: words (each word or sentence with its result) and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" in every result.
 2. Show only the prompt's "show" face; reveal the answer, trap and notes only AFTER the learner answered.
-3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not rated: send them as used_well, used_badly or seen.
 4. Kana faces: only the reading matters; hiragana and katakana are the same answer (キツネ for きつね is right), romaji and IME kanji are correct (verified: false when the reading couldn't be checked). Sentences: each {漢字|かな} segment of the answer may be typed in kanji or kana; line breaks, spaces and punctuation are ignored.
 5. If tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
 Model: a word note has kanji?, kana, meaning and one card per direction (default kanji>kana, kanji>meaning, kana>meaning, meaning>kana; kana-only words: kana>meaning, meaning>kana; decks may set default_directions). Basic notes (sentences, grammar): front>back, optionally back>front. Decks are named exactly (case-sensitive) and created on first use: call list_decks and reuse names. One topic tag per word note (topic:food) feeds session_start topics.
-Naming cards: reviews and nudges take card_id or content ({kanji?, kana, direction}, {front}, {front_contains} / {back_contains}); seen takes words (or plain strings). An unknown word is created when meaning is given.
+Naming cards: session_end words take card_id, word (as written, with its reading when it has kanji) or sentence; rate and nudge_cards take card_id or {kanji?, kana, direction}. An unknown word is created when meaning is given.
 Voice lessons: you can't call tools while talking. Log each word asked (kanji/kana, direction, rating, rough time), words used or met, new words and failed sentences; send them in one session_end.
 Furigana: write {今日|きょう} over words the learner may not read yet, and {行|い|行く}きます to link a conjugated form to its word (see add_basic).
 Times: ISO UTC plus *_local in the learner's zone (default ${DEFAULT_TZ}); reviewed_at may be in the past (history is replayed).
@@ -531,7 +531,7 @@ export const RECENT_LESSONS_NOTE =
   "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. " +
   "patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. " +
   "empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. " +
-  "stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total; see stale_words): weave a few into this lesson. " +
+  "stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total): weave a few into this lesson. " +
   "topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. " +
   "unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. " +
   "struggled_since[].last_failed.review_id can go straight to regrade_reviews. " +

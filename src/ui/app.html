@@ -33,7 +33,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 var(--font); }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 100%/1.45 var(--font); }
 [lang="ja"] { font-family: var(--ja); line-break: strict; }
 /* Arabic: right to left (the language list keeps its own layout); a little larger, harakat need room.
    Alignment follows the surrounding layout (left in lists, centred prompts), not the text's own
@@ -108,14 +108,14 @@ header.top {
 .parts span { padding: 1px 8px; border-radius: 99px; }
 .parts .ok { background: var(--ok-bg); color: var(--ok); }
 .parts .bad { background: var(--bad-bg); color: var(--bad); }
-nav.tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
+nav.tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 /* In a session only Review stays: no mis-taps, and Stop always fits. */
 body.running nav.tabs a:not(.on) { display: none; }
 nav.tabs a, .gear { display: flex; align-items: center; justify-content: center; min-height: var(--tap); border-radius: 10px; color: var(--muted); white-space: nowrap; }
 nav.tabs a { padding: 0 14px; }
 nav.tabs a.on, .gear.on { background: var(--soft); color: var(--fg); font-weight: 600; text-decoration: none; }
 .gear { font-size: 1.25rem; line-height: 1; min-width: var(--tap); }
-@media (max-width: 480px) { body.in-lang .brand { display: none; } }
+@media (max-width: 480px) { body.in-lang .brand { display: none; } nav.tabs a { padding: 0 10px; } }
 
 main {
   max-width: 860px; margin: 0 auto;
@@ -176,6 +176,9 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .yours .lead { font-size: .75rem; color: var(--muted); margin-right: 6px; }
 .yours { font-size: 1.05rem; margin-top: 2px; }
 .yours.blank { color: var(--muted); }
+/* Letters that differ from the expected answer, and where something is missing. */
+.yours mark { background: none; color: inherit; font-weight: 700; text-decoration: underline 2px; text-underline-offset: .22em; }
+.yours .gap { display: inline-block; width: .5em; height: .9em; margin: 0 2px; border-bottom: 2px solid; vertical-align: baseline; opacity: .8; }
 .r-bad .yours { color: var(--bad); }
 .r-close .yours { color: var(--warn); }
 .expected { font-size: 1.3rem; font-weight: 500; line-height: 1.4; margin-top: 2px; }
@@ -235,13 +238,20 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .home { text-align: center; padding: 20px var(--pad); }
 .home .big { font-size: 1.6rem; font-weight: 600; }
 .home .sub { color: var(--muted); margin: 4px 0 14px; }
+.home .sub small { display: block; font-size: .85rem; }
+.home > button:not(.start) { margin-bottom: 4px; }
 .sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; margin-bottom: 14px; }
 .sizes button { min-height: 52px; font-size: 1.05rem; }
 .sizes button small { display: block; font-size: .72rem; opacity: .8; }
 .sizes button.on { background: var(--new-bg); color: var(--accent); border-color: var(--accent); font-weight: 700; }
-.cardpick { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; margin: 14px 0; }
-.cardpick select { min-height: 44px; }
-.cardpick label { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; font-size: .9rem; color: var(--muted); }
+/* Session options: one row each, under the Start button. */
+.cardpick { margin: 16px 0 0; border-top: 1px solid var(--line); text-align: left; }
+.cardpick label { display: flex; gap: 12px; align-items: center; min-height: 48px; font-size: .92rem; }
+.cardpick label + label { border-top: 1px solid var(--line); }
+.cardpick select { flex: 1; min-height: 40px; padding: 6px 10px; margin: 6px 0; }
+.cardpick input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0; }
+.cardpick small { color: var(--muted); font-size: .85rem; }
+.cardpick + * { margin-top: 14px; }
 .home .start, .done .start { width: 100%; min-height: 54px; font-size: 1.1rem; }
 .sumgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 16px 0 22px; }
 .sumgrid div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 2px; }
@@ -263,6 +273,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .fc-col i { display: block; min-height: 0; }
 .fc-col .rv { background: var(--accent); border-radius: 3px 3px 0 0; }
 .fc-col .nw { background: var(--warn); }
+.fc-col.cut .rv { opacity: .45; border-top: 2px dashed var(--card); }
 .fc-col.sel { background: var(--new-bg); }
 .fc-col.today .n, .fc-col.now .n { color: var(--fg); font-weight: 700; }
 .fc-lbls { display: grid; grid-template-columns: repeat(var(--fc-n, 16), minmax(0, 1fr)); gap: 2px; font-size: .72rem; color: var(--muted); text-align: center; margin-top: 2px; }
@@ -297,6 +308,11 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .sheet h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 12px 0 6px; display: flex; align-items: center; gap: 8px; }
 .sheet h3 .push { margin-left: auto; text-transform: none; letter-spacing: 0; }
 .sheet h3 .pill { min-height: 32px; font-size: .78rem; padding: 2px 10px; }
+.sheet details > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sheet details > summary::before { content: "+"; width: 1.2em; }
+.sheet details[open] > summary::before { content: "–"; }
+.sheet details > summary::-webkit-details-marker { display: none; }
+.sheet details > summary { list-style: none; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pill { min-height: 40px; padding: 4px 12px; border-radius: 99px; font-size: .88rem; }
 .pill[aria-pressed="true"] { background: var(--new-bg); color: var(--accent); border-color: var(--accent); font-weight: 600; }
@@ -496,7 +512,13 @@ td.wide { white-space: normal; min-width: 14em; }
   table.kv tr { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
   table.kv td:first-child { grid-column: auto; font-weight: 400; }
   table.kv td::before { display: none; }
+  /* History: one line per review, the answer and the teacher's note below. */
+  table.hist tr { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 2px 12px; padding: 9px 0; align-items: baseline; }
+  table.hist td:first-child { grid-column: auto; font-size: inherit; font-weight: 400; }
+  table.hist td::before { display: none; }
+  table.hist td.wide::before { display: inline; content: attr(data-label) ": "; font-size: inherit; }
 }
+table.short tbody tr:nth-child(n + 9) { display: none; }
 
 #toast {
   position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 60px); transform: translateX(-50%); z-index: 20;
@@ -522,12 +544,18 @@ td.wide { white-space: normal; min-width: 14em; }
 /* Settings */
 .set-group { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 16px; }
 .set-group h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0; padding: 14px var(--pad) 2px; }
-.set-group:last-child { margin-bottom: 0; }
+details.set-group > summary { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 0 var(--pad); cursor: pointer; color: var(--muted); list-style: none; }
+details.set-group > summary::-webkit-details-marker { display: none; }
+details.set-group > summary::after { content: "›"; font-size: 1.3rem; transform: rotate(90deg); }
+details.set-group[open] > summary::after { transform: rotate(-90deg); }
+details.set-group[open] > summary { border-bottom: 1px solid var(--line); }
+.stage-row { min-height: 0; padding-top: 6px; padding-bottom: 6px; }
+.set-row + .stage-row { border-top: none; }
 @media (hover: hover) { a.set-row:hover { background: var(--soft); } a.set-row:last-child { border-radius: 0 0 var(--radius) var(--radius); } }
-.set-row { display: flex; align-items: center; gap: 8px 14px; padding: 12px var(--pad); min-height: 56px; color: inherit; }
+.set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px var(--pad); min-height: 56px; color: inherit; }
 a.set-row:hover { text-decoration: none; }
 .set-row + .set-row { border-top: 1px solid var(--line); }
-.set-row .lbl { flex: 1; min-width: 0; }
+.set-row .lbl { flex: 1 1 8em; min-width: 0; }
 .set-row .lbl small { display: block; color: var(--muted); font-size: .82rem; margin-top: 2px; overflow-wrap: anywhere; }
 .set-row, .set-row select { font-variant-numeric: tabular-nums; }
 .set-row select { max-width: 55%; }
@@ -546,12 +574,21 @@ a.set-row:hover { text-decoration: none; }
 @media (min-width: 640px) { .set-row.stack { flex-wrap: nowrap; } .set-row.stack .lbl { flex: 1; } .set-row.stack select { width: auto; max-width: 50%; } }
 
 /* Teacher feedback */
-.subtabs { display: flex; gap: 16px; margin: 0 0 12px; }
-.subtabs a { padding: 8px 0; min-height: var(--tap); display: inline-flex; align-items: center; color: var(--muted); }
+.subtabs { display: flex; gap: 18px; margin: 0 2px 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.subtabs a { padding: 8px 0; min-height: var(--tap); display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; margin-bottom: -1px; }
+.subtabs a:hover { text-decoration: none; color: var(--fg); }
 .subtabs a[aria-current] { color: var(--fg); font-weight: 600; border-bottom: 2px solid var(--accent); }
-.wordlist { display: flex; flex-wrap: wrap; gap: 4px 18px; }
-.wordlink { padding: 6px 0; color: inherit; }
-.exline { padding: 4px 0; }
+.wordlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 18px; }
+.wordlink { padding: 6px 0; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exline { padding: 6px 0; }
+.exline .badge { margin-left: 6px; vertical-align: middle; }
+.feed-item > p.small { margin: 12px 0 2px; }
+.feed-item > p.pre { margin: 10px 0 0; }
+.feed-item > summary { position: relative; list-style: none; padding-right: 28px; }
+.feed-item > summary::-webkit-details-marker { display: none; }
+.feed-item > summary::after { content: "›"; position: absolute; right: 4px; top: 0; color: var(--muted); font-size: 1.3rem; line-height: 1.2; transform: rotate(90deg); }
+.feed-item[open] > summary::after { transform: rotate(-90deg); }
+.feed-item > summary .when { font-weight: 400; margin-left: 8px; }
 .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .feed-item > summary { cursor: pointer; }
 .feed-item > summary .badge { margin-left: 8px; }
@@ -630,8 +667,8 @@ function toLogin() {
 let LANG = "ja";
 const NEUTRAL_API = /^\/api\/(me|languages|signout-everywhere)\b/;
 /** JSON API call. quiet: no toast on failure (background requests report their own way). */
-async function api(path, method = "GET", body, { quiet = false } = {}) {
-  if (path.startsWith("/api/") && !NEUTRAL_API.test(path)) path = "/api/" + LANG + path.slice(4);
+async function api(path, method = "GET", body, { quiet = false, lang = LANG } = {}) {
+  if (path.startsWith("/api/") && !NEUTRAL_API.test(path)) path = "/api/" + lang + path.slice(4);
   const init = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
   if (method !== "GET") {
     init.headers["X-Requested-With"] = "flash";
@@ -982,7 +1019,7 @@ function syncNav(inLang, tab) {
   $("nav.tabs").style.visibility = inLang ? "" : "hidden";
   document.querySelectorAll("[data-path]").forEach((a) => {
     a.href = inLang ? href(a.dataset.path) : "#/" + a.dataset.path;
-    a.classList.toggle("on", a.dataset.tab === tab);
+    a.classList.toggle("on", a.dataset.tab === (["topics", "lessons", "feedback"].includes(tab) ? "cards" : tab));
   });
 }
 
@@ -1004,11 +1041,11 @@ async function viewHome(tok) {
     const n = todo(l);
     const counts = !x.notes ? ["No cards yet. Add words with the ", h("code", null, "/mcp/" + l), " connector."]
       : n ? [h("b", null, x.due_reviews), " due", x.new_cards ? [" · ", h("b", null, x.new_cards), " new"] : null]
-      : ["All done for now ✓"];
+      : ["All done for now ✓", h("span", { class: "nextdue" })];
     // The button starts a session; the rest of the card opens the review home (size picker, forecast).
     const go = n ? h("a", { class: "go", href: `#/${l}/review/start` }, x.due_reviews ? `Review ${n}` : `Learn ${n} new`)
       : h("span", { class: "go quiet" }, "Open");
-    return h("div", { class: "panel lang-card" + (x.notes ? "" : " empty"), onclick: (e) => {
+    return h("div", { class: "panel lang-card" + (x.notes ? "" : " empty"), "data-l": l, onclick: (e) => {
         if (!e.target.closest("a")) location.hash = `#/${l}/${x.notes ? "review" : "cards"}`;
       } },
       h("a", { class: "nm", lang: l, href: `#/${l}/${x.notes ? "review" : "cards"}` }, LANGS[l].name,
@@ -1022,6 +1059,11 @@ async function viewHome(tok) {
     h("h2", null, "Languages"),
     h("div", { class: "langs" }, (shown.length ? shown : all).map(card)),
     ...(shown.length && rest.length ? [more] : []));
+  // Nothing due: say when the next reviews come (best effort).
+  for (const l of shown.filter((l) => !todo(l))) api("/api/due_forecast" + qs({ days: 2, tz: localTz() }), "GET", undefined, { quiet: true, lang: l }).then((f) => {
+    const el = $(`.lang-card[data-l="${l}"] .nextdue`), [today, tomorrow] = f?.days || [];
+    if (el && tok === seq) el.textContent = today?.reviews ? ` · ${today.reviews} more later today` : tomorrow?.reviews ? ` · ${tomorrow.reviews} tomorrow` : "";
+  }).catch(() => {});
 }
 
 // ---------- Outbox ----------
@@ -1166,15 +1208,16 @@ function cardPicker() {
   const reload = () => { R.loaded = false; R.fcKey = null; route(); };
   const opt = (k) => h("option", { value: k, selected: k === cardPick() }, pickText(k));
   return h("div", { class: "cardpick" },
-    h("select", { id: "cardpick", "aria-label": "Cards to review", onchange: (e) => { R.pick = { lang: LANG, key: e.target.value }; reload(); } },
-      opt(""),
-      h("optgroup", { label: "Words" }, opt("words"), L().wordDirs.map((d) => opt(d))),
-      h("optgroup", { label: "Sentences" }, opt("sentences"), BASIC_DIRS.map((d) => opt(d)))),
+    h("label", null, h("span", null, "Cards"),
+      h("select", { id: "cardpick", "aria-label": "Cards to review", onchange: (e) => { R.pick = { lang: LANG, key: e.target.value }; reload(); } },
+        opt(""),
+        h("optgroup", { label: "Words" }, opt("words"), L().wordDirs.map((d) => opt(d))),
+        h("optgroup", { label: "Sentences" }, opt("sentences"), BASIC_DIRS.map((d) => opt(d))))),
     h("label", null, h("input", { type: "checkbox", id: "notdue", checked: R.practice, onchange: (e) => {
       R.practice = e.target.checked; store.set("practice", R.practice ? "1" : "0"); reload(); } }),
-      ` include cards not due (ratings ${R.record ? "saved" : "not saved"})`),
+      h("span", null, "Include cards not due ", h("small", null, `(ratings ${R.record ? "saved" : "not saved"})`))),
     window.speechSynthesis ? h("label", null, h("input", { type: "checkbox", id: "listen", checked: listenOn(), onchange: (e) => store.set("listen." + LANG, e.target.checked ? "1" : "") }),
-      ` listen instead of reading ${L().label}`) : null);
+      h("span", null, `Listen instead of reading ${L().label}`)) : null);
 }
 const practising = () => R.practice || !!only;
 const saving = () => (only ? only.save : !R.practice || R.record);
@@ -1304,12 +1347,13 @@ function forecastView() {
     }),
     { k: "later", label: "+", n: later, rv: later, nw: 0, text: `Later than ${nDays === 7 ? "a week" : "2 weeks"}: ${later} reviews` }];
   if (cols.every((c) => !c.n)) return null;
-  const max = Math.max(1, ...cols.map((c) => c.n));
+  // "Later" holds every remaining card: it is cut at the tallest day instead of flattening the days.
+  const max = Math.max(1, ...cols.slice(0, -1).map((c) => c.n));
   const detail = h("div", { class: "fc-detail", "aria-live": "polite" }, cols[R.fcSel]?.text);
   const btns = cols.map((c, i) => {
-    const hpx = c.n ? Math.max(3, Math.round((c.n / max) * 38)) : 0;
+    const hpx = c.n ? Math.max(3, Math.round((Math.min(c.n, max) / max) * 38)) : 0;
     const nh = c.n ? Math.round((c.nw / c.n) * hpx) : 0;
-    return h("button", { type: "button", class: "fc-col" + (c.today ? " today" : "") + (c.k === "now" ? " now" : "") + (i === R.fcSel ? " sel" : ""),
+    return h("button", { type: "button", class: "fc-col" + (c.today ? " today" : "") + (c.k === "now" ? " now" : "") + (c.n > max ? " cut" : "") + (i === R.fcSel ? " sel" : ""),
       "aria-label": c.text,
       onclick: () => { R.fcSel = i; btns.forEach((x, j) => x.classList.toggle("sel", j === i)); detail.textContent = c.text; } },
       h("span", { class: "n" }, c.n || ""),
@@ -1384,8 +1428,8 @@ function limitInfo() {
   if (!n || practising()) return null;
   const k = Math.min(n, MORE_NEW);
   return h("div", { style: "margin-bottom:12px" },
-    h("p", { class: "muted" }, `Daily limit of new words reached (${R.counts.new_today.introduced} started today); ${n} more waiting.`),
-    h("button", { type: "button", id: "morenew", onclick: async () => {
+    h("p", { class: "muted" }, `Daily limit of new words reached (${R.counts.new_today.introduced} started today). ${n} more waiting.`),
+    h("button", { type: "button", id: "morenew", class: R.screen === "home" ? "primary" : null, onclick: async () => {
       if (R.busy) return;
       R.busy = true;
       try { await api("/api/more_new", "POST", { count: k, tz: localTz() }); } catch { return; } finally { R.busy = false; }
@@ -1400,14 +1444,16 @@ function drawHome() {
   ensureForecast();
   const fc = cardPick() ? null : forecastView(); // the forecast counts every card
   if (!practising() && !total) {
-    main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
+    const [today, tomorrow] = (!cardPick() && R.fc?.days) || [];
+    main.replaceChildren(...topInfo(), h("div", { class: "panel done home" },
       h("div", { class: "big" }, "Nothing due"),
-      cardPicker(),
-      h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available${c.new_notes_waiting ? "" : newTodayText(c)}`),
+      h("p", { class: "sub" }, today?.reviews ? `${today.reviews} more later today.` : tomorrow?.reviews ? `Next: ${tomorrow.reviews} tomorrow.` : "You are up to date.",
+        c.new_notes_waiting ? "" : newTodayText(c).replace(" · ", " ")),
       limitInfo(),
-      fc,
       R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
-      h("button", { onclick: () => { R.loaded = false; R.fcKey = null; route(); } }, "Check again")));
+      h("button", { onclick: () => { R.loaded = false; R.fcKey = null; route(); } }, "Check again"),
+      cardPicker(),
+      fc));
     return;
   }
   const pick = pickedSize();
@@ -1421,11 +1467,12 @@ function drawHome() {
     onclick: () => { store.set("sessionSize", o.key); drawReview(); } }, o.label, o.sub ? h("small", null, o.sub) : null));
   main.replaceChildren(...topInfo(), h("div", { class: "panel home" },
     h("div", { class: "big" }, practising() ? "Practice" : `${total} to review`),
-    h("p", { class: "sub" }, practising() ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} cards due · ${c.new_cards_available ?? 0} new${dueCards() > total ? ", some asked together" : ""}${newTodayText(c)}. How many now?`),
+    h("p", { class: "sub" }, practising() ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} cards due · ${c.new_cards_available ?? 0} new${dueCards() > total ? ", some asked together" : ""}`,
+      !practising() && newTodayText(c) ? h("small", null, newTodayText(c).slice(3)) : null),
     opts.length > 1 ? h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons) : null,
     h("button", { class: "primary start", id: "start", onclick: () => startSession(sel.n) }, `Start ${sel.n}`),
     cardPicker(),
-    h("div", { style: "margin-top:16px" }, fc)));
+    fc));
   $("#start")?.focus({ preventScroll: true });
 }
 
@@ -1763,6 +1810,39 @@ function rateAll(asks, rt) {
 const together = (p) => !R.split && p.ask.every((a) =>
   R.auto[a.card_id] === R.auto[p.ask[0].card_id] && R.ratings[a.card_id] === R.ratings[p.ask[0].card_id]);
 
+/**
+ * A wrong answer with the letters that differ from the closest accepted answer marked, and a gap
+ * where something is missing. Left plain when they have little in common, and for Arabic (marking
+ * single letters would break their joining).
+ */
+function diffMarks(typed, accepted) {
+  const a = [...typed], same = (x, y) => normLocal(x, true) === normLocal(y, true);
+  let best = null;
+  for (const exp of AR_RE.test(typed) ? [] : accepted) {
+    const b = [...String(exp).replace(/[\s.!?。！？]+$/, "")];
+    if (!b.length || a.length * b.length > 10000) continue;
+    // t[i][j]: longest common subsequence of a from i and b from j.
+    const t = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+      t[i][j] = same(a[i], b[j]) ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    const score = t[0][0] / Math.max(a.length, b.length);
+    if (score >= 0.5 && (!best || score > best.score)) best = { score, b, t };
+  }
+  if (!best) return typed;
+  const { b, t } = best, out = [];
+  // Runs of [kind, text]: "" same, "x" wrong or extra, "gap" missing.
+  const push = (kind, ch) => { const last = out[out.length - 1]; if (last && last[0] === kind) last[1] += ch; else out.push([kind, ch]); };
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && same(a[i], b[j])) { push("", a[i++]); j++; }
+    else if (j >= b.length || (i < a.length && t[i + 1][j] >= t[i][j + 1])) push("x", a[i++]);
+    else { push("gap", ""); j++; }
+  }
+  // A gap next to a wrong letter is the same mistake: one mark is enough.
+  return out.filter(([k], n) => k !== "gap" || (out[n - 1]?.[0] !== "x" && out[n + 1]?.[0] !== "x"))
+    .map(([k, text]) => (k === "x" ? h("mark", null, text) : k === "gap" ? h("span", { class: "gap", title: "something is missing here" }) : text));
+}
+
 function resultView(item, p) {
   const menu = [], one = together(p);
   const menuItem = (label, hint, a, act) => h("button", { type: "button", onclick: () => { act(); drawReview(); } },
@@ -1802,7 +1882,7 @@ function resultView(item, p) {
         h("span", { class: "small" }, h("span", { class: "face-name" }, faceLabel(a.face)),
           r?.close && !r?.correct ? h("span", { class: "muted" }, " · almost") : null)),
       R.results && !repeat ? h("div", { class: "yours" + (ans ? "" : " blank") },
-        h("span", { class: "lead" }, "you"), h("span", { lang: ans ? langFor(a.face, ans) : null }, ans || "(blank)")) : null,
+        h("span", { class: "lead" }, "you"), h("span", { lang: ans ? langFor(a.face, ans) : null }, !ans ? "(blank)" : ok || r?.reading ? ans : diffMarks(ans, [...expected, text, ...others]))) : null,
       h("div", { class: "expected", lang }, model || text),
       others.length ? h("div", { class: "also", lang }, h("span", { lang: "en" }, "also:"), others.map((x) => h("div", null, x))) : null,
       // "いぬ/犬": the kanji part is judged on its own (and recorded on the meaning>kanji card, if any).
@@ -1971,10 +2051,8 @@ async function viewSettings(tok) {
     h("option", { value: "single" }, "One card at a time"));
   modeSel.value = LANG !== "ja" && askMode() === "same_script" ? "grouped" : askMode();
   const inLang = !!curTab();
-  const recordBox = h("input", { type: "checkbox", checked: R.record, disabled: !R.practice, onchange: (e) => {
+  const recordBox = h("input", { type: "checkbox", checked: R.record, onchange: (e) => {
     R.record = e.target.checked; store.set("practiceRecord", R.record ? "1" : "0"); reload(); } });
-  const practiceBox = h("input", { type: "checkbox", checked: R.practice, onchange: (e) => {
-    R.practice = e.target.checked; store.set("practice", R.practice ? "1" : "0"); recordBox.disabled = !R.practice; reload(); } });
   const days = h("input", { type: "number", min: "0", max: "3650", step: "1", inputmode: "numeric",
     value: server ? server.furigana_known_days : "", disabled: !server,
     onchange: async (e) => {
@@ -1993,58 +2071,47 @@ async function viewSettings(tok) {
           try { Object.assign(d, await api("/api/decks", "PUT", { name: d.name, [key]: v })); toast("Saved", false); R.loaded = false; } catch {}
           e.target.value = d[key];
         } }), "days");
-    return h("div", { class: "set-row stage-row" }, h("span", { class: "lbl" }, d.name),
+    return h("div", { class: "set-row stage-row" }, h("span", { class: "lbl muted" }, d.name),
       h("span", { class: "stage-days" }, field("production_after_days", "Production"), field("kanji_after_days", "Kanji")));
   });
 
+  const link = (to, label, hint) => h("a", { class: "set-row", href: to }, h("span", { class: "lbl" }, label, h("small", null, hint)), h("span", { class: "chev", "aria-hidden": "true" }, "›"));
+  const badge = "Notification" in window && Notification.permission === "default"
+    ? h("button", { type: "button", onclick: async (e) => {
+        try { await Notification.requestPermission(); } catch {}
+        e.target.replaceWith(h("span", { class: "muted small" }, Notification.permission === "granted" ? "On" : "Not allowed"));
+        updateBadge();
+      } }, "Allow")
+    : h("span", { class: "muted small" }, "Notification" in window && Notification.permission === "denied" ? "Not allowed" : "On");
   main.replaceChildren(...[
     inLang ? group(`Review · ${L().label}`,
       row("Deck", null, deckSel),
-      row("Questions", LANG === "ja" ? "How many answers one card asks for. “One keyboard at a time” never mixes Japanese and English."
-        : "How many answers one card asks for.", modeSel, true)) : null,
-    inLang ? group("Practice",
-      row("Practice ahead", "Also show cards that aren't due yet", practiceBox),
-      row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)) : null,
-    inLang ? group("New directions",
-      row("Harder directions later", (LANG === "ja" ? "New words start with kana → meaning; production and kanji open once that holds for the days below"
-        : `New words start with ${L().label} → meaning; production opens once that holds for the days below`) + ", 5 words a day. Started cards don't change.",
+      row("Questions", LANG === "ja" ? "“One keyboard at a time” never mixes Japanese and English answers." : null, modeSel, true),
+      row("Harder directions later", LANG === "ja" ? "New words start with kana → meaning. Production and kanji open once that holds, 5 words a day."
+        : `New words start with ${L().label} → meaning. Production opens once that holds, 5 words a day.`,
         h("input", { type: "checkbox", checked: !!server?.staged_directions, disabled: !server, onchange: async (e) => {
           try { server = await api("/api/settings", "PUT", { staged_directions: e.target.checked }); toast("Saved", false); reload(); }
           catch { e.target.checked = !e.target.checked; }
-        } })), stageRows) : null,
-    inLang && LANG === "ja" ? group("Furigana",
-      row("Hide a reading after", "Days of reliable reading (kanji → kana card) before its furigana is hidden. Shared with your teacher.",
-        h("span", { class: "unit" }, days, "days"), true)) : null,
-    inLang ? group("Teacher",
-      h("a", { class: "set-row", href: href("feedback") }, h("span", { class: "lbl" }, "Feedback & answers to grade",
-        h("small", null, "Notes from your teacher, and answers you sent with “Grade later”")), h("span", { class: "chev", "aria-hidden": "true" }, "›")),
-      h("a", { class: "set-row", href: href("teaching") }, h("span", { class: "lbl" }, "Teaching state (debug)",
-        h("small", null, "What your teacher keeps between lessons: items, results, plan")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))) : null,
-    inLang && "setAppBadge" in navigator ? group("Home screen",
-      h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Due count on the app icon",
-        h("small", null, "Add this page to your home screen (Share › Add to Home Screen) for a " + L().label +
-          " shortcut. Its icon shows the cards due, updated when you open it. iOS needs notifications allowed for the count.")),
-        "Notification" in window && Notification.permission === "default"
-          ? h("button", { type: "button", onclick: async (e) => {
-              try { await Notification.requestPermission(); } catch {}
-              e.target.replaceWith(h("span", { class: "muted small" }, Notification.permission === "granted" ? "On" : "Not allowed"));
-              updateBadge();
-            } }, "Allow")
-          : h("span", { class: "muted small" }, "Notification" in window && Notification.permission === "denied" ? "Not allowed" : "On"))) : null,
-    group("Languages",
-      h("a", { class: "set-row", href: "#/" }, h("span", { class: "lbl" }, "All languages",
-        h("small", null, "Switch between the languages you study")), h("span", { class: "chev", "aria-hidden": "true" }, "›"))),
+        } })),
+      LANG === "ja" ? row("Hide furigana after", "Days a word's reading has held. Shared with your teacher.", h("span", { class: "unit" }, days, "days")) : null) : null,
+    inLang ? h("details", { class: "set-group" }, h("summary", null, "Advanced"),
+      row("Save practice ratings", "For cards that aren't due yet. Off: answers are checked, your schedule is untouched.", recordBox),
+      stageRows.length ? h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Days before harder directions",
+        h("small", null, "How long the first direction must hold, per deck. Started cards don't change."))) : null,
+      stageRows,
+      "setAppBadge" in navigator ? h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Due count on the app icon",
+        h("small", null, `Add this page to your home screen for a ${L().label} shortcut. iOS needs notifications allowed for the count.`)), badge) : null,
+      link(href("teaching"), "Teaching state", "What your teacher keeps between lessons")) : null,
     group("Account",
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Signed in", h("small", null, me?.email || "")),
         h("button", { type: "button", onclick: logout }, "Log out")),
       h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Other devices and teachers",
         h("small", null, "After a lost phone or a changed password")),
-        h("button", { type: "button", onclick: signOutEverywhere }, "Sign out everywhere")),
-      // For debugging: which build is live.
-      h("div", { class: "set-row" }, h("span", { class: "lbl" }, "Version",
-        h("small", { class: "mono" }, me?.version?.commit
-          ? `${me.version.commit} · deployed ${me.version.deployed_at ? fmtDate(me.version.deployed_at) : "?"}`
-          : "development build"))))].filter(Boolean));
+        h("button", { type: "button", onclick: signOutEverywhere }, "Sign out everywhere"))),
+    // For debugging: which build is live.
+    h("p", { class: "hint mono", style: "text-align:center" }, me?.version?.commit
+      ? `${me.version.commit} · deployed ${me.version.deployed_at ? fmtDate(me.version.deployed_at) : "?"}`
+      : "development build")].filter(Boolean));
 }
 
 // ---------- Topics and lessons ----------
@@ -2060,8 +2127,9 @@ async function loadPage(tok, path, what) {
   if (!v) main.replaceChildren(h("p", { class: "muted" }, `Could not load the ${what}.`));
   return v;
 }
-const pageLinks = (on) => h("nav", { class: "subtabs" }, [["cards", "All cards"], ["topics", "Topics"], ["lessons", "Lessons"]].map(([t, label]) =>
-  h("a", { href: t === "cards" ? cardsHref() : href(t), "aria-current": t === on ? "page" : null }, label)));
+const pageLinks = (on) => h("nav", { class: "subtabs" }, [["cards", "All cards"], ["topics", "Topics"], ["lessons", "Lessons"], ["feedback", "Feedback"]].map(([t, label]) =>
+  h("a", { href: t === "cards" ? cardsHref() : href(t), "aria-current": t === on ? "page" : null }, label,
+    t === "feedback" && R.unseen && on !== t ? h("span", { class: "fcount" }, R.unseen) : null)));
 
 async function viewTopics(tok) {
   const topics = await loadPage(tok, "/api/topics", "topics");
@@ -2073,25 +2141,28 @@ async function viewTopics(tok) {
       h("div", { class: "muted small" }, [`${t.words} word${t.words === 1 ? "" : "s"}`, t.new ? `${t.new} new` : "",
         t.known_by_ear_pct == null ? "" : `by ear ${t.known_by_ear_pct}%`,
         t.known_in_production_pct == null ? "" : `saying it ${t.known_in_production_pct}%`].filter(Boolean).join(" · "))),
-    h("p", { class: "muted small" }, "Weakest first"),
+    h("p", { class: "muted small" }, "Words, weakest first"),
     h("div", { class: "wordlist" }, [...t.list].sort((a, b) => weak(a) - weak(b)).map(noteLink)))))
     : h("p", { class: "muted" }, "No topics yet. Your teacher puts words in topics."));
 }
 
+/** Exercise results in the rating colours. */
+const EX_RATING = { right: "good", unprompted: "good", right_after_hint: "hard", wrong: "again" };
 async function viewLessons(tok) {
   const v = await loadPage(tok, "/api/lessons", "lessons");
   if (!v) return;
   const mins = (l) => Math.round((Date.parse(l.ended_at) - Date.parse(l.started_at)) / 60000);
   main.replaceChildren(pageLinks("lessons"), v.lessons.length ? h("div", { class: "panel" }, v.lessons.map((l) => h("details", { class: "feed-item" },
-    h("summary", null, h("strong", null, fmtDate(l.started_at)),
+    h("summary", null, h("strong", { title: fmtDate(l.started_at) }, new Date(l.started_at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })),
+      h("span", { class: "when small" }, relTime(l.started_at)),
       h("div", { class: "muted small" }, [l.ended_reason || l.ended_by === "auto" ? "" : `${mins(l)} min`, l.reviews ? `${l.reviews} reviews` : "", l.added.length ? `${l.added.length} added` : "",
         l.exercises.length ? `${l.exercises.length} exercise${l.exercises.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · "))),
     l.lesson_note ? h("p", { class: "pre" }, l.lesson_note) : null,
     l.next_steps ? h("p", { class: "pre muted" }, "Next: ", l.next_steps) : null,
     l.added.length ? [h("p", { class: "muted small" }, "Added"), h("div", { class: "wordlist" }, l.added.map(noteLink))] : null,
     l.exercises.length ? [h("p", { class: "muted small" }, "Exercises"), l.exercises.map((x) => h("div", { class: "exline" },
-      h("span", { class: "badge" }, x.result.replaceAll("_", " ")), " ", h("span", { lang: L().htmlLang }, plain(x.prompt)),
-      x.prompt_en ? h("span", { class: "muted" }, " · " + x.prompt_en) : null,
+      h("div", null, h("span", { lang: L().htmlLang }, plain(x.prompt)), h("span", { class: "badge", "data-r": EX_RATING[x.result] }, x.result.replaceAll("_", " "))),
+      x.prompt_en ? h("div", { class: "muted small" }, x.prompt_en) : null,
       x.answer ? h("div", { class: "muted small" }, "You: ", h("span", { lang: L().htmlLang }, plain(x.answer))) : null))] : null)))
     : h("p", { class: "muted" }, "No lessons yet."));
 }
@@ -2164,12 +2235,12 @@ async function viewFeedback(tok) {
       h("a", { class: "push hit", href: href("cards/") + encodeURIComponent(x.note_id) }, "card")),
     faceLine({ ...x.faces, type: x.type }, x),
     h("div", { class: "you" }, "You: ", h("span", { lang: isJaText(x.answer) ? "ja" : null }, x.answer || "(blank)"))));
-  main.replaceChildren(
+  main.replaceChildren(pageLinks("feedback"),
     h("h2", null, "From your teacher"),
     fbItems.length ? h("div", { class: "panel" }, fbItems) : h("p", { class: "hint" }, "No feedback yet."),
     h("h2", null, "Waiting for grading", h("span", { class: "n" }, pend.pending ?? 0)),
     pendItems.length ? h("div", { class: "panel" }, pendItems)
-      : h("p", { class: "hint" }, "Nothing waiting. Use “Grade later” on a card to send a free answer to your teacher."));
+      : h("p", { class: "hint" }, "Nothing waiting. To send an answer to your teacher, pick “Let my teacher grade it” in a card's ⋯ menu."));
   const unseen = (fb.items || []).filter((x) => !x.seen).map((x) => x.review_id);
   if (unseen.length) api("/api/feedback/seen", "POST", { review_ids: unseen }).then(() => { R.unseen = Math.max(0, R.unseen - unseen.length); }).catch(() => {});
 }
@@ -2571,11 +2642,13 @@ function drawDetail(note) {
         rs.map((r) => h("span", { class: `hs r-${r.rating}${r.early ? " early" : ""}`, title: `${r.rating}${r.early ? " (early, not scheduled)" : ""} · ${fmtDate(r.reviewed_at)}` },
           String(r.rating || "?")[0].toUpperCase()))) : null);
   }));
+  const HIST_ROWS = 8;
+  const rating = (r) => { const t = typeof r === "number" ? RATINGS[r - 1] || r : r; return h("span", { class: "badge", "data-r": t }, t); };
   const hist = [...(note.history || [])].sort((a, b) => String(b.reviewed_at).localeCompare(String(a.reviewed_at)));
   const histT = hist.length
     ? table(["When", "Direction", "Rating", "Source", "Answer", "Teacher"], hist.map((r) => [h("span", { title: fmtDate(r.reviewed_at) }, relTime(r.reviewed_at)),
-        dirShort(r.direction), typeof r.rating === "number" ? RATINGS[r.rating - 1] || r.rating : r.rating, r.source || "", h("span", { lang: isJaText(r.answer) ? "ja" : null }, r.answer || ""),
-        h("span", { lang: isJaText(r.feedback) ? "ja" : null }, r.feedback || "")]), [], [4, 5])
+        dirShort(r.direction), rating(r.rating), r.source === "ui" ? "app" : r.source || "", h("span", { lang: isJaText(r.answer) ? "ja" : null }, r.answer || ""),
+        h("span", { lang: isJaText(r.feedback) ? "ja" : null }, r.feedback || "")]), [], [4, 5], "hist" + (hist.length > HIST_ROWS ? " short" : ""))
     : h("p", { class: "hint" }, "No reviews yet.");
 
   const waiting = (note.waiting_for_grading || []).length
@@ -2597,17 +2670,18 @@ function drawDetail(note) {
     h("h2", null, "Memory by direction"), sched,
     h("h2", null, isWord ? "Word" : "Basic note"), form,
     h("h2", null, "Directions"), dirs,
-    h("h2", null, "History"), histT].filter(Boolean));
+    h("h2", null, "History", h("span", { class: "n" }, hist.length || "")), histT,
+    hist.length > HIST_ROWS ? h("button", { class: "more", onclick: (e) => { $("table.short")?.classList.remove("short"); e.target.remove(); } }, `Show all ${hist.length}`) : null].filter(Boolean));
 }
 
 /** wideCols: free-text columns (wrap, full width on a phone). data-label feeds the phone layout, where the header row is hidden. */
-function table(headers, rows, numCols = [], wideCols = []) {
+function table(headers, rows, numCols = [], wideCols = [], cls = headers.length === 2 ? "kv" : null) {
   const cell = (c, i) => {
     const td = h("td", { "data-label": headers[i] }, c);
     td.className = [numCols.includes(i) ? "num" : "", wideCols.includes(i) ? "wide" : "", td.textContent.trim() === "" ? "empty" : ""].filter(Boolean).join(" ");
     return td;
   };
-  return h("div", { class: "tablewrap panel" }, h("table", { class: headers.length === 2 ? "kv" : null },
+  return h("div", { class: "tablewrap panel" }, h("table", { class: cls },
     h("thead", null, h("tr", null, headers.map((t, i) => h("th", { class: numCols.includes(i) ? "num" : null }, t)))),
     h("tbody", null, rows.map((r) => h("tr", null, r.map(cell))))));
 }

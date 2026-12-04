@@ -32,9 +32,9 @@ all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 
 1. Get the teacher's report on `/mcp` (instructions, language_rules, tool_notes, passing `language`);
    a few Japanese lessons have used it.
-2. If nobody misses `/mcp/<code>` (worker logs: "retired endpoint"): remove them, keeping one tools_hash.
-3. Shrink session_end (its review fields cover every language).
-4. Optional: session_end / rate / nudges with a session_id could take the language from the session.
+2. If nobody misses `/mcp/<code>` (worker logs: "retired endpoint"): remove them, keeping one tools_hash. Their
+   rules already describe the new session_end, which only /mcp has (src/session-end.ts).
+3. Optional: session_end / rate / nudges with a session_id could take the language from the session.
 
 ### Teacher requests (3 Dec list, after lesson 47)
 
@@ -55,8 +55,7 @@ Bigger:
   with ids and fronts only, or a count only.
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2
   lessons, used by `topics`) on search_notes too.
-- Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words
-  (session_start has them; the UI uses /api, not MCP); ask_mode "grouped" and include_held_cards
+- Smaller tool surface (update_note, set_schedule, stats and stale_words are gone from /mcp since 4 Dec): ask_mode "grouped" and include_held_cards
   only if the UI uses them.
 
 Ours (not on the teacher's list):

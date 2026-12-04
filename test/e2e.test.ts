@@ -481,7 +481,7 @@ describe("oauth + mcp end to end", () => {
     // Short instructions; the language's rules come with session_start.
     expect(init.result.instructions.length).toBeLessThan(1200);
     const tools = (await mcp("tools/list", {}, "/mcp")).result.tools as { name: string; inputSchema: any }[];
-    expect(tools).toHaveLength(27); // the languages' 26 + tool_notes
+    expect(tools).toHaveLength(23); // the languages' 22 + tool_notes
     // Only the user's languages (earlier tests created ja, de, en, pt and ar decks).
     expect(tools[0]!.inputSchema.properties.language.enum).toEqual(["ja", "de", "en", "pt", "ar"]);
 
@@ -508,7 +508,7 @@ describe("oauth + mcp end to end", () => {
 
     const start = JSON.parse((await all("session_start", { language: "de", include_due: false })).text);
     expect(start.language_rules).toMatch(/German/);
-    expect(start.tool_notes_for).toEqual(expect.arrayContaining(["session_end"]));
+    expect(start.tool_notes_for).toEqual(expect.arrayContaining(["lookup"]));
     expect(start.tool_notes_for).not.toContain("add_basic");
     // Every supported language, studied or not: list_decks without language, then start one.
     const listed = () =>

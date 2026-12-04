@@ -17,6 +17,10 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-04T20:15Z",
+    text: "session_end is simpler (reconnect to see it): one list, words, with a result for each: again | hard | good | easy, used_well | used_badly, seen, or new. It replaces reviews, nudges, seen, add_words and add_basic, which still work until you reconnect. For item results, put item_ids on the exercise. Removed: update_note (use update_notes), set_schedule, stats and stale_words (session_start has them).",
+  },
+  {
     at: "2026-12-04T17:31Z",
     text: "Every deploy now has a new server_version, and these entries carry their time; session_start changes_days lists the last N days. session_start include picks parts of the brief, list_limit shortens its lists, known_rules skips language_rules you already have. settings topic_descriptions gives a topic a short description; known topics then show it instead of their words. The app has Topics and Lessons pages; a lesson lists the notes added in it, so lesson-NN tags are no longer needed.",
   },
