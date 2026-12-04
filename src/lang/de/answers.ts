@@ -226,7 +226,9 @@ export function checkAnswerDe(face: string, answer: string, accept: string[], op
     }
     if (parts.word === false && !nearMiss) return { correct: false, close: false, warnings: [], parts };
     const allRight = Object.values(parts).every(Boolean);
-    return { correct: allRight, close: !allRight, warnings: allRight ? warnings : [], parts };
+    // The article is part of the word: a wrong (or missing) one is a miss, a wrong plural only "almost".
+    const close = !allRight && parts.article !== false;
+    return { correct: allRight, close, warnings: allRight ? warnings : [], parts };
   }
 
   // Simple mode: any accepted form, articles ignored on both sides.

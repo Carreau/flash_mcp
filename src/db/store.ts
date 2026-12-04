@@ -1614,6 +1614,9 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     ask_mode?: AskMode;
     /** Practice ahead: also return cards not due yet (after the due ones), ignoring the sibling gap. */
     include_not_due?: boolean;
+    /** Review links (web UI): only these cards / notes, and new notes past the daily budget. */
+    cards?: string[];
+    no_budget?: boolean;
     /** Learner's zone for "today" in the new-note budget. */
     tz?: string;
     /** Precomputed budget (session_start). */
@@ -1633,7 +1636,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const { ahead, results } = due;
     const picked = this.pickDueNotes(
       results,
-      { limit: opts.limit ?? 20, new_limit: opts.new_limit, include_new: opts.include_new },
+      {
+        limit: opts.limit ?? 20,
+        new_limit: opts.new_limit,
+        include_new: opts.include_new,
+        no_budget: opts.no_budget,
+      },
       budget,
       now,
     );
@@ -1733,7 +1741,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       returned_cards: returnedCards,
       ...counts,
       new_today: this.newTodayView(budget),
-      ...(inbox ?? {}),
+      // Notes askable now (the web UI asks one note at a time), and new ones held back by the daily limit.
+      ...(inbox ? { ...inbox, notes_available: picked.notesAvailable, new_notes_waiting: picked.newWaiting } : {}),
       notes_returned: items.length,
       items,
     };

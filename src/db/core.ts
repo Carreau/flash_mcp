@@ -14,7 +14,14 @@ import {
 } from "../model/scheduler";
 import { formatLocal, isValidTz, localDayBounds, parseTime } from "../model/time";
 import { BASIC_DIRECTIONS, type BasicDirection, DEFAULT_BASIC_DIRECTIONS } from "../model/directions";
-import { GROUP_PREFIX, type LanguageSchema, type LanguageTables, TOPIC_PREFIX } from "./schema";
+import {
+  GROUP_PREFIX,
+  type LanguageSchema,
+  type LanguageTables,
+  STAGE_DAYS,
+  type StageWait,
+  TOPIC_PREFIX,
+} from "./schema";
 import { type BaseNoteFieldUpdate, type BaseNoteInsert, Writes } from "./writes";
 import { Teaching, type TeachItemInput, type TeachPlanInput, type TeachingInput } from "./teaching";
 import type { ItemKind, ItemStatus } from "../model/teaching";
@@ -112,6 +119,8 @@ export interface CoreCardRow<D extends string = string> extends SchedState {
   created_at: number;
   /** JSON SchedState imported from another tool; replays start from it. */
   initial_state?: string | null;
+  /** The deck's stage_days, read with the siblings (ratingReadQuery). */
+  stage_days?: string | null;
 }
 
 /** An answer waiting for grading, as planRatings reads it. */
@@ -434,6 +443,8 @@ export interface DueQuery<D extends string = string> {
   sibling_gap_hours?: number;
   /** Practice ahead: also return cards not due yet (after the due ones), ignoring the sibling gap. */
   include_not_due?: boolean;
+  /** Only these cards (card ids, or note ids for all their cards), even suspended or waiting for grading. */
+  cards?: string[];
 }
 
 /** A due-card row: card fields, note type, notes/trap/extra, deck name (plus the face columns, see dueRows). */
@@ -654,7 +665,7 @@ export class StoreCore<
   }
 
   /**
-   * Staged directions on card alias c (no bindings). gated: a never-reviewed card whose direction
+   * Staged directions on card alias c in deck alias d (no bindings). gated: a never-reviewed card whose direction
    * waits for another one; locked: and that one isn't stable yet. A review starts the card, and a
    * sooner / due / unsuspend nudge opens it by hand: neither is gated any more.
    */
@@ -662,7 +673,7 @@ export class StoreCore<
     const stages = Object.entries(this.schema.stages ?? {});
     if (!stages.length) return { gated: "0", locked: "0" };
     const t = this.t;
-    const pick = (f: (s: { from: string; days: number }) => string) =>
+    const pick = (f: (s: { from: string; wait: StageWait }) => string) =>
       `CASE c.direction ${stages.map(([d, s]) => `WHEN '${d}' THEN ${f(s)}`).join(" ")} END`;
     const from = `g.note_id = c.note_id AND g.suspended = 0 AND g.direction = ${pick((s) => `'${s.from}'`)}`;
     const gated = `(c.state = 0
@@ -670,7 +681,7 @@ export class StoreCore<
       AND EXISTS (SELECT 1 FROM ${t.cards} g WHERE ${from})
       AND NOT EXISTS (SELECT 1 FROM card_nudges u WHERE u.user_id = c.user_id AND u.card_id = c.id
                         AND u.action IN ('sooner', 'due', 'unsuspend')))`;
-    const stable = `EXISTS (SELECT 1 FROM ${t.cards} g WHERE ${from} AND g.state != 0 AND g.stability >= ${pick((s) => String(s.days))})`;
+    const stable = `EXISTS (SELECT 1 FROM ${t.cards} g WHERE ${from} AND g.state != 0 AND g.stability >= ${pick((s) => `COALESCE(json_extract(d.stage_days, '$.${s.wait}'), ${STAGE_DAYS[s.wait]})`)})`;
     return { gated, locked: `(${gated} AND NOT ${stable})` };
   }
 
@@ -867,7 +878,7 @@ export class StoreCore<
     const t = this.t;
     const { results } = await this.db
       .prepare(
-        `SELECT d.id, d.name, d.description, d.default_directions, d.basic_directions, d.new_order,
+        `SELECT d.id, d.name, d.description, d.default_directions, d.basic_directions, d.new_order, d.stage_days,
            (SELECT COUNT(*) FROM ${t.notes} n WHERE n.deck_id = d.id) AS notes,
            (SELECT COUNT(*) FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
               WHERE n.deck_id = d.id AND c.suspended = 0) AS cards,
@@ -887,14 +898,19 @@ export class StoreCore<
         default_directions: string | null;
         basic_directions: string | null;
         new_order: string | null;
+        stage_days: string | null;
       }>();
-    return results.map(({ basic_directions, new_order, ...d }) => {
+    const waits = new Set(Object.values(this.schema.stages ?? {}).map((s) => s.wait));
+    return results.map(({ basic_directions, new_order, stage_days, ...d }) => {
+      const days = { ...STAGE_DAYS, ...parseJson<Partial<typeof STAGE_DAYS>>(stage_days, {}) };
       const basic = parseJson<BasicDirection[] | null>(basic_directions, null);
       return {
         ...d,
         default_directions: parseJson<D[] | null>(d.default_directions, null),
         ...(basic ? { basic_directions: basic } : {}),
         ...(new_order ? { new_order } : {}),
+        ...(waits.has("production") ? { production_after_days: days.production } : {}),
+        ...(waits.has("kanji") ? { kanji_after_days: days.kanji } : {}),
       };
     });
   }
@@ -1043,8 +1059,16 @@ export class StoreCore<
       apply_to_existing?: boolean;
       /** Order of new notes in get_due; null = back to the default (card due date, ≈ oldest first). */
       new_order?: NewOrder | null;
+      /** Staged directions: days of stable recognition before production / kanji open; null = default. */
+      production_after_days?: number | null;
+      kanji_after_days?: number | null;
     },
   ) {
+    for (const k of ["production_after_days", "kanji_after_days"] as const) {
+      const v = opts[k];
+      if (v != null && !(Number.isInteger(v) && v >= 0 && v <= 365))
+        throw new UserError(`${k} must be a whole number from 0 to 365`);
+    }
     const deck = await this.getDeck(name);
     if (!deck) throw new UserError(`No deck "${name}"`);
     if (opts.new_order != null && !NEW_ORDERS.includes(opts.new_order))
@@ -1070,6 +1094,19 @@ export class StoreCore<
         ),
     );
     if (opts.new_order !== undefined) w.pre.push(this.deckNewOrderStatement(deck.id, opts.new_order));
+    // json_patch: a field left out keeps its value, null removes it (back to the default).
+    if (opts.production_after_days !== undefined || opts.kanji_after_days !== undefined)
+      w.pre.push(
+        this.db
+          .prepare(
+            `UPDATE ${this.t.decks} SET stage_days = json_patch(COALESCE(stage_days, '{}'), ?) WHERE id = ? AND user_id = ?`,
+          )
+          .bind(
+            JSON.stringify({ production: opts.production_after_days, kanji: opts.kanji_after_days }),
+            deck.id,
+            this.userId,
+          ),
+      );
     let applied: {
       word_notes: number;
       cards_created: number;
@@ -1377,7 +1414,8 @@ export class StoreCore<
       stmts.push(
         this.db
           .prepare(
-            `SELECT s.* FROM ${notes} k CROSS JOIN ${t.cards} s ON s.note_id = k.note_id
+            `SELECT s.*, (SELECT d.stage_days FROM ${t.notes} n JOIN ${t.decks} d ON d.id = n.deck_id WHERE n.id = s.note_id) AS stage_days
+             FROM ${notes} k CROSS JOIN ${t.cards} s ON s.note_id = k.note_id
              WHERE +s.user_id = ?1 ORDER BY s.suspended, s.due, s.rowid`,
           )
           .bind(this.userId, noteArg),
@@ -1754,7 +1792,9 @@ export class StoreCore<
     const stages = (ctx.staged && this.schema.stages) || {};
     const waiting = (c: CoreCardRow<D>, sibs: readonly CoreCardRow<D>[]) => {
       const s = c.state === 0 ? stages[c.direction] : undefined;
-      return !!s && sibs.some((x) => x.direction === s.from && !x.suspended && x.stability < s.days);
+      if (!s) return false;
+      const days = parseJson<Partial<typeof STAGE_DAYS>>(c.stage_days ?? null, {})[s.wait] ?? STAGE_DAYS[s.wait];
+      return sibs.some((x) => x.direction === s.from && !x.suspended && (x.state === 0 || x.stability < days));
     };
     for (const e of easy) {
       const [dayStart] = localDayBounds(e.at, opts.tz);
@@ -2554,8 +2594,14 @@ export class StoreCore<
     const gap = opts.sibling_gap_hours != null ? opts.sibling_gap_hours * HOUR : DEFAULT_SIBLING_GAP;
     const ahead = !!opts.include_not_due;
     // Cards with an answer waiting for grading are neither asked nor counted.
-    const where = ["c.user_id = ?", "c.suspended = 0", this.notPending];
+    const where = ["c.user_id = ?"];
     const vals: unknown[] = [this.userId];
+    if (opts.cards) {
+      where.push(
+        "(c.id IN (SELECT value FROM json_each(?)) OR (c.suspended = 0 AND c.note_id IN (SELECT value FROM json_each(?))))",
+      );
+      vals.push(JSON.stringify(opts.cards), JSON.stringify(opts.cards));
+    } else where.push("c.suspended = 0", this.notPending);
     if (!ahead) {
       where.push("c.due <= ?");
       vals.push(now);
@@ -2875,11 +2921,12 @@ export class StoreCore<
    * - introduced = notes whose FIRST scheduling review (review_log row with affects_schedule = 1,
    *   or a regraded one; any source: ui, lesson, chat, self) falls on today's local date. Early
    *   answers, nudges, seen marks and bulk imports don't write such rows, so they don't count;
-   *   a word added in a lesson and quizzed does.
+   *   a word added in a lesson and quizzed does, and so does an answer still waiting for grading.
    * - backlog: due reviews now (all decks, held-back siblings included) above BACKLOG_FACTOR x the
    *   typical daily load (scheduling reviews per studied local day over the previous 14 days, at
    *   least MIN_DAILY_LOAD; DEFAULT_DAILY_LOAD without history) → budget = new_min (at least 1
    *   unless new_per_day is 0) instead of new_per_day.
+   * - "Learn more" in the app (moreNewToday) adds to the budget until the end of that day.
    */
   protected async newToday(now: number, tz: string): Promise<NewToday> {
     const q = this.newTodayQuery(now, tz);
@@ -2900,10 +2947,14 @@ export class StoreCore<
     const stmts = [
       this.db
         .prepare(
-          `SELECT COUNT(DISTINCT c.note_id) AS n FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
-           WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.reviewed_at < ?3 AND ${sched("r")}
-             AND NOT EXISTS (SELECT 1 FROM ${t.cards} c2 JOIN ${t.reviewLog} r2 ON r2.card_id = c2.id
-                             WHERE c2.note_id = c.note_id AND r2.reviewed_at < ?2 AND ${sched("r2")})`,
+          `SELECT COUNT(DISTINCT x.note_id) AS n FROM (
+             SELECT c.note_id FROM ${t.reviewLog} r JOIN ${t.cards} c ON c.id = r.card_id
+             WHERE r.user_id = ?1 AND r.reviewed_at >= ?2 AND r.reviewed_at < ?3 AND ${sched("r")}
+             UNION ALL
+             SELECT c.note_id FROM ${t.pendingAnswers} p JOIN ${t.cards} c ON c.id = p.card_id
+             WHERE p.user_id = ?1 AND p.graded_at IS NULL AND p.answered_at >= ?2 AND p.answered_at < ?3) x
+           WHERE NOT EXISTS (SELECT 1 FROM ${t.cards} c2 JOIN ${t.reviewLog} r2 ON r2.card_id = c2.id
+                             WHERE c2.note_id = x.note_id AND r2.reviewed_at < ?2 AND ${sched("r2")})`,
         )
         .bind(this.userId, start, end),
       this.db
@@ -2929,7 +2980,8 @@ export class StoreCore<
       const typical = days ? Math.max(MIN_DAILY_LOAD, reviews / days) : DEFAULT_DAILY_LOAD;
       const floor = cfg.new_per_day ? Math.min(cfg.new_per_day, Math.max(1, cfg.new_min)) : 0;
       const reduced = floor < cfg.new_per_day && (first(dueNow)?.n ?? 0) > BACKLOG_FACTOR * typical;
-      const budget = reduced ? floor : cfg.new_per_day;
+      const more = this.moreNew(settings);
+      const budget = (reduced ? floor : cfg.new_per_day) + (more.until > now ? more.count : 0);
       const remaining = Math.max(0, budget - introduced);
       return {
         introduced,
@@ -2940,6 +2992,32 @@ export class StoreCore<
       };
     };
     return { stmts, finish };
+  }
+
+  /** user_settings more_new.<language>: new notes added to the budget, until a time. */
+  private moreNew(settings: Record<string, unknown>) {
+    const all = settings.more_new as Record<string, { count: number; until: number }> | undefined;
+    return all?.[this.schema.language] ?? { count: 0, until: 0 };
+  }
+
+  /** The app's "Learn N more": at least `count` new notes can still be started today, whatever the limit. */
+  async moreNewToday(count: number, tz?: string) {
+    if (!Number.isInteger(count) || count < 1 || count > 50) throw new UserError("count must be from 1 to 50");
+    const now = this.clock();
+    const zone = this.tz(tz);
+    const settings = await this.userSettings();
+    const today = await this.newToday(now, zone);
+    const had = this.moreNew(settings);
+    const missing = Math.max(0, today.introduced + count - today.budget);
+    await this.patchUserSettings({
+      more_new: {
+        [this.schema.language]: {
+          count: (had.until > now ? had.count : 0) + missing,
+          until: localDayBounds(now, zone)[1],
+        },
+      },
+    });
+    return this.newTodayView(await this.newToday(now, zone));
   }
 
   /** new_today as reported by get_due / session_start (without the internal reserve). */
@@ -2959,7 +3037,7 @@ export class StoreCore<
    */
   protected pickDueNotes<R extends DueRow<D>>(
     results: readonly R[],
-    opts: { limit: number; new_limit?: number; include_new?: boolean },
+    opts: { limit: number; new_limit?: number; include_new?: boolean; no_budget?: boolean },
     budget: NewToday,
     now: number,
   ) {
@@ -2971,8 +3049,9 @@ export class StoreCore<
       // Practice ahead: reviews not due yet stay after everything due (and new).
       ahead: rows.every((r) => r.state !== 0 && r.due > now),
     }));
-    const today = opts.include_new === false ? 0 : budget.remaining;
-    const news = groups.filter((g) => g.budgetNew).slice(0, today);
+    const today = opts.include_new === false ? 0 : opts.no_budget ? Infinity : budget.remaining;
+    const allNew = groups.filter((g) => g.budgetNew);
+    const news = allNew.slice(0, today);
     const others = groups.filter((g) => !g.budgetNew && !g.ahead);
     const ahead = groups.filter((g) => g.ahead);
     const newCardsAvailable =
@@ -2994,7 +3073,12 @@ export class StoreCore<
     }
     while (r < nRev) picked.push(others[r++]!);
     picked.push(...ahead.slice(0, limit - picked.length));
-    return { notes: picked, newCardsAvailable };
+    return {
+      notes: picked,
+      newCardsAvailable,
+      notesAvailable: news.length + others.length,
+      newWaiting: allNew.length - news.length,
+    };
   }
 
   // ---------- study sessions ----------

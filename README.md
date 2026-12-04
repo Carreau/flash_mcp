@@ -56,7 +56,7 @@ npx wrangler kv namespace create OAUTH_KV   # -> kv_namespaces[0].id
 
 # 2. Set MCP_RESOURCE in wrangler.jsonc to https://flash-mcp.<your-subdomain>.workers.dev/mcp
 #    (your workers.dev subdomain is shown in the Cloudflare dashboard, Workers & Pages).
-#    This is the base resource; the connectors live under it (/mcp/ja, /mcp/de, /mcp/en, /mcp/pt, /mcp/ar).
+#    This is also the connector URL.
 
 # 3. Create the tables and deploy
 npx wrangler d1 migrations apply flash-mcp --remote
@@ -67,20 +67,18 @@ npm run add-user -- you@example.com "Your Name"
 ```
 
 If the URL printed by `wrangler deploy` differs from `MCP_RESOURCE`, fix `MCP_RESOURCE` and
-deploy again. Tokens are bound to that resource; the per-language connector URLs must be
-descendants of it.
+deploy again. Tokens are bound to that resource.
+
+The older one-language connectors (`…/mcp/ja`, `…/mcp/de`, …) are switched off and answer with where to
+go instead. To bring them back, set the var `LANGUAGE_ENDPOINTS` to `"on"` in wrangler.jsonc and deploy.
 
 ## Add it to claude.ai
 
-There is one connector per language, each with its own URL under `MCP_RESOURCE` (`…/mcp`):
-Japanese is `…/mcp/ja`, German is `…/mcp/de`, English (for French speakers: meanings in French) is
-`…/mcp/en`, Brazilian Portuguese (for French speakers too) is `…/mcp/pt`, Modern Standard Arabic (for English speakers) is `…/mcp/ar`. Each has its own decks, tools and instructions. Bare `…/mcp` serves all languages in one connector
-(each tool takes a `language`). They share the same login.
+One connector, `…/mcp`, serves every language (each tool takes a `language`).
 
 1. Go to **Settings → Connectors → Add custom connector**.
-2. Name it `Flashcards (Japanese)` and set the URL to
-   `https://flash-mcp.<your-subdomain>.workers.dev/mcp/ja`. Leave the advanced OAuth client ID
-   and secret empty. Repeat with `…/mcp/de` for German, `…/mcp/en` for English, `…/mcp/pt` for Portuguese or `…/mcp/ar` for Arabic.
+2. Name it `Flashcards` and set the URL to `https://flash-mcp.<your-subdomain>.workers.dev/mcp`.
+   Leave the advanced OAuth client ID and secret empty.
 3. Click **Connect**. Our login page opens. Sign in with the email and password from step 4.
 4. In a chat, enable the connector and try _"quiz me on my due Japanese cards"_ or
    _"add 犬 いぬ dog to my Japanese deck"_.
@@ -94,12 +92,12 @@ cp wrangler.example.jsonc wrangler.jsonc   # if you haven't yet (tests and dev n
 npm run cf-typegen                         # generated types for the type check
 cp .dev.vars.example .dev.vars
 npx wrangler d1 migrations apply flash-mcp --local
-npm run dev                      # http://localhost:8788/mcp/ja
+npm run dev                      # http://localhost:8788/mcp
 npm test                         # unit + store + full OAuth→MCP end-to-end tests
 ```
 
 For the MCP Inspector, run `npx @modelcontextprotocol/inspector` and point it at
-`http://localhost:8788/mcp/ja`. Create a local user with `npm run add-user` and run the printed
+`http://localhost:8788/mcp`. Create a local user with `npm run add-user` and run the printed
 command with `--local` instead of `--remote`.
 
 ## Adding another person

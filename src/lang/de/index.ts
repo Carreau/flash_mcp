@@ -6,4 +6,4 @@ export { acceptedAnswersDe, answerPartsDe, checkAnswerDe, PLURAL_ONLY, isPluralO
 
 /** Grading rules in the German MCP INSTRUCTIONS (src/mcp-de.ts). */
 export const GERMAN_RULES = `Voice lessons: judge by what was heard. Transcript spelling, capital letters and umlauts don't matter; ae/oe/ue/ss are fine for ä/ö/ü/ß, and "Kühlschrank"/"Kühl Schrank" are the same word. Near-miss spellings from speech-to-text are fine when the sound is right.
-Article and plural do matter for nouns: right word with the wrong article (or plural) is "hard", not "again"; a wrong word is "again". Show the trap and notes after the answer, and give the full noun as "der Schlüssel, die Schlüssel".`;
+Article and plural do matter for nouns: a wrong word or a wrong article is "again" (the article is part of the word); only the plural wrong is "hard". Show the trap and notes after the answer, and give the full noun as "der Schlüssel, die Schlüssel".`;

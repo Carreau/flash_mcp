@@ -11,6 +11,7 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             MCP_RESOURCE: "http://localhost/mcp",
+            LANGUAGE_ENDPOINTS: "on",
           },
         },
       }),

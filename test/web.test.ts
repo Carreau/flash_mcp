@@ -348,6 +348,14 @@ describe("web ui", () => {
     const due = await (await api("/de/due?ask_mode=same_script")).json<any>();
     expect(due.ask_mode).toBe("grouped");
     expect(due.items[0].faces.de).toBe("der Schlüssel");
+    // One note, asked once, even when several of its cards are due.
+    expect(due.notes_available).toBe(1);
+    const put = (b: object) => api("/de/decks", { method: "PUT", body: JSON.stringify(b) });
+    const deck = due.items[0].deck as string;
+    expect(await (await put({ name: deck, production_after_days: 3 })).json()).toMatchObject({
+      production_after_days: 3,
+    });
+    expect((await put({ name: deck, production_after_days: 999 })).status).toBe(400);
     // Japanese notes stay out of the German API.
     const notes = await (await api("/de/notes")).json<any[]>();
     expect(notes.map((n) => n.lemma)).toEqual(["Schlüssel"]);
@@ -364,7 +372,7 @@ describe("web ui", () => {
     expect(wrongArticle).toMatchObject({
       face: "de",
       correct: false,
-      close: true,
+      close: false,
       parts: { article: false, word: true },
     });
     const rated = await api("/de/rate", {

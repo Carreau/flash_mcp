@@ -14,8 +14,8 @@ Every MCP change is judged by one question: does it let a fresh agent with no tr
 lesson in a few calls? Keep results compact and ranked (the agent's context is the scarce resource):
 top items with counts, ids to drill down, never full dumps by default.
 
-Connectors: one per language at `/mcp/<code>` (ja, de, en, pt, ar), and `/mcp` serving all of the
-supported language with a `language` parameter (deployed 2 Dec, not yet tried by a teacher).
+Connector: `/mcp` serves every language with a `language` parameter. The one-language connectors
+(`/mcp/<code>`) are switched off since 4 Dec, to see if anyone still needs them (README says how to undo).
 
 ## Open work
 
@@ -30,9 +30,9 @@ short instructions; session_start returns `language_rules` and `tool_notes_for`;
 tool text is read on demand with `tool_notes(language, tools)`. Size: ~21k tokens of schemas for
 all five languages (ja alone ~18k); session_end 5.8k (ja 4.8k).
 
-1. Run one Japanese lesson with only `/mcp` enabled and get the teacher's report (instructions,
-   language_rules, tool_notes, passing `language` on every call).
-2. If it works: retire `/mcp/<code>` (breaking changes are fine), keeping one tools_hash.
+1. Get the teacher's report on `/mcp` (instructions, language_rules, tool_notes, passing `language`);
+   a few Japanese lessons have used it.
+2. If nobody misses `/mcp/<code>` (worker logs: "retired endpoint"): remove them, keeping one tools_hash.
 3. Shrink session_end (its review fields cover every language).
 4. Optional: session_end / rate / nudges with a session_id could take the language from the session.
 
@@ -48,7 +48,7 @@ Bigger:
 
 - **Staged directions** (Em, top of the teacher's list): on by default in every language (app settings,
   "Harder directions later"; `stages` in src/db/schema.ts). Left:
-  - try it, then the thresholds (7 / 21 days) and the daily cap (5 words) as deck settings;
+  - the daily cap (5 words) as a deck setting, if it gets in the way;
   - words usually written in kana: the teacher switches their kanji directions off (set_directions);
     a per-note flag only if that is awkward.
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2

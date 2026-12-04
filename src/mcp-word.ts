@@ -30,6 +30,7 @@ import {
   scheduleSchema,
   tzSchema,
   wrap,
+  stageDays,
 } from "./mcp";
 import { refuseUnknownFields } from "./strict-args";
 
@@ -354,6 +355,9 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
           .describe(
             "Order of the deck's new notes in get_due and the UI (after due reviews, within the daily new budget): oldest / newest note first, or random (a fixed shuffle). null: back to the default (by card creation, oldest first)",
           ),
+        production_after_days: stageDays().describe(
+          "Days a new word's recognition must hold (FSRS stability) before its production opens; default 7, null: back to it",
+        ),
       }),
       annotations: rw,
     },

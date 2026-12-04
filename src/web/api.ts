@@ -1,5 +1,5 @@
 import { type BrowseOptions, BROWSE_DUE, BROWSE_LINKS, BROWSE_SORTS, BROWSE_STATES } from "../db/core";
-import { JA_SCHEMA, type LanguageTables } from "../db/schema";
+import { type LanguageTables, STAGE_DAYS } from "../db/schema";
 import { FIELD_MAX, Store, UserError } from "../db/store";
 import { CONNECTORS, type StoreOf, type WordLangCode } from "../connectors";
 import { isLangCode, LANGUAGE_CODES, type LangCode } from "../languages";
@@ -71,12 +71,12 @@ async function checkAnswers(env: Env, userId: string, answers: AnswerToCheck[]) 
     `SELECT c.id AS card_id, c.direction, n.type, n.kanji, n.kana, n.meaning, n.front, n.back, n.extra,
             c.note_id, (SELECT k.id FROM cards k WHERE k.note_id = n.id AND k.direction = 'meaning>kanji') AS kanji_card_id,
             EXISTS (SELECT 1 FROM cards k WHERE k.note_id = n.id AND k.direction = 'kanji>kana' AND k.suspended = 0
-                      AND k.state != 0 AND k.stability >= ?3) AS kanji_known
+                      AND k.state != 0 AND k.stability >= COALESCE(json_extract(d.stage_days, '$.kanji'), ?3)) AS kanji_known
      FROM (SELECT DISTINCT value FROM json_each(?2)) j CROSS JOIN cards c ON c.id = j.value
-     JOIN notes n ON n.id = c.note_id
+     JOIN notes n ON n.id = c.note_id JOIN decks d ON d.id = n.deck_id
      WHERE c.user_id = ?1`,
   )
-    .bind(userId, JSON.stringify(answers.map((a) => a.card_id)), JA_SCHEMA.stages!["meaning>kanji"]!.days)
+    .bind(userId, JSON.stringify(answers.map((a) => a.card_id)), STAGE_DAYS.kanji)
     .all<{
       card_id: string;
       note_id: string;
@@ -284,6 +284,18 @@ async function languageCounts(env: Env, userId: string) {
 async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promise<Response | null> {
   const { path, q, m, env, user, request } = api;
   if (m === "GET" && path === "/decks") return json(await store.listDecks());
+  if (m === "POST" && path === "/more_new") {
+    const b = await body<{ count: number; tz?: string }>(request);
+    return json(await store.moreNewToday(b.count, typeof b.tz === "string" ? b.tz : undefined));
+  }
+  // Settings page: when a deck's harder directions open.
+  if (m === "PUT" && path === "/decks") {
+    const b = await body<{ name: string; production_after_days?: number | null; kanji_after_days?: number | null }>(
+      request,
+    );
+    const { production_after_days, kanji_after_days } = b;
+    return json(await store.updateDeck(String(b.name), { production_after_days, kanji_after_days }));
+  }
   if (m === "GET" && path === "/settings") return json(await store.getSettings());
   if (m === "PUT" && path === "/settings") return json(await store.updateSettings(await body(api.request)));
   if (m === "GET" && path === "/tags") return json(await store.listTags());
@@ -421,6 +433,9 @@ async function handleWord(api: Api, lang: WordLangCode, store: WordStore): Promi
         include_not_due: bool(q.get("include_not_due")),
         directions: str(q.get("directions"))?.split(",") as never,
         tz: str(q.get("tz")),
+        // Review links: given cards, or a whole deck.
+        cards: str(q.get("cards"))?.split(",").slice(0, 100),
+        no_budget: bool(q.get("no_budget")),
         // pending (in this deck) and unseen feedback, so the UI needs no extra requests.
         inbox_counts: true,
       }),
@@ -470,6 +485,9 @@ async function handleJa(api: Api): Promise<Response> {
         include_not_due: bool(q.get("include_not_due")),
         directions: str(q.get("directions"))?.split(","),
         tz: str(q.get("tz")),
+        // Review links: given cards, or a whole deck.
+        cards: str(q.get("cards"))?.split(",").slice(0, 100),
+        no_budget: bool(q.get("no_budget")),
         // pending (in this deck) and unseen feedback, so the UI needs no extra requests.
         inbox_counts: true,
       } as Parameters<Store["getDue"]>[0]),

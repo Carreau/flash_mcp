@@ -185,7 +185,7 @@
         ]
        },
        "parts": {
-        "description": "Per-part result of a noun answer, e.g. {article: false} (word right, article wrong → rating hard)",
+        "description": "Per-part result of a noun answer, e.g. {article: false} (word right, article wrong)",
         "anyOf": [
          {
           "type": "object",
@@ -1240,6 +1240,19 @@
         "newest",
         "random"
        ]
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "production_after_days": {
+     "description": "Days a new word's recognition must hold (FSRS stability) before its production opens; default 7, null: back to it",
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 365
       },
       {
        "type": "null"
@@ -2474,7 +2487,7 @@
  },
  {
   "name": "get_due",
-  "description": "Grading: Voice lessons: judge by what was heard. Transcript spelling, capital letters and umlauts don't matter; ae/oe/ue/ss are fine for ä/ö/ü/ß, and \"Kühlschrank\"/\"Kühl Schrank\" are the same word. Near-miss spellings from speech-to-text are fine when the sound is right.\nArticle and plural do matter for nouns: right word with the wrong article (or plural) is \"hard\", not \"again\"; a wrong word is \"again\". Show the trap and notes after the answer, and give the full noun as \"der Schlüssel, die Schlüssel\". Due cards grouped per note into prompts: show the `show` face (de = 'der Schlüssel', meaning, front, back), ask the `ask` faces, grade each card_id. meaning>de noun asks carry parts (article, word, plural) with accept lists. after_answer {full, trap, notes, example?, feedback?}: only AFTER the answer. Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. New notes follow a daily budget (settings new_per_day, default 8): a note counts as introduced on the local day of its first scheduling review (any source: UI, lesson, chat; words added in a lesson and quizzed count, imports alone don't). When due reviews exceed 2x the typical daily load (reviews per studied day over 14 days), the budget drops to new_min (default 3). new_today {introduced, budget, remaining, reduced_by_backlog?}. Up to new_min new notes are kept in every batch (at most half of it) even with a review backlog, spread among the reviews: introduce them where they come. new_limit caps new notes per call further; include_new: false gives none. New cards of notes already started (a sibling direction was reviewed) don't use the budget. new_cards_available = new cards askable today.",
+  "description": "Grading: Voice lessons: judge by what was heard. Transcript spelling, capital letters and umlauts don't matter; ae/oe/ue/ss are fine for ä/ö/ü/ß, and \"Kühlschrank\"/\"Kühl Schrank\" are the same word. Near-miss spellings from speech-to-text are fine when the sound is right.\nArticle and plural do matter for nouns: a wrong word or a wrong article is \"again\" (the article is part of the word); only the plural wrong is \"hard\". Show the trap and notes after the answer, and give the full noun as \"der Schlüssel, die Schlüssel\". Due cards grouped per note into prompts: show the `show` face (de = 'der Schlüssel', meaning, front, back), ask the `ask` faces, grade each card_id. meaning>de noun asks carry parts (article, word, plural) with accept lists. after_answer {full, trap, notes, example?, feedback?}: only AFTER the answer. Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. New notes follow a daily budget (settings new_per_day, default 8): a note counts as introduced on the local day of its first scheduling review (any source: UI, lesson, chat; words added in a lesson and quizzed count, imports alone don't). When due reviews exceed 2x the typical daily load (reviews per studied day over 14 days), the budget drops to new_min (default 3). new_today {introduced, budget, remaining, reduced_by_backlog?}. Up to new_min new notes are kept in every batch (at most half of it) even with a review backlog, spread among the reviews: introduce them where they come. new_limit caps new notes per call further; include_new: false gives none. New cards of notes already started (a sibling direction was reviewed) don't use the budget. new_cards_available = new cards askable today.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2556,7 +2569,7 @@
  },
  {
   "name": "rate",
-  "description": "Grading: Voice lessons: judge by what was heard. Transcript spelling, capital letters and umlauts don't matter; ae/oe/ue/ss are fine for ä/ö/ü/ß, and \"Kühlschrank\"/\"Kühl Schrank\" are the same word. Near-miss spellings from speech-to-text are fine when the sound is right.\nArticle and plural do matter for nouns: right word with the wrong article (or plural) is \"hard\", not \"again\"; a wrong word is \"again\". Show the trap and notes after the answer, and give the full noun as \"der Schlüssel, die Schlüssel\". Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: noun part results. Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "description": "Grading: Voice lessons: judge by what was heard. Transcript spelling, capital letters and umlauts don't matter; ae/oe/ue/ss are fine for ä/ö/ü/ß, and \"Kühlschrank\"/\"Kühl Schrank\" are the same word. Near-miss spellings from speech-to-text are fine when the sound is right.\nArticle and plural do matter for nouns: a wrong word or a wrong article is \"again\" (the article is part of the word); only the plural wrong is \"hard\". Show the trap and notes after the answer, and give the full noun as \"der Schlüssel, die Schlüssel\". Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: noun part results. Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2581,7 +2594,7 @@
         ]
        },
        "parts": {
-        "description": "Per-part result of a noun answer, e.g. {article: false} (word right, article wrong → rating hard)",
+        "description": "Per-part result of a noun answer, e.g. {article: false} (word right, article wrong)",
         "anyOf": [
          {
           "type": "object",

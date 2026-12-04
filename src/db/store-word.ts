@@ -1349,6 +1349,9 @@ export class WordStore<
     all_prompts?: boolean;
     ask_mode?: AskMode;
     include_not_due?: boolean;
+    /** Review links (web UI): only these cards / notes, and new notes past the daily budget. */
+    cards?: string[];
+    no_budget?: boolean;
     /** Learner's zone for "today" in the new-note budget. */
     tz?: string;
     /** Precomputed budget (session_start). */
@@ -1361,7 +1364,12 @@ export class WordStore<
     const { budget, due, unknownDecks, inbox } = await this.loadDue<Rec>(opts, now);
     const picked = this.pickDueNotes(
       due.results,
-      { limit: opts.limit ?? 20, new_limit: opts.new_limit, include_new: opts.include_new },
+      {
+        limit: opts.limit ?? 20,
+        new_limit: opts.new_limit,
+        include_new: opts.include_new,
+        no_budget: opts.no_budget,
+      },
       budget,
       now,
     );
@@ -1412,7 +1420,8 @@ export class WordStore<
       returned_cards: asked.reduce((a, x) => a + x.length, 0),
       ...counts,
       new_today: this.newTodayView(budget),
-      ...(inbox ?? {}),
+      // Notes askable now (the web UI asks one note at a time), and new ones held back by the daily limit.
+      ...(inbox ? { ...inbox, notes_available: picked.notesAvailable, new_notes_waiting: picked.newWaiting } : {}),
       notes_returned: items.length,
       items,
     };

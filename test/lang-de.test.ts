@@ -269,12 +269,16 @@ describe("checkAnswerDe: noun parts", () => {
   it("unchanged-plural words: 'der Schlüssel, -' is wrong only if the stored plural isn't unchanged", () => {
     expect(check("der Schlüssel, Schlüssel").correct).toBe(true);
   });
-  it("wrong article is close (hard)", () => {
+  it("wrong article is a miss (again)", () => {
     const v = check("die Schlüssel, die Schlüssel");
-    expect(v).toMatchObject({ correct: false, close: true, parts: { word: true, article: false, plural: true } });
+    expect(v).toMatchObject({ correct: false, close: false, parts: { word: true, article: false, plural: true } });
   });
-  it("missing article is close", () => {
-    expect(check("Schlüssel, die Schlüssel")).toMatchObject({ correct: false, close: true, parts: { article: false } });
+  it("missing article is a miss", () => {
+    expect(check("Schlüssel, die Schlüssel")).toMatchObject({
+      correct: false,
+      close: false,
+      parts: { article: false },
+    });
   });
   it("wrong plural or missing plural is close", () => {
     expect(check("der Schlüssel, die Schlüsseln")).toMatchObject({
@@ -326,7 +330,7 @@ describe("checkAnswerDe: noun parts", () => {
     });
     expect(checkAnswerDe("de", "der Milch", [], { ...strict, parts: p })).toMatchObject({
       correct: false,
-      close: true,
+      close: false,
     });
   });
   it("compound spacing in parts mode", () => {

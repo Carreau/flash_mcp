@@ -35,7 +35,7 @@ const asked = async (opts: object = {}) =>
 const settle = (days: number) =>
   env.DB.batch([
     env.DB.prepare(
-      `UPDATE cards SET state = 2, stability = ?, due = ?, last_review = ? WHERE direction = 'kana>meaning'`,
+      `UPDATE cards SET state = 2, difficulty = 5, stability = ?, due = ?, last_review = ? WHERE direction = 'kana>meaning'`,
     ).bind(days, time.now + 30 * DAY, time.now - 2 * DAY),
     env.DB.prepare(
       `INSERT INTO review_log (id, user_id, card_id, rating, reviewed_at, source, created_at)
@@ -52,16 +52,43 @@ describe("staged directions", () => {
     expect((await asked()).sort()).toEqual(["kana>meaning", "kanji>kana", "kanji>meaning", "meaning>kana"]);
   });
 
-  it("opens the kanji at 7 days and production at 21", async () => {
+  it("opens production at 7 days and the kanji at 21", async () => {
     await add(1);
     expect(await asked()).toEqual(["kana>meaning"]);
     expect((await ja.listDecks())[0]).toMatchObject({ new_cards: 1 });
     await settle(6);
     expect(await asked()).toEqual([]);
     await settle(7);
-    expect((await asked()).sort()).toEqual(["kanji>kana", "kanji>meaning"]);
+    expect(await asked()).toEqual(["meaning>kana"]);
     await settle(21);
     expect((await asked()).sort()).toEqual(["kanji>kana", "kanji>meaning", "meaning>kana"]);
+  });
+
+  it("the waiting times are set per deck", async () => {
+    await add(1);
+    await settle(5);
+    expect(await ja.updateDeck("D", { production_after_days: 5 })).toMatchObject({
+      production_after_days: 5,
+      kanji_after_days: 21,
+    });
+    expect(await asked()).toEqual(["meaning>kana"]);
+    await ja.updateDeck("D", { kanji_after_days: 4, production_after_days: null });
+    expect((await ja.listDecks())[0]).toMatchObject({ production_after_days: 7, kanji_after_days: 4 });
+    expect((await asked()).sort()).toEqual(["kanji>kana", "kanji>meaning"]);
+    await expect(ja.updateDeck("D", { kanji_after_days: -1 })).rejects.toThrow("whole number");
+  });
+
+  it("an Easy respects the deck's waiting times", async () => {
+    await add(1);
+    await settle(5);
+    const started = async () =>
+      (await ja.searchNotes({ type: "word" }))[0]!.cards
+        .filter((c) => c.state !== "new")
+        .map((c) => c.direction as string)
+        .sort();
+    await ja.updateDeck("D", { production_after_days: 5 });
+    await ja.rate([{ card_id: await cardId("kana>meaning"), rating: "easy" }]);
+    expect(await started()).toEqual(["kana>meaning", "meaning>kana"]);
   });
 
   it("a nudge or a review opens a direction; started cards are never held", async () => {
@@ -90,7 +117,7 @@ describe("staged directions", () => {
 
   it("opens 5 words a day, and session_start lists them", async () => {
     await add(8);
-    await settle(8);
+    await settle(21);
     const words = async () => new Set((await ja.getDue({ limit: 50 })).items.map((i) => i.note_id));
     const first = await words();
     expect(first.size).toBe(5);
@@ -98,7 +125,7 @@ describe("staged directions", () => {
       unlocked_today: { words: { note_id: string; directions: string[] }[] };
     };
     expect(new Set(s.unlocked_today.words.map((w) => w.note_id))).toEqual(first);
-    expect([...s.unlocked_today.words[0]!.directions].sort()).toEqual(["kanji>kana", "kanji>meaning"]);
+    expect([...s.unlocked_today.words[0]!.directions].sort()).toEqual(["kanji>kana", "kanji>meaning", "meaning>kana"]);
     // Reviewing one doesn't open a sixth today; tomorrow brings more.
     const item = (await ja.getDue({ limit: 50 })).items[0]!;
     await ja.rate(item.prompts[0]!.ask.map((a) => ({ card_id: a.card_id, rating: "good" as const })));
@@ -115,7 +142,7 @@ describe("staged directions in the word languages", () => {
     ["pt", StorePt, { lemma: "o gato", meaning: "chat" }],
     ["ar", StoreAr, { lemma: "كتاب", meaning: "book" }],
   ] as const;
-  it.each(cases)("%s: production opens after recognition holds for 21 days", async (code, S, word) => {
+  it.each(cases)("%s: production opens after recognition holds for 7 days", async (code, S, word) => {
     const s = new S(env.DB, await makeUser({ staged: true }), time.clock) as StoreDe;
     await s.addWords("D", [word]);
     const dirs = async () =>
@@ -129,9 +156,9 @@ describe("staged directions in the word languages", () => {
         .bind(days, time.now + 30 * DAY, time.now - 2 * DAY)
         .run();
     expect(await dirs()).toEqual([`${code}>meaning`]);
-    await settle(20);
+    await settle(6);
     expect(await dirs()).toEqual([]);
-    await settle(21);
+    await settle(7);
     expect(await dirs()).toEqual([`meaning>${code}`]);
     await settle(1);
     await s.updateSettings({ staged_directions: false });

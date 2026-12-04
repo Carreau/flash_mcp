@@ -5,6 +5,7 @@ import { authHandler } from "./auth/authorize";
 import { CONNECTORS, serveMcp, type Connector } from "./connectors";
 import { LANGUAGE_CODES, mcpPath } from "./languages";
 import { buildUnifiedServer } from "./mcp-unified";
+import { retiredEndpoint } from "./retired";
 
 type Props = { userId: string };
 
@@ -22,6 +23,8 @@ function mcpHandler(route: string, connector: Connector<unknown>) {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {
       // OAuthProvider only calls this with a valid token; props are what /authorize stored.
       const { userId } = ctx.props as Props;
+      // Switched off since 4 Dec 2026 (everyone moves to /mcp); the LANGUAGE_ENDPOINTS var brings them back.
+      if (env.LANGUAGE_ENDPOINTS !== "on") return retiredEndpoint(request, route, userId, resource);
       // Stateless: a fresh server per request, bound to the signed-in user.
       return createMcpHandler(serveMcp(connector, env.DB, userId), { route })(request, env, ctx);
     },
@@ -40,7 +43,7 @@ const unifiedHandler = {
 const origin = new URL(resource).origin;
 
 export default new OAuthProvider<Env>({
-  // /mcp: every language in one connector; /mcp/<code>: one connector per language (the longest
+  // /mcp: every language in one connector; /mcp/<code>: one connector per language, switched off (the longest
   // matching route wins). Every route sits under the MCP_RESOURCE path (/mcp).
   apiHandlers: {
     "/mcp": unifiedHandler,

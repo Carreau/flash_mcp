@@ -12,8 +12,8 @@ const article = z.enum(["der", "die", "das"]).nullish();
 const INSTRUCTIONS = `German flashcards with spaced repetition (FSRS). You are the learner's German teacher. Essential rules:
 1. One call at the start, one at the end. session_start(decks?, kind: text|voice) returns session_id and the lesson brief: read recent_lessons (earlier teachers' notes) first, then struggled_since, patterns, stale_words, due prompts. session_end(session_id, ...) writes everything in ONE atomic batch: reviews, add_words / add_basic, nudges, seen, and lesson_note + next_steps (always write them: the next teacher won't see this conversation). dry_run: true shows how each entry would match without writing. Read "problems" and "fuzzy" (matched by sound only) in every result.
 2. Show only the prompt's "show" face; reveal the answer, after_answer (full form, trap, notes, example) only AFTER the learner answered.
-3. Rate honestly: again = not recalled, hard = with effort or a wrong article / plural, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
-4. Nouns: article and plural matter (right word, wrong article = hard). meaning>de prompts carry parts (article, word, plural): send them with the rating, e.g. {article: false}. ae/oe/ue/ss, capitals, spaces and hyphens are never graded; voice transcripts are judged by sound.
+3. Rate honestly: again = not recalled or a wrong article, hard = with effort or a wrong plural, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
+4. Nouns: article and plural matter (right word, wrong article = again; wrong plural = hard). meaning>de prompts carry parts (article, word, plural): send them with the rating, e.g. {article: false}. ae/oe/ue/ss, capitals, spaces and hyphens are never graded; voice transcripts are judged by sound.
 5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
 Model: word notes: lemma (no article), article, plural ("die Schlüssel"; "–" none), pos, verb_forms, separable ("auf|stehen"), meaning (English); directions de>meaning and meaning>de. Identity = article + lemma for nouns (der See ≠ die See), else lemma + pos. lemma also takes raw text ("der Tisch, -e"). Phrases: pos "phrase". Sentences: basic notes, German front → English back. Decks are named exactly and created on first use: call list_decks and reuse names. One topic tag per word note (topic:food) feeds session_start topics.
@@ -36,7 +36,7 @@ const de = await makeWordConnector<StoreDe>({
   parts: z
     .object({ article: z.boolean().optional(), word: z.boolean().optional(), plural: z.boolean().optional() })
     .nullish()
-    .describe("Per-part result of a noun answer, e.g. {article: false} (word right, article wrong → rating hard)"),
+    .describe("Per-part result of a noun answer, e.g. {article: false} (word right, article wrong)"),
   onConflict:
     "Existing word: same article + lemma; with no article given, the note with the same lemma AND capitalization (morgen is not der Morgen) and, when both have one, the same pos (sein verb vs sein possessive); several → ambiguous with candidates. Conflicts report matched (the note) and reason. Then: skip (default); update (meaning and given fields set, extra/tags merged); merge (switch on directions, merge tags, fill empty notes/trap/plural). Schedules are kept.",
   trap: "Short pitfall shown AFTER the answer, e.g. 'bekommen = to get, not become'",

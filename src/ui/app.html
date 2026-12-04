@@ -35,9 +35,13 @@
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 var(--font); }
 [lang="ja"] { font-family: var(--ja); line-break: strict; }
-/* Arabic: right to left (the language list keeps its own layout); a little larger, harakat need room. */
+/* Arabic: right to left (the language list keeps its own layout); a little larger, harakat need room.
+   Alignment follows the surrounding layout (left in lists, centred prompts), not the text's own
+   direction; zero specificity so .prompt and friends still win. Inputs keep RTL alignment.
+   Chrome needs the prefixed value (it drops the standard one); the standard one is for Firefox. */
 [lang="ar"] { font-family: var(--ar); }
 [lang="ar"]:not(.nm) { direction: rtl; unicode-bidi: isolate; }
+:where([lang="ar"]:not(.nm, input, textarea)) { text-align: -webkit-match-parent; text-align: match-parent; }
 .prompt[lang="ar"], .field input[lang="ar"] { font-size: 1.25em; line-height: 1.8; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -533,6 +537,8 @@ a.set-row:hover { text-decoration: none; }
 .set-row:has(:disabled) { opacity: .5; }
 .set-row input[type=checkbox] { width: 26px; height: 26px; flex: none; margin: 0; }
 .set-row .unit { display: flex; align-items: center; gap: 8px; }
+.stage-row { flex-wrap: wrap; }
+.stage-days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .set-row .chev { color: var(--muted); font-size: 1.3rem; }
 /* Rows with a long hint: control goes under the text instead of squeezing it. */
@@ -745,7 +751,17 @@ const store = {
 };
 let decks = [];
 let me = null;
-const curDeck = () => store.get("deck." + LANG);
+/**
+ * Review link from the teacher: #/ja/review?cards=<card or note ids> or ?deck=<name>. Asks exactly these,
+ * due or not; ratings are saved only with &save=1. { cards, deck, save }, null without a link.
+ */
+let only = null;
+function readLink() {
+  const q = new URLSearchParams(curTab() === "review" ? location.hash.split("?")[1] || "" : "");
+  const cards = q.get("cards") || "", deck = q.get("deck") || "";
+  only = cards || deck ? { cards, deck, save: q.get("save") === "1" } : null;
+}
+const curDeck = () => (only ? only.deck : store.get("deck." + LANG));
 let seq = 0; // render token; stale async renders bail out
 
 let languages = []; // [{language, notes, due_reviews, new_cards}] from /api/languages
@@ -800,8 +816,8 @@ function homeScreenLinks(l) {
  * the app is closed.
  */
 function updateBadge() {
-  if (!("setAppBadge" in navigator) || R.practice || cardPick()) return;
-  const n = totalDue();
+  if (!("setAppBadge" in navigator) || practising() || cardPick()) return;
+  const n = dueCards();
   (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 
@@ -813,7 +829,7 @@ async function loadTopBar() {
   let ok = true;
   try { decks = (await api("/api/decks")) || []; } catch { decks = []; ok = false; }
   decksLang = LANG;
-  if (ok && curDeck() && !decks.some((d) => d.name === curDeck())) store.set("deck." + LANG, "");
+  if (ok && !only && curDeck() && !decks.some((d) => d.name === curDeck())) store.set("deck." + LANG, "");
 }
 
 async function logout() {
@@ -914,6 +930,7 @@ const curTab = () => { const p = hashParts(); return LANGS[p[0]] ? p[1] || "revi
 async function route() {
   const tok = ++seq;
   const parts = hashParts();
+  readLink();
   const inLang = !!LANGS[parts[0]];
   if (inLang && (parts[0] !== LANG || decksLang !== LANG)) enterLang(parts[0]);
   const tab = inLang ? parts[1] || "review" : parts[0] === "settings" ? "settings" : "";
@@ -1123,10 +1140,10 @@ const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   // The server's /due carries pending + unseen (remembered, so the first load needn't ask twice).
   dueCounts: store.get("dueCounts") === "1" };
 const askMode = () => store.get("askMode", "grouped");
-const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record, pickedDirs()].join("|");
+const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record, pickedDirs(), JSON.stringify(only)].join("|");
 
 /** Cards picked on the review home: "" (all), "words", "sentences" or one direction. Kept until the page reloads. */
-const cardPick = () => (R.pick?.lang === LANG ? R.pick.key : "");
+const cardPick = () => (!only && R.pick?.lang === LANG ? R.pick.key : "");
 /** The picked directions, comma-separated ("" = all). */
 function pickedDirs() {
   const k = cardPick();
@@ -1147,11 +1164,14 @@ function cardPicker() {
       R.practice = e.target.checked; store.set("practice", R.practice ? "1" : "0"); reload(); } }),
       ` include cards not due (ratings ${R.record ? "saved" : "not saved"})`));
 }
-const saving = () => !R.practice || R.record;
+const practising = () => R.practice || !!only;
+const saving = () => (only ? only.save : !R.practice || R.record);
 
 const SIZES = [10, 20, 50];
 const pickedSize = () => store.get("sessionSize", "20"); // "10" | "20" | "50" | "all"
-const totalDue = () => (R.counts?.due_review_cards ?? 0) + (R.counts?.new_cards_available ?? 0);
+/** Notes to review: a session asks (and counts) one note at a time, often several of its cards at once. */
+const totalDue = () => R.counts?.notes_available ?? dueCards();
+const dueCards = () => (R.counts?.due_review_cards ?? 0) + (R.counts?.new_cards_available ?? 0);
 const newCounts = () => ({ again: 0, hard: 0, good: 0, easy: 0, later: 0, skipped: 0 });
 /**
  * " · 3 new started today (limit 8)" from get_due's new_today (this language's daily new-note
@@ -1164,7 +1184,7 @@ const newTodayText = (c) => {
   return ` · ${t.introduced} new started today (limit ${t.budget})`;
 };
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
-// R.screen: "home" (pick a size) | "run" (reviewing) | "summary". R.target = cards in this session.
+// R.screen: "home" (pick a size) | "run" (reviewing) | "summary". R.target = notes in this session.
 R.screen = "home"; R.target = 0; R.sum = newCounts(); R.fc = null; R.fcKey = null; R.fcSel = 0;
 
 const cardIds = (it) => (it.prompts || []).flatMap((p) => p.ask.map((a) => a.card_id));
@@ -1179,11 +1199,12 @@ const wantedSize = () => (pickedSize() === "all" ? 100 : +pickedSize() || 20);
  */
 async function fetchDue(n, refill = false) {
   const lim = Math.max(1, Math.min(n, 100));
-  const skipSeen = refill || (R.practice && !R.record);
+  const skipSeen = refill || !saving();
   // Left-out notes may still come back from the server: ask for enough to replace them.
   const ask = Math.min(lim + R.skipped.size + obNotes().size + (refill ? R.queue.length : 0) + (skipSeen ? R.seen.size : 0), 100);
-  const params = R.practice
-    ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz(), directions: pickedDirs() }
+  const params = practising()
+    ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz(), directions: pickedDirs(),
+        ...(only ? { cards: only.cards, no_budget: "true" } : {}) }
     : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz(), directions: pickedDirs() };
   // /due carries pending and unseen on newer servers; until one says so, ask the old endpoints too.
   const extra = !refill && !R.dueCounts;
@@ -1210,7 +1231,7 @@ async function fetchDue(n, refill = false) {
 async function loadDue(n = 1) {
   R.queue = await fetchDue(n);
   R.loaded = true;
-  R.fresh = { key: reviewKey(), at: Date.now(), rated: R.rated };
+  R.fresh = { key: reviewKey(), at: Date.now(), rated: R.rated, n };
 }
 
 /** Top the running session up in the background once only a few cards are left. */
@@ -1222,6 +1243,9 @@ function maybeRefill() {
     if (sess !== R.sess || key !== reviewKey()) return;
     const have = new Set(R.queue.flatMap(cardIds));
     R.queue.push(...items.filter((it) => !cardIds(it).some((id) => have.has(id))));
+    // Nothing more to ask (skipped notes, a small deck): the session is that much shorter.
+    R.target = Math.min(R.target, R.done + R.queue.length);
+    syncHeader();
   }).catch(() => {}).finally(() => { R.refill = null; });
   return R.refill;
 }
@@ -1296,9 +1320,10 @@ async function viewReview(tok, autostart) {
     R.key = reviewKey(); R.done = 0; R.screen = "home"; R.queue = [];
     main.append(h("p", { class: "muted" }, "Loading…"));
     // One request for both the home's counts and the first session's cards.
-    try { await loadDue(wantedSize()); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
+    try { await loadDue(only ? 100 : wantedSize()); } catch { if (tok === seq) main.replaceChildren(h("p", { class: "muted" }, "Could not load reviews.")); return; }
     if (tok !== seq) return;
   }
+  if (only && R.screen === "home") return startSession(100);
   if (autostart && R.screen === "home" && totalDue()) return startSession(Math.min(wantedSize(), totalDue(), 100));
   resetItem();
   drawReview();
@@ -1315,10 +1340,12 @@ async function startSession(n) {
     try { await loadDue(n); } catch { R.busy = false; return; }
     R.busy = false;
   }
+  // Fewer cards than asked for: there are no more.
+  const asked = fresh ? f.n : n;
   R.fresh = null;
   R.done = 0; R.sum = newCounts(); R.fcKey = null;
   if (!R.queue.length) { R.screen = "summary"; R.target = 0; }
-  else { R.screen = "run"; R.target = n; maybeRefill(); }
+  else { R.screen = "run"; R.target = asked >= n ? Math.min(n, R.queue.length) : n; maybeRefill(); }
   resetItem();
   drawReview();
 }
@@ -1336,33 +1363,51 @@ async function endSession() {
   if (R.screen === "summary" && R.done === done && curTab() === "review") drawReview();
 }
 
+/** Today's limit of new words is reached and more are waiting: say so, and offer a few more. */
+const MORE_NEW = 5;
+function limitInfo() {
+  const n = R.counts?.new_notes_waiting;
+  if (!n || practising()) return null;
+  const k = Math.min(n, MORE_NEW);
+  return h("div", { style: "margin-bottom:12px" },
+    h("p", { class: "muted" }, `Daily limit of new words reached (${R.counts.new_today.introduced} started today); ${n} more waiting.`),
+    h("button", { type: "button", id: "morenew", onclick: async () => {
+      if (R.busy) return;
+      R.busy = true;
+      try { await api("/api/more_new", "POST", { count: k, tz: localTz() }); } catch { return; } finally { R.busy = false; }
+      R.fresh = null;
+      startSession(k);
+    } }, `Learn ${k} more`));
+}
+
 function drawHome() {
   const total = totalDue();
   const c = R.counts || {};
   ensureForecast();
   const fc = cardPick() ? null : forecastView(); // the forecast counts every card
-  if (!R.practice && !total) {
+  if (!practising() && !total) {
     main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
       h("div", { class: "big" }, "Nothing due"),
       cardPicker(),
-      h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available${newTodayText(c)}`),
+      h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new available${c.new_notes_waiting ? "" : newTodayText(c)}`),
+      limitInfo(),
       fc,
       R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
       h("button", { onclick: () => { R.loaded = false; R.fcKey = null; route(); } }, "Check again")));
     return;
   }
   const pick = pickedSize();
-  const opts = R.practice ? [...SIZES, 100].map((n) => ({ key: String(n), n, label: String(n) }))
+  const opts = practising() ? [...SIZES, 100].map((n) => ({ key: String(n), n, label: String(n) }))
     : [...SIZES.filter((n) => n < total).map((n) => ({ key: String(n), n, label: String(n) })),
-       { key: "all", n: Math.min(total, 100), label: "All", sub: `${total} card${total === 1 ? "" : "s"}` }];
+       { key: "all", n: Math.min(total, 100), label: "All", sub: String(total) }];
   // Selected: the stored choice if offered, else the smallest offered not below it (20 with 12 due → All).
   const sel = opts.find((o) => o.key === pick) || opts.find((o) => o.n >= (+pick || 20)) || opts[opts.length - 1];
   const buttons = opts.map((o) => h("button", { type: "button", class: o.key === sel.key ? "on" : null,
     "aria-pressed": o.key === sel.key ? "true" : "false",
     onclick: () => { store.set("sessionSize", o.key); drawReview(); } }, o.label, o.sub ? h("small", null, o.sub) : null));
   main.replaceChildren(...topInfo(), h("div", { class: "panel home" },
-    h("div", { class: "big" }, R.practice ? "Practice" : `${total} to review`),
-    h("p", { class: "sub" }, R.practice ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new${newTodayText(c)}. How many now?`),
+    h("div", { class: "big" }, practising() ? "Practice" : `${total} to review`),
+    h("p", { class: "sub" }, practising() ? "Cards that aren't due yet." : `${c.due_review_cards ?? 0} cards due · ${c.new_cards_available ?? 0} new${dueCards() > total ? ", some asked together" : ""}${newTodayText(c)}. How many now?`),
     opts.length > 1 ? h("div", { class: "sizes", role: "group", "aria-label": "Session size" }, buttons) : null,
     h("button", { class: "primary start", id: "start", onclick: () => startSession(sel.n) }, `Start ${sel.n}`),
     cardPicker(),
@@ -1372,19 +1417,19 @@ function drawHome() {
 
 function drawSummary() {
   const c = R.counts || {};
-  const more = R.practice ? 0 : totalDue();
+  const more = practising() ? 0 : totalDue();
   const nMore = Math.min(more, R.target || +pickedSize() || 20, 100);
   const cell = (k, label) => h("div", { "data-r": k, class: R.sum[k] ? null : "zero" }, h("b", null, R.sum[k]), h("span", null, label));
   main.replaceChildren(...topInfo(), h("div", { class: "panel done" },
     h("div", { class: "big" }, R.done ? "Session complete" : "Nothing reviewed"),
-    h("p", { class: "muted" }, `${R.done} card${R.done === 1 ? "" : "s"} done`),
+    h("p", { class: "muted" }, `${R.done} reviewed`),
     R.sum.skipped ? h("p", { class: "muted" }, `${R.sum.skipped} skipped (still due)`) : null,
     R.done ? h("div", { class: "sumgrid" }, cell("again", "Again"), cell("hard", "Hard"), cell("good", "Good"), cell("easy", "Easy"), cell("later", "Later")) : null,
     R.pending ? h("p", { class: "muted" }, `${R.pending} answer${R.pending === 1 ? "" : "s"} waiting for your teacher.`) : null,
-    more ? h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new still waiting`) : null,
+    more ? h("p", { class: "muted" }, `${c.due_review_cards ?? 0} due · ${c.new_cards_available ?? 0} new still waiting`) : limitInfo(),
     h("div", { class: "actions" },
       nMore ? h("button", { class: "primary start", id: "more", onclick: () => startSession(nMore) }, `Review ${nMore} more`) : null,
-      h("button", { id: "home", onclick: () => { R.screen = "home"; drawReview(); } }, "Back to home"))));
+      h("button", { id: "home", onclick: () => { if (only) { location.hash = href("review"); return; } R.screen = "home"; drawReview(); } }, "Back to home"))));
   ($("#more") || $("#home"))?.focus({ preventScroll: true });
 }
 
@@ -1404,7 +1449,7 @@ const curPrompt = () => curItem()?.prompts?.[0];
 function topInfo() {
   const bar = h("div", { class: "rv-bar" },
     R.pending && R.screen !== "run" ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
-    R.practice ? h("span", { class: "badge" }, R.record ? "practice · saved" : "practice · not saved") : null,
+    practising() ? h("span", { class: "badge" }, saving() ? "practice · saved" : "practice · not saved") : null,
     cardPick() ? h("span", { class: "badge" }, pickText(cardPick())) : null,
     R.screen !== "run" ? h("a", { class: "deckname", href: href("settings"), title: "Change deck and review settings" }, curDeck() || "All decks") : null);
   const banner = R.unseen
@@ -1532,6 +1577,12 @@ function answerText(a) {
   return reading ? reading + "/" + typed : typed;
 }
 
+/** Answers judged in parts say so: "German, with article and plural". */
+function partsText(a) {
+  const more = (a.parts || []).map((x) => x.name).filter((k) => k !== "word").map((k) => PART_NAME[k] || k);
+  return more.length ? ", with " + more.join(" and ") : "";
+}
+
 function askForm(p) {
   const inputs = p.ask.map((a, i) => {
     const ja = JA_FACES.has(a.face) || askAccept(a).some(isJaText);
@@ -1551,7 +1602,7 @@ function askForm(p) {
     const kbLang = (inLang || "en").split("-")[0];
     const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
       ja ? "あ" : LANGS[kbLang]?.kb || kbLang.toUpperCase());
-    return h("div", { class: "field", "data-face": a.face }, h("label", { for: id }, faceLabel(a.face), " ", kb), inp);
+    return h("div", { class: "field", "data-face": a.face }, h("label", { for: id }, faceLabel(a.face) + partsText(a), " ", kb), inp);
   });
   return h("div", null, inputs, h("div", { class: "actions ask-actions" },
     h("button", { class: "primary", id: "check", onclick: doCheck }, "Check"),
@@ -1684,15 +1735,15 @@ function resultView(item, p) {
         h("span", { class: "small" }, h("span", { class: "face-name" }, faceLabel(a.face)),
           r?.close && !r?.correct ? h("span", { class: "muted" }, " · almost") : null)),
       // A correct answer identical to the single expected one isn't repeated.
-      R.results && !(r?.correct && expected.length === 1 && expected[0] === ans) ? h("div", { class: "yours" + (ans ? "" : " blank"), lang: ans ? langFor(a.face, ans) : null },
-        h("span", { class: "lead", lang: "en" }, "you"), ans || "(blank)") : null,
+      R.results && !(r?.correct && expected.length === 1 && expected[0] === ans) ? h("div", { class: "yours" + (ans ? "" : " blank") },
+        h("span", { class: "lead" }, "you"), h("span", { lang: ans ? langFor(a.face, ans) : null }, ans || "(blank)")) : null,
       // Asked the word itself (German/English): the full form says it all ("der Kuchen, die Kuchen").
       h("div", { class: "expected", lang }, model || (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || expected.map((x) => h("div", null, x))),
       others.length ? h("div", { class: "also", lang }, h("span", { lang: "en" }, "also:"), others.map((x) => h("div", null, x))) : null,
       // "いぬ/犬": the kanji part is judged on its own (and recorded on the meaning>kanji card, if any).
       r?.kanji ? h("div", { class: "also" }, h("span", { lang: "ja" }, "kanji " + r.kanji.answer),
         r.kanji.correct ? " ✓" : h("span", null, " ✗ (", h("span", { lang: "ja" }, r.kanji.expected), ")"),
-        r.kanji.card_id ? " · recorded for meaning → kanji" : "") : null,
+        r.kanji.card_id && saving() ? " · recorded for meaning → kanji" : "") : null,
       // German nouns (article / word / plural) and English verbs (word / past / participle) are judged per part.
       r?.parts ? h("div", { class: "parts" }, Object.entries(r.parts).map(([k, ok]) =>
         h("span", { class: ok ? "ok" : "bad" }, (ok ? "✓ " : "✗ ") + (PART_NAME[k] || k)))) : null,
@@ -1863,6 +1914,19 @@ async function viewSettings(tok) {
       catch { e.target.value = server.furigana_known_days; }
     } });
 
+  // When a deck's harder directions open: one row per deck, shared with the teacher.
+  const stageRows = decks.filter((d) => d.production_after_days != null).map((d) => {
+    const field = (key, label) => d[key] == null ? null : h("label", { class: "unit" }, label,
+      h("input", { type: "number", min: "0", max: "365", step: "1", inputmode: "numeric", value: d[key],
+        onchange: async (e) => {
+          const v = e.target.value === "" ? null : Number(e.target.value); // empty: back to the default
+          try { Object.assign(d, await api("/api/decks", "PUT", { name: d.name, [key]: v })); toast("Saved", false); R.loaded = false; } catch {}
+          e.target.value = d[key];
+        } }), "days");
+    return h("div", { class: "set-row stage-row" }, h("span", { class: "lbl" }, d.name),
+      h("span", { class: "stage-days" }, field("production_after_days", "Production"), field("kanji_after_days", "Kanji")));
+  });
+
   main.replaceChildren(...[
     inLang ? group(`Review · ${L().label}`,
       row("Deck", null, deckSel),
@@ -1872,12 +1936,12 @@ async function viewSettings(tok) {
       row("Practice ahead", "Also show cards that aren't due yet", practiceBox),
       row("Save practice ratings", "Off: answers are checked but your schedule is untouched", recordBox)) : null,
     inLang ? group("New directions",
-      row("Harder directions later", (LANG === "ja" ? "New words start with kana → meaning; kanji and production open once that holds (7 and 21 days)"
-        : `New words start with ${L().label} → meaning; the other way opens once that holds (21 days)`) + ", 5 words a day. Started cards don't change.",
+      row("Harder directions later", (LANG === "ja" ? "New words start with kana → meaning; production and kanji open once that holds for the days below"
+        : `New words start with ${L().label} → meaning; production opens once that holds for the days below`) + ", 5 words a day. Started cards don't change.",
         h("input", { type: "checkbox", checked: !!server?.staged_directions, disabled: !server, onchange: async (e) => {
           try { server = await api("/api/settings", "PUT", { staged_directions: e.target.checked }); toast("Saved", false); reload(); }
           catch { e.target.checked = !e.target.checked; }
-        } }))) : null,
+        } })), stageRows) : null,
     inLang && LANG === "ja" ? group("Furigana",
       row("Hide a reading after", "Days of reliable reading (kanji → kana card) before its furigana is hidden. Shared with your teacher.",
         h("span", { class: "unit" }, days, "days"), true)) : null,

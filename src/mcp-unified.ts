@@ -5,6 +5,7 @@
 // own schema, so errors are as precise as on /mcp/<code>.
 import { toMarkdown } from "./format-md";
 import { McpServer } from "@modelcontextprotocol/server";
+import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { CONNECTORS } from "./connectors";
 import { LANGUAGE_CODES, LANGUAGE_META, type LangCode } from "./languages";
@@ -213,6 +214,7 @@ function unifiedInstructions(langs: readonly LangCode[]) {
     "list_decks without language shows which of them the learner studies; to start a new one, create_deck in that language. " +
     "You are the learner's teacher for one language: pass it as `language` on every call (the same one for the whole conversation). " +
     "Start each lesson with session_start: its language_rules are the teaching and grading rules for that language; follow them. Its tool_notes_for lists tools with notes for that language: read those you use with tool_notes. " +
+    `To have the learner go through given cards in the app (a test, homework), send a link: ${new URL(env.MCP_RESOURCE).origin}/app#/<language>/review?cards=<card_id or note_id>,… or ?deck=<name>. It asks them due or not; add &save=1 to save the ratings. ` +
     "End with one session_end. A field marked [ja] or [de, en] exists only in those languages. " +
     "If server_version / tools_hash from session_start changes during the conversation, or a tool is missing, ask the user to reconnect the connector."
   );

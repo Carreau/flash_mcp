@@ -103,7 +103,7 @@ class XxStore extends StoreCore<"word>meaning" | "meaning>word", XxNote> {
 beforeAll(async () => {
   await env.DB.batch(
     [
-      `CREATE TABLE IF NOT EXISTS xx_decks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT, default_directions TEXT, basic_directions TEXT, new_order TEXT, created_at INTEGER NOT NULL, UNIQUE (user_id, name))`,
+      `CREATE TABLE IF NOT EXISTS xx_decks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT, default_directions TEXT, basic_directions TEXT, new_order TEXT, stage_days TEXT, created_at INTEGER NOT NULL, UNIQUE (user_id, name))`,
       `CREATE TABLE IF NOT EXISTS xx_notes (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, deck_id TEXT NOT NULL REFERENCES xx_decks(id) ON DELETE CASCADE, type TEXT NOT NULL,
          word TEXT, meaning TEXT, front TEXT, back TEXT, enabled_directions TEXT NOT NULL, notes TEXT, extra TEXT, external_id TEXT, trap TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
       `CREATE TABLE IF NOT EXISTS xx_note_tags (note_id TEXT NOT NULL REFERENCES xx_notes(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY (note_id, tag))`,

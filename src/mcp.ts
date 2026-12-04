@@ -230,6 +230,9 @@ export const basicContentFields = {
 };
 
 /** Markdown output of the read tools (session_start, teaching_items, get_pending_grading, lesson_history, stale_words, search_notes). */
+/** update_deck: staged directions (decks.stage_days). */
+export const stageDays = () => z.number().int().min(0).max(365).nullish();
+
 export const formatField = z
   .enum(["json", "md"])
   .optional()
@@ -945,6 +948,12 @@ function registerTools(server: McpServer, store: Store): void {
           .describe(
             "Order of the deck's new notes in get_due and the UI (after due reviews, within the daily new budget): oldest / newest note first, or random (a fixed shuffle). null: back to the default (by card creation, oldest first)",
           ),
+        production_after_days: stageDays().describe(
+          "Days a new word's recognition must hold (FSRS stability) before its production opens; default 7, null: back to it",
+        ),
+        kanji_after_days: stageDays().describe(
+          "Days a new word's recognition must hold before its kanji directions open; default 21, null: back to it",
+        ),
       }),
       annotations: rw,
     },

@@ -1234,6 +1234,19 @@
        "type": "null"
       }
      ]
+    },
+    "production_after_days": {
+     "description": "Days a new word's recognition must hold (FSRS stability) before its production opens; default 7, null: back to it",
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 365
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [

@@ -67,6 +67,10 @@ export const TOPIC_PREFIX = "topic:";
  */
 export const GROUP_PREFIX = "group:";
 
+/** Staged directions: default days of stability before the other directions open. */
+export const STAGE_DAYS = { production: 7, kanji: 21 };
+export type StageWait = keyof typeof STAGE_DAYS;
+
 /** Everything the core needs to run against one language's tables. */
 export interface LanguageSchema {
   /** Short code, e.g. "ja", "de". */
@@ -85,9 +89,10 @@ export interface LanguageSchema {
   topicDirections: { ear: string; production: string };
   /**
    * Staged directions (on unless user_settings staged.<language> is false): a never-reviewed card in this
-   * direction waits until the note's `from` card is stable for `days`. Notes without it aren't gated.
+   * direction waits until the note's `from` card is stable for the deck's `wait` days (decks.stage_days,
+   * default STAGE_DAYS). Notes without it aren't gated.
    */
-  stages?: Record<string, { from: string; days: number }>;
+  stages?: Record<string, { from: string; wait: StageWait }>;
   /** The review log has a `parts` JSON column (per-part results of an answer, e.g. a German noun's article). */
   reviewParts?: boolean;
 }
@@ -117,11 +122,11 @@ export const JA_SCHEMA: LanguageSchema = {
   sessionLanguage: "ja",
   topicDirections: { ear: "kana>meaning", production: "meaning>kana" },
   stages: {
-    "kanji>kana": { from: "kana>meaning", days: 7 },
-    "kanji>meaning": { from: "kana>meaning", days: 7 },
-    "meaning>kana": { from: "kana>meaning", days: 21 },
-    "meaning>kanji": { from: "kanji>kana", days: 21 },
-    "kana>kanji": { from: "kanji>kana", days: 21 },
+    "kanji>kana": { from: "kana>meaning", wait: "kanji" },
+    "kanji>meaning": { from: "kana>meaning", wait: "kanji" },
+    "meaning>kana": { from: "kana>meaning", wait: "production" },
+    "meaning>kanji": { from: "kanji>kana", wait: "kanji" },
+    "kana>kanji": { from: "kanji>kana", wait: "kanji" },
   },
 };
 
@@ -164,7 +169,7 @@ export const DE_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "de",
   topicDirections: { ear: "de>meaning", production: "meaning>de" },
-  stages: { "meaning>de": { from: "de>meaning", days: 21 } },
+  stages: { "meaning>de": { from: "de>meaning", wait: "production" } },
   reviewParts: true,
 };
 
@@ -207,7 +212,7 @@ export const EN_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "en",
   topicDirections: { ear: "en>meaning", production: "meaning>en" },
-  stages: { "meaning>en": { from: "en>meaning", days: 21 } },
+  stages: { "meaning>en": { from: "en>meaning", wait: "production" } },
   reviewParts: true,
 };
 
@@ -249,7 +254,7 @@ export const PT_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "pt",
   topicDirections: { ear: "pt>meaning", production: "meaning>pt" },
-  stages: { "meaning>pt": { from: "pt>meaning", days: 21 } },
+  stages: { "meaning>pt": { from: "pt>meaning", wait: "production" } },
   reviewParts: true,
 };
 
@@ -293,6 +298,6 @@ export const AR_SCHEMA: LanguageSchema = {
   },
   sessionLanguage: "ar",
   topicDirections: { ear: "ar>meaning", production: "meaning>ar" },
-  stages: { "meaning>ar": { from: "ar>meaning", days: 21 } },
+  stages: { "meaning>ar": { from: "ar>meaning", wait: "production" } },
   reviewParts: true,
 };

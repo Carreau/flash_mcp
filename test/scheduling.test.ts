@@ -72,6 +72,49 @@ describe("daily new-note budget", () => {
     expect((await ja.getDue({ tz: tokyo, new_limit: 1 })).items.filter((i) => i.is_new)).toHaveLength(1);
   });
 
+  it("an answer waiting for grading uses the budget, once", async () => {
+    await ja.updateSettings({ new_per_day: 3, new_min: 1 });
+    const [a] = await ja.addWords("JP", kanaWords("か", 5));
+    const c = await cards(ja, a!.note_id);
+    await ja.gradeLater([{ card_id: c["kana>meaning"]!.card_id, answer: "?" }]);
+    const due = await ja.getDue({});
+    expect(due.new_today).toEqual({ introduced: 1, budget: 3, remaining: 2 });
+    await ja.rate([{ card_id: c["kana>meaning"]!.card_id, rating: "good" }]);
+    expect((await ja.getDue({})).new_today.introduced).toBe(1);
+  });
+
+  it("review links ask exactly the given cards: not due, suspended or past the limit", async () => {
+    await ja.updateSettings({ new_per_day: 0, new_min: 0 });
+    const [a, b] = await ja.addWords("JP", kanaWords("か", 4));
+    const card = (await cards(ja, a!.note_id))["meaning>kana"]!.card_id;
+    await ja.nudgeCards([{ card_id: card, action: "suspend" }]);
+    const due = await ja.getDue({ cards: [card, b!.note_id], no_budget: true, include_not_due: true });
+    expect(due.items.map((i) => i.note_id).sort()).toEqual([a!.note_id, b!.note_id].sort());
+    expect(due.items.find((i) => i.note_id === a!.note_id)!.prompts[0]!.ask.map((x) => x.card_id)).toEqual([card]);
+    const deck = await ja.getDue({ deck: "JP", no_budget: true, include_not_due: true });
+    expect(deck.items).toHaveLength(4);
+    const other = new Store(env.DB, await makeUser(), time.clock);
+    expect((await other.getDue({ cards: [card], no_budget: true, include_not_due: true })).items).toEqual([]);
+  });
+
+  it("'Learn more' opens more new notes until the end of the day", async () => {
+    await ja.updateSettings({ new_per_day: 1, new_min: 1 });
+    const [a] = await ja.addWords("JP", kanaWords("か", 9));
+    const c = await cards(ja, a!.note_id);
+    await ja.rate([{ card_id: c["kana>meaning"]!.card_id, rating: "good" }]);
+    const due = async () => {
+      const d = await ja.getDue({ limit: 50, inbox_counts: true });
+      return [d.new_today.remaining, (d as unknown as { new_notes_waiting: number }).new_notes_waiting];
+    };
+    expect(await due()).toEqual([0, 8]);
+    expect(await ja.moreNewToday(5)).toMatchObject({ introduced: 1, remaining: 5 });
+    expect(await due()).toEqual([5, 3]);
+    // Asking again doesn't pile up.
+    expect(await ja.moreNewToday(5)).toMatchObject({ remaining: 5 });
+    time.now += DAY;
+    expect((await ja.getDue({})).new_today).toMatchObject({ budget: 1, remaining: 1 });
+  });
+
   it("words added in a lesson and quizzed use the budget; imports alone don't", async () => {
     await ja.updateSettings({ new_per_day: 4, new_min: 2 });
     await ja.addWords("JP", kanaWords("さ", 6));

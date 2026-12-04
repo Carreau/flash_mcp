@@ -17,6 +17,24 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-04T16:00Z",
+    text: "Review links: to have the learner go through given cards in the app, send the app's address followed by #/<language>/review?cards=<card_id or note_id>,... or ?deck=<name> (the address is in this connector's instructions). Due or not; add &save=1 to save the ratings.",
+  },
+  {
+    at: "2026-12-04T16:00Z",
+    text: "Staged directions: production now opens once recognition has been stable for 7 days (was 21). Change it per deck with update_deck production_after_days; list_decks shows the current value.",
+  },
+  {
+    at: "2026-12-04T16:00Z",
+    languages: ["ja"],
+    text: "Staged directions: kanji directions now open after 21 days (was 7), so that producing a word comes first. Change it per deck with update_deck kanji_after_days. Cards already started are not affected.",
+  },
+  {
+    at: "2026-12-04T16:00Z",
+    languages: ["de"],
+    text: "A noun with the wrong or missing article is now rated again, not hard (the app does the same): the article is part of the word. Only the plural wrong is still hard.",
+  },
+  {
     at: "2026-12-04T11:45Z",
     text: "Nothing is dropped silently any more. A field a tool doesn't have is refused, with the one you probably meant. session_end append: true adds to the lesson note and next steps instead of replacing them. Editing a note no longer brings back cards you suspended or sentences that retired (set_directions or unsuspend does).",
   },
