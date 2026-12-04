@@ -167,6 +167,15 @@ export function continuesOkurigana(rest: string, after: string) {
 }
 
 /**
+ * Verbs whose stem is the kanji alone: {着|き}ます → 着る, {出|で}た → 出る, and 来る ({来|き}ました, {来|こ}ない).
+ */
+export function inflectsRu(word: { kanji: string; kana: string }, base: string, reading: string, after: string) {
+  if (word.kanji !== `${base}る`) return false;
+  const stems = base === "来" ? ["き", "こ"] : [word.kana.slice(0, -1)];
+  return stems.includes(reading) && /^(ま[しすせ]|た|て|な[いかくけ]|よう|られ|ら?れば|ちゃ)/.test(after);
+}
+
+/**
  * Links an earlier auto-link added wrongly (before 2 Dec): {私|わたし|私たち}は linked 私 to 私たち
  * although the text after doesn't continue it. Dropped when the word is the base plus kana that
  * isn't a conjugating ending (verbs / i-adjectives are left alone: irregular links like

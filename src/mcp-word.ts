@@ -3,10 +3,10 @@ import { z } from "zod";
 import { FIELD_MAX } from "./db/core";
 import type { AskMode, BulkRowBase, NoteUpdateBase, ReviewInputBase, WordInputBase, WordStore } from "./db/store-word";
 import type { BaseNoteFieldUpdate, BaseNoteInsert } from "./db/writes";
-import { leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
+import { leanBrief, pickBrief, BRIEF_SECTIONS, leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
 import {
   ALL_LANGUAGES_NOTE,
-  SERVER_DATE,
+  serverVersion,
   RECENT_LESSONS_NOTE,
   basicContentFields,
   lessonFields,
@@ -222,6 +222,22 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
           ),
         include_held_cards: z.boolean().optional().describe("List the held-back cards (default: counts only)"),
         due_limit: z.number().int().min(1).max(100).optional().describe("Default 20 notes"),
+        include: z
+          .array(z.enum(BRIEF_SECTIONS))
+          .optional()
+          .describe("Only these parts of the brief (default: all); the session, versions and counts always come"),
+        list_limit: z.number().int().min(1).max(100).optional().describe("At most this many entries per list"),
+        changes_days: z
+          .number()
+          .int()
+          .min(1)
+          .max(31)
+          .optional()
+          .describe("List what changed in this connector in the last N days (default: since the last lesson)"),
+        known_rules: z
+          .string()
+          .optional()
+          .describe("language_rules_hash of the language_rules you already have: left out when unchanged"),
         ask_mode: askMode,
         tz: tzSchema(),
         format: formatField,
@@ -232,7 +248,7 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
       server_version: ids.serverVersion,
       tools_hash: ids.toolsHash,
       all_languages_connector: ALL_LANGUAGES_NOTE,
-      ...(await store.sessionStart({ ...a, tz })),
+      ...pickBrief(leanBrief(await store.sessionStart({ ...a, tz }), tz), a),
     })),
   );
 
@@ -686,7 +702,7 @@ export async function makeWordConnector<S extends object>(cfg: WordConnectorConf
   const probe = new McpServer({ name, version: "probe" });
   registerWordTools(probe, undefined as unknown as AnyWordStore, cfg, ids);
   ids.toolsHash = await hashToolDefs(listToolDefs(probe));
-  ids.serverVersion = `${SERVER_DATE}+${ids.toolsHash}`;
+  ids.serverVersion = serverVersion(ids.toolsHash);
   return {
     toolsHash: ids.toolsHash,
     serverVersion: ids.serverVersion,

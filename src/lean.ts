@@ -133,3 +133,255 @@ export function leanDryRun<T extends object>(res: T, tz: string): T {
     }),
   } as T;
 }
+
+// ---------- session_start ----------
+
+const recs = (v: unknown) => (Array.isArray(v) ? (v as Rec[]) : []);
+const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+/** {行|い|行きます} → 行(い) */
+const plainRuby = (s: string) => s.replace(/\{([^{}|]+)\|([^{}|]*)(?:\|[^{}]*)?\}/g, "$1($2)");
+const joined = (...parts: unknown[]) =>
+  parts
+    .map((p) => (typeof p === "string" ? p : ""))
+    .filter(Boolean)
+    .join("; ");
+const times = (n: unknown, what: string) => (n ? `${str(n)} ${what}` : "");
+
+/** A note on one line: "混みます (こみます) be crowded", "der Tisch = table", or a sentence's front. */
+function faceLine(n: Rec) {
+  const word = str(n.kanji) || [n.article, n.lemma ?? n.word].map(str).filter(Boolean).join(" ");
+  const kana = str(n.kana);
+  const head = word && kana ? `${word} (${kana})` : word || kana || str(n.front);
+  return plainRuby(head + (n.meaning ? ` = ${str(n.meaning)}` : ""));
+}
+
+/** A card answered again / hard since the last lesson, with the last failed answer. */
+function struggleLine(c: Rec) {
+  const last = (c.last_failed ?? {}) as Rec;
+  return (
+    `${faceLine(c)} [${str(c.direction)}: ` +
+    joined(
+      times(c.again, "again"),
+      times(c.hard, "hard"),
+      last.answer ? `answered "${str(last.answer)}"` : "",
+      // Possibly graded too harshly: the id lets the teacher regrade it.
+      last.answer_has_kanji_on_kana_face ? `kanji typed for a reading, review_id ${str(last.review_id)}` : "",
+      c.latest_rating && c.latest_rating !== last.rating ? `${str(c.latest_rating)} since` : "",
+    ) +
+    `]${c.trap ? ` trap: ${plainRuby(str(c.trap))}` : ""} (card_id ${str(c.card_id)})`
+  );
+}
+
+function leanDeck(d: Rec) {
+  const due = (d.due ?? {}) as Rec;
+  const struggled = recs(d.struggled_since);
+  const listed = new Set(struggled.map((c) => c.note_id));
+  return dropEmpty({
+    ...d,
+    due: {
+      ...due,
+      ...(due.by_direction
+        ? {
+            by_direction: Object.fromEntries(
+              recs(due.by_direction).map((x) => [
+                x.direction,
+                joined(
+                  times(x.due_reviews, "due"),
+                  times(x.held_back, "held back"),
+                  times(x.new_available, "new"),
+                  times(x.learning, "learning"),
+                ) || "nothing",
+              ]),
+            ),
+          }
+        : {}),
+    },
+    struggled_since: struggled.map(struggleLine),
+    // Without the notes listed just above.
+    hardest_notes: recs(d.hardest_notes)
+      .filter((n) => !listed.has(n.note_id))
+      .map(
+        (n) =>
+          `${faceLine(n)} [${str(n.directions)}]${n.trap ? ` trap: ${plainRuby(str(n.trap))}` : ""} (note_id ${str(n.note_id)})`,
+      ),
+  });
+}
+
+/** A due note: what to show, the cards to ask with their answers, and what to say afterwards. */
+function leanDue(it: Rec) {
+  const faces = (it.faces ?? {}) as Rec;
+  const display = (it.display ?? {}) as Rec;
+  const after = (it.after_answer ?? {}) as Rec;
+  const face = (f: string) => str(display[f]) || plainRuby(str(faces[f]));
+  const prompts = recs(it.prompts);
+  const used = new Set(prompts.flatMap((p) => [str(p.show), ...recs(p.ask).map((a) => str(a.face))]));
+  const reveal = dropEmpty({
+    ...Object.fromEntries(
+      Object.keys(faces)
+        .filter((f) => !used.has(f))
+        .map((f) => [f, face(f)]),
+    ),
+    ...after,
+    trap: str(display.trap) || plainRuby(str(after.trap)),
+    notes: str(display.notes) || plainRuby(str(after.notes)),
+    feedback: recs(after.feedback).map(
+      (f) => `${str(f.rating)}${f.answer ? `, answered "${str(f.answer)}"` : ""}: ${str(f.feedback)}`,
+    ),
+  });
+  return dropEmpty({
+    note_id: it.note_id,
+    deck: it.deck,
+    ...(it.is_new ? { new: true } : {}),
+    ...(it.ahead_of_schedule ? { ahead_of_schedule: true } : {}),
+    prompts: prompts.map((p) => ({
+      show: face(str(p.show)),
+      ...(p.hint ? { hint: p.hint } : {}),
+      ask: recs(p.ask).map(({ face: _, answer_display, answer, variants, ...a }) =>
+        dropEmpty({
+          ...a,
+          answer: str(answer_display) || plainRuby(str(answer)),
+          variants: Array.isArray(variants) ? variants.map((v) => plainRuby(str(v))) : null,
+        }),
+      ),
+    })),
+    after_answer: Object.keys(reveal).length ? reveal : null,
+  });
+}
+
+function teachItemLine(i: Rec, tz: string) {
+  const l = i.latest as Rec | undefined;
+  const last = l
+    ? `last: ${str(l.result)}${l.hint_step ? ` (hint ${str(l.hint_step)})` : ""} ${str(local(l.at, tz))}`
+    : "";
+  return `${str(i.id)}: ${str(i.title)} [${joined(i.status, i.kind, last)}]${i.next_action ? ` next: ${str(i.next_action)}` : ""}`;
+}
+
+function leanTeaching(t: Rec, tz: string) {
+  const plan = t.plan as Rec | undefined;
+  const queue = recs(t.queue);
+  const queued = new Set(queue.map((i) => i.id));
+  return dropEmpty({
+    ...t,
+    plan: plan && {
+      ...plan,
+      written_at: local(plan.written_at, tz),
+      ...(Array.isArray(plan.steps)
+        ? {
+            steps: (plan.steps as (Rec | string)[]).map((s) => {
+              if (typeof s === "string") return s;
+              const ids = Array.isArray(s.item_ids) ? s.item_ids.map(str).join(", ") : "";
+              const flags = joined(s.short_session ? "short session" : "", ids);
+              return `${str(s.text)}${flags ? ` [${flags}]` : ""}`;
+            }),
+          }
+        : {}),
+    },
+    queue: queue.map((i) => teachItemLine(i, tz)),
+    // In the queue too: the id is enough.
+    red_thread: recs(t.red_thread).map((i) => (queued.has(i.id) ? str(i.id) : teachItemLine(i, tz))),
+  });
+}
+
+/**
+ * session_start: the lesson brief with each card, item and topic on one line and times said once.
+ * What teachers wrote (lesson notes, next steps, the plan) is kept word for word.
+ */
+export function leanBrief(brief: object, tz: string): Rec {
+  const b = brief as Rec;
+  const due = b.due as Rec | undefined;
+  const stale = b.stale_words as Rec | undefined;
+  const patterns = b.patterns as Rec | undefined;
+  const unlocked = b.unlocked_today as Rec | undefined;
+  return {
+    ...b,
+    now: local(b.now, tz),
+    since: local(b.since, tz),
+    recent_lessons: recs(b.recent_lessons).map(({ ended_by, ended_reason, ...l }) =>
+      dropEmpty({
+        ...l,
+        started_at: local(l.started_at, tz),
+        ended_at: local(l.ended_at, tz),
+        ...(ended_by === "session_end" ? {} : { ended_by, ended_reason }),
+      }),
+    ),
+    ...(stale
+      ? { stale_words: { ...stale, words: recs(stale.words).map((w) => `${faceLine(w)}, ${str(w.days_ago)} days`) } }
+      : {}),
+    ...(Array.isArray(b.topics)
+      ? {
+          topics: recs(b.topics).map(
+            (t) =>
+              `${str(t.topic)}${t.description ? ` (${str(t.description)})` : ""}: ${str(t.words)} words, ` +
+              joined(
+                t.done ? "done" : "",
+                times(t.new, "new"),
+                t.known_by_ear_pct == null ? "" : `by ear ${str(t.known_by_ear_pct)}%`,
+                t.known_in_production_pct == null ? "" : `production ${str(t.known_in_production_pct)}%`,
+                recs(t.weakest).length ? `weakest: ${recs(t.weakest).map(faceLine).join(" / ")}` : "",
+              ),
+          ),
+        }
+      : {}),
+    ...(b.teaching ? { teaching: leanTeaching(b.teaching as Rec, tz) } : {}),
+    ...(unlocked
+      ? {
+          unlocked_today: {
+            ...unlocked,
+            words: recs(unlocked.words).map(
+              (w) => `${faceLine(w)} [${(w.directions as string[]).join(", ")}] (note_id ${str(w.note_id)})`,
+            ),
+          },
+        }
+      : {}),
+    ...(patterns?.by_direction
+      ? {
+          patterns: {
+            ...patterns,
+            by_direction: Object.fromEntries(
+              recs(patterns.by_direction).map((p) => {
+                const s = (p.since_last ?? {}) as Rec;
+                return [
+                  p.direction,
+                  `${str(p.reviews)} reviews, ${str(p.again)} again, ${str(p.hard)} hard` +
+                    (s.reviews ? ` (since last: ${str(s.reviews)}, ${str(s.again)} again)` : ""),
+                ];
+              }),
+            ),
+          },
+        }
+      : {}),
+    decks: recs(b.decks).map(leanDeck),
+    ...(due ? { due: { ...due, now: undefined, ask_mode: undefined, items: recs(due.items).map(leanDue) } } : {}),
+  };
+}
+
+/** Parts of the brief session_start `include` can pick. */
+export const BRIEF_SECTIONS = [
+  "teaching",
+  "recent_lessons",
+  "struggled_since",
+  "hardest_notes",
+  "due",
+  "patterns",
+  "topics",
+  "stale_words",
+] as const;
+
+/** session_start include / list_limit: the chosen parts, each list cut to the limit. */
+export function pickBrief(brief: Rec, o: { include?: readonly string[]; list_limit?: number }): Rec {
+  const drop = new Set<string>(o.include ? BRIEF_SECTIONS.filter((s) => !o.include!.includes(s)) : []);
+  const cut = (v: unknown): unknown =>
+    Array.isArray(v) && o.list_limit && v.length > o.list_limit ? v.slice(0, o.list_limit) : v;
+  const keep = (r: Rec): Rec =>
+    Object.fromEntries(
+      Object.entries(r)
+        .filter(([k]) => !drop.has(k))
+        .map(([k, v]) => [k, cut(v)]),
+    );
+  const inner = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? keep(v as Rec) : v);
+  const out = keep(brief);
+  for (const k of ["teaching", "due", "stale_words", "unlocked_today"]) if (out[k]) out[k] = inner(out[k]);
+  // Every deck stays (its counts).
+  if (Array.isArray(brief.decks)) out.decks = recs(brief.decks).map(keep);
+  return out;
+}

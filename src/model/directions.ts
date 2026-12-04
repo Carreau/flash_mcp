@@ -221,6 +221,8 @@ export function answerSpec(
 
 export interface Prompt {
   show: string;
+  /** Japanese: which of several same-sounding words is meant (extra.kana_hint), shown with the kana. */
+  hint?: string;
   ask: ({
     face: string;
     card_id: string;

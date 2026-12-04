@@ -235,6 +235,8 @@ export interface SessionStartOptions {
   due_limit?: number;
   compact?: boolean;
   include_held_cards?: boolean;
+  /** `changes` over the last N days instead of since the last lesson. */
+  changes_days?: number;
 }
 
 /** A WHERE fragment with its positional bindings. */
@@ -410,6 +412,8 @@ export type SeenResolution =
 
 /** Lesson sightings older than this many days make a word stale (stale_words, session_start). */
 const STALE_DAYS = 7;
+/** A topic is done when this share of its words is known by ear and in production. */
+const TOPIC_DONE_PCT = 80;
 /** Staged directions: notes whose next direction is opened per day (outside the new-note budget). */
 const UNLOCKS_PER_DAY = 5;
 /** Topic summary: a direction counts as known once its card's stability reaches this many days. */
@@ -1310,7 +1314,7 @@ export class StoreCore<
     const unknown = wanted ? wanted.filter((d) => !allDecks.some((x) => x.name === d)) : [];
     const decks = wanted ? allDecks.filter((d) => wanted.includes(d.name)) : allDecks;
     const { sessionId, since, sinceSource, openSessions, recentLessons, patterns, extras } = await this.openSession(
-      { since: opts.since, tz, kind: opts.kind, decks: wanted },
+      { since: opts.since, tz, kind: opts.kind, decks: wanted, changes_days: opts.changes_days },
       now,
     );
     const perDeck = await this.deckOverview(decks, since, now, this.defaultWordDirections);
@@ -2884,6 +2888,31 @@ export class StoreCore<
       .run();
   }
 
+  /** Topics: the teacher's short descriptions, and from which known share (both ways) a topic counts as done. */
+  private topicSettings(all: Record<string, unknown>) {
+    const mine = ((all.topics as Record<string, unknown> | undefined)?.[this.schema.language] ?? {}) as {
+      done_pct?: number;
+      descriptions?: Record<string, string>;
+    };
+    return { done_pct: mine.done_pct ?? TOPIC_DONE_PCT, descriptions: mine.descriptions ?? {} };
+  }
+
+  async updateTopicSettings(patch: { topic_done_pct?: number; topic_descriptions?: Record<string, string | null> }) {
+    const descriptions = Object.fromEntries(
+      Object.entries(patch.topic_descriptions ?? {}).map(([k, v]) => [
+        k.startsWith(TOPIC_PREFIX) ? k.slice(TOPIC_PREFIX.length) : k,
+        clean(v),
+      ]),
+    );
+    await this.patchUserSettings({
+      topics: {
+        [this.schema.language]: { ...(patch.topic_done_pct ? { done_pct: patch.topic_done_pct } : {}), descriptions },
+      },
+    });
+    const now = this.topicSettings(await this.userSettings());
+    return { topic_done_pct: now.done_pct, topic_descriptions: now.descriptions };
+  }
+
   /** This language's daily new-note budget settings (defaults: 8 per day, floor 3). */
   async getNewCardSettings(all?: Record<string, unknown>): Promise<NewCardSettings> {
     return this.newCardSettingsFrom(all ?? (await this.userSettings()));
@@ -3089,7 +3118,7 @@ export class StoreCore<
    * `since` (given, else the last session end, else 7 days) and insert the new session.
    */
   protected async openSession(
-    opts: { since?: string | number; tz: string; kind?: string | null; decks: string[] | null },
+    opts: { since?: string | number; tz: string; kind?: string | null; decks: string[] | null; changes_days?: number },
     now: number,
   ) {
     const t = this.t;
@@ -3128,7 +3157,8 @@ export class StoreCore<
       .bind(this.userId, ...langL.vals)
       .first<{ t: number | null }>();
     // What changed for the teacher since then (nothing for a first lesson: it is all new).
-    const changes = last?.t != null ? changesSince(this.schema.language, last.t, now) : [];
+    const changesFrom = opts.changes_days ? now - opts.changes_days * DAY : last?.t;
+    const changes = changesFrom != null ? changesSince(this.schema.language, changesFrom, now) : [];
     let since: number;
     let sinceSource: string;
     if (opts.since != null && opts.since !== "") {
@@ -3352,6 +3382,7 @@ export class StoreCore<
       ].join("\n");
     }
     const words = await this.exportWords();
+    const topics = new Map((await this.topicSummary()).map((t) => [t.topic, t]));
     const byTopic = new Map<string, typeof words>();
     for (const w of words) byTopic.set(w.topic ?? "", [...(byTopic.get(w.topic ?? "") ?? []), w]);
     const order = [...byTopic.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
@@ -3361,7 +3392,14 @@ export class StoreCore<
     ];
     for (const k of order) {
       const ws = byTopic.get(k)!;
+      const t = topics.get(k);
       lines.push("", `## ${k || "No topic"} (${ws.length})`);
+      if (t?.description) lines.push(t.description);
+      // A topic that is done: its description says what it holds.
+      if (t?.done && t.description) {
+        lines.push(`Known: ${t.known_by_ear_pct}% by ear, ${t.known_in_production_pct}% in production.`);
+        continue;
+      }
       for (const w of ws) {
         const known = [w.ear ? "ear" : "", w.say ? "say" : ""].filter(Boolean).join(" + ");
         lines.push(`- ${w.label} · ${w.lessons < NEW_UNTIL_LESSONS ? "new" : known || "learning"}`);
@@ -3450,6 +3488,48 @@ export class StoreCore<
       ...(changed?.plan_saved ? { plan_saved: true } : {}),
       ...(problems.length ? { problems } : {}),
       items,
+    };
+  }
+
+  /**
+   * The app's lessons page: the last lessons, each with its exercises and the notes added in it: those
+   * created after it started (session_end included) and before the next one, within 12 hours.
+   */
+  async lessonsView(limit = 100) {
+    const t = this.t;
+    const { lessons } = await this.recentLessons(limit);
+    if (!lessons.length) return { lessons: [] };
+    const ids = JSON.stringify(lessons.map((l) => l.session_id));
+    const lang = this.sessLang("s.");
+    const [added, exercises] = await this.db.batch<Record<string, unknown>>([
+      this.db
+        .prepare(
+          `SELECT n.id AS note_id, n.type, ${this.summarySql},
+             (SELECT s.id FROM ${t.studySessions} s
+              WHERE s.user_id = n.user_id AND s.started_at <= n.created_at AND s.started_at > n.created_at - ${12 * HOUR}${lang.sql}
+                AND NOT ${this.emptySessionSql("s")}
+              ORDER BY s.started_at DESC LIMIT 1) AS session_id
+           FROM ${t.notes} n WHERE n.user_id = ? AND n.created_at >= ? ORDER BY n.created_at, n.rowid`,
+        )
+        .bind(...lang.vals, this.userId, Math.min(...lessons.map((l) => Date.parse(l.started_at!)))),
+      this.db
+        .prepare(
+          `SELECT session_id, prompt, prompt_en, answer, expected, result, note FROM exercises
+           WHERE user_id = ? AND language = ? AND session_id IN (SELECT value FROM json_each(?)) ORDER BY at, created_at`,
+        )
+        .bind(this.userId, this.schema.sessionLanguage ?? this.schema.language, ids),
+    ]);
+    const notesBy = groupBy(added!.results, (r) => r.session_id as string);
+    const exBy = groupBy(exercises!.results, (r) => r.session_id as string);
+    return {
+      lessons: lessons.map((l) => ({
+        ...l,
+        added: (notesBy.get(l.session_id) ?? []).map((r) => {
+          const [faces, rest] = this.splitSummary(r as Record<string, unknown> & { type: string });
+          return { note_id: rest.note_id, ...faces };
+        }),
+        exercises: (exBy.get(l.session_id) ?? []).map(({ session_id: _, ...x }) => x),
+      })),
     };
   }
 
@@ -3834,8 +3914,9 @@ export class StoreCore<
    * and the 3 weakest started words (lowest stability over both directions). Listening and production
    * stay separate: a learner may understand a topic well and still fail to produce it.
    */
-  protected async topicSummary(decks?: string[]) {
+  async topicSummary(decks?: string[], allWords = false) {
     const t = this.t;
+    const { done_pct, descriptions } = this.topicSettings(await this.userSettings());
     const { ear, production } = this.schema.topicDirections;
     const { results } = await this.db
       .prepare(
@@ -3885,22 +3966,30 @@ export class StoreCore<
     };
     const round = (d: number | null) => (d == null ? null : Math.round(d * 10) / 10);
     return [...byTopic].map(([tag, rows]) => {
+      const topic = tag.slice(TOPIC_PREFIX.length);
+      const ear = share(rows, "ear_has", "ear_days");
+      const production = share(rows, "prod_has", "prod_days");
+      const done = ear != null && production != null && Math.min(ear, production) >= done_pct;
+      const word = (r: (typeof results)[number]) => {
+        const [faces, rest] = this.splitSummary(r);
+        return { note_id: rest.note_id, ...faces, ear_days: round(r.ear_days), production_days: round(r.prod_days) };
+      };
       const weakest = rows
         .map((r) => ({ r, min: Math.min(r.ear_days ?? Infinity, r.prod_days ?? Infinity) }))
         .filter((x) => x.min < TOPIC_KNOWN_DAYS)
         .sort((a, b) => a.min - b.min)
         .slice(0, 3)
-        .map(({ r }) => {
-          const [faces, rest] = this.splitSummary(r);
-          return { note_id: rest.note_id, ...faces, ear_days: round(r.ear_days), production_days: round(r.prod_days) };
-        });
+        .map(({ r }) => word(r));
       return {
-        topic: tag.slice(TOPIC_PREFIX.length),
+        topic,
+        ...(descriptions[topic] ? { description: descriptions[topic] } : {}),
+        ...(done ? { done } : {}),
         words: rows.length,
         new: rows.filter((r) => r.lessons < NEW_UNTIL_LESSONS).length,
-        known_by_ear_pct: share(rows, "ear_has", "ear_days"),
-        known_in_production_pct: share(rows, "prod_has", "prod_days"),
-        weakest,
+        known_by_ear_pct: ear,
+        known_in_production_pct: production,
+        weakest: done ? [] : weakest,
+        ...(allWords ? { list: rows.map(word) } : {}),
       };
     });
   }

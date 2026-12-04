@@ -17,6 +17,19 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-04T17:31Z",
+    text: "Every deploy now has a new server_version, and these entries carry their time; session_start changes_days lists the last N days. session_start include picks parts of the brief, list_limit shortens its lists, known_rules skips language_rules you already have. settings topic_descriptions gives a topic a short description; known topics then show it instead of their words. The app has Topics and Lessons pages; a lesson lists the notes added in it, so lesson-NN tags are no longer needed.",
+  },
+  {
+    at: "2026-12-04T17:31Z",
+    languages: ["ja"],
+    text: "search_notes missing_links separates words without a note from conjugated words whose link can be fixed; update_notes fix_links (dry_run first) fixes those. extra.kana_hint is shown with the kana when several words sound the same, so kana>meaning can stay on.",
+  },
+  {
+    at: "2026-12-04T17:31Z",
+    text: "session_start is half as long: each card, teaching item and topic is one line, with its id. Lesson notes, next steps and the plan are unchanged. For a card's full details use lookup or note_history. The app also has a listening mode: the learner hears the word or sentence instead of reading it, so recognition cards can measure listening.",
+  },
+  {
     at: "2026-12-04T16:00Z",
     text: "Review links: to have the learner go through given cards in the app, send the app's address followed by #/<language>/review?cards=<card_id or note_id>,... or ?deck=<name> (the address is in this connector's instructions). Due or not; add &save=1 to save the ratings.",
   },
@@ -87,5 +100,5 @@ export function changesSince(language: string, since: number, now: number, log =
       const at = Date.parse(c.at);
       return at > since && at > now - MAX_AGE && at <= now && (!c.languages || c.languages.includes(language));
     })
-    .map((c) => c.text);
+    .map((c) => `${c.at.slice(0, 16).replace("T", " ")} UTC: ${c.text}`);
 }

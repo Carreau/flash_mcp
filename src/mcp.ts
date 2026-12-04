@@ -5,7 +5,16 @@ import { ALL_DIRECTIONS, ASK_MODES, BASIC_DIRECTIONS, WORD_DIRECTIONS } from "./
 import { toMarkdown } from "./format-md";
 import { FALLBACK_TZ, addLocalTimes, isValidTz } from "./model/time";
 import { type NudgeInput, compactSessionEnd } from "./db/core";
-import { leanDryRun, leanNotes, leanPending, leanRate, leanUpdates } from "./lean";
+import {
+  leanBrief,
+  pickBrief,
+  BRIEF_SECTIONS,
+  leanDryRun,
+  leanNotes,
+  leanPending,
+  leanRate,
+  leanUpdates,
+} from "./lean";
 import { ITEM_KINDS, ITEM_RESULTS, ITEM_STATUSES } from "./model/teaching";
 import { refuseUnknownFields } from "./strict-args";
 import { FIELD_MAX, type Store, UserError } from "./db/store";
@@ -86,12 +95,12 @@ export const ALL_LANGUAGES_NOTE =
   "adds it in their connector settings and switches this one off; don't insist, this one still works.";
 
 /**
- * Date part of server_version: bump on release. The rest is tools_hash (see below), so a changed
- * tool schema always changes server_version without anyone remembering. claude.ai caches
+ * `<deploy time>+<tools_hash>`: new with every deploy (session_start `changes` entries carry their time
+ * too). tools_hash only changes with a tool's name, description or input schema: claude.ai caches
  * tools/list until the connector is reconnected, and this stateless server can't push
  * tools/list_changed, so session_start reports both and the instructions say what to do.
  */
-export const SERVER_DATE = "2026-12-02";
+export const serverVersion = (toolsHash: string) => `${(env.DEPLOYED_AT ?? "dev").slice(0, 16)}+${toolsHash}`;
 
 /** Stable JSON: object keys sorted, so the hash doesn't depend on property order. */
 function stableJson(v: unknown): string {
@@ -117,7 +126,12 @@ export interface ToolDef {
 /** First 12 hex chars of the sha-256 of the tool definitions (names, descriptions, input JSON schemas), order-independent. */
 export async function hashToolDefs(defs: readonly ToolDef[]): Promise<string> {
   const sorted = [...defs].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const bytes = new TextEncoder().encode(stableJson(sorted));
+  return shortHash(stableJson(sorted));
+}
+
+/** First 12 hex digits of the text's SHA-256. */
+export async function shortHash(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...digest]
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -183,7 +197,7 @@ const INSTRUCTIONS = `Japanese flashcards with spaced repetition (FSRS). You are
 2. Show only the prompt's "show" face; reveal the answer, trap and notes only AFTER the learner answered.
 3. Rate honestly: again = not recalled, hard = with effort, good = recalled, easy = instant (also moves the word's other directions forward). Answers to cards that weren't asked: leave out or send early: true. Words used in conversation are not reviews: send nudges (used well / badly) or seen (just met in the lesson).
 4. Kana faces: only the reading matters; hiragana and katakana are the same answer (キツネ for きつね is right), romaji and IME kanji are correct (verified: false when the reading couldn't be checked). Sentences: each {漢字|かな} segment of the answer may be typed in kanji or kana; line breaks, spaces and punctuation are ignored.
-5. If server_version / tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
+5. If tools_hash from session_start changed during the conversation, or a tool named here is missing, ask the user to reconnect the connector.
 
 Model: a word note has kanji?, kana, meaning and one card per direction (default kanji>kana, kanji>meaning, kana>meaning, meaning>kana; kana-only words: kana>meaning, meaning>kana; decks may set default_directions). Basic notes (sentences, grammar): front>back, optionally back>front. Decks are named exactly (case-sensitive) and created on first use: call list_decks and reuse names. One topic tag per word note (topic:food) feeds session_start topics.
 Naming cards: reviews and nudges take card_id or content ({kanji?, kana, direction}, {front}, {front_contains} / {back_contains}); seen takes words (or plain strings). An unknown word is created when meaning is given.
@@ -631,14 +645,32 @@ const NEW_SETTINGS_NOTE =
 const newCardSettingsFields = {
   new_per_day: z.number().int().min(0).max(200).optional(),
   new_min: z.number().int().min(0).max(200).optional(),
+  topic_descriptions: z
+    .record(z.string(), short().nullable())
+    .optional()
+    .describe('Short description per topic, e.g. {"colors": "the basic colours"}; null removes it'),
+  topic_done_pct: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe("A topic is done when this share of its words is known by ear and in production (default 80)"),
 };
+type TopicPatch = { topic_descriptions?: Record<string, string | null>; topic_done_pct?: number };
+interface TopicSettingsStore {
+  updateTopicSettings: (patch: TopicPatch) => Promise<object>;
+}
+/** The topic fields of a settings call, saved; {} when there are none. */
+const saveTopics = async (store: TopicSettingsStore, a: TopicPatch) =>
+  a.topic_descriptions || a.topic_done_pct ? await store.updateTopicSettings(a) : {};
 
 /** settings in the de / en servers: the daily new-note budget only. */
 export function registerNewCardSettingsTool(
   server: McpServer,
-  store: {
-    getNewCardSettings: () => Promise<unknown>;
-    updateNewCardSettings: (patch: { new_per_day?: number; new_min?: number }) => Promise<unknown>;
+  store: TopicSettingsStore & {
+    getNewCardSettings: () => Promise<object>;
+    updateNewCardSettings: (patch: { new_per_day?: number; new_min?: number }) => Promise<object>;
   },
 ) {
   server.registerTool(
@@ -648,11 +680,12 @@ export function registerNewCardSettingsTool(
       inputSchema: z.object(newCardSettingsFields),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    wrap(async (a) =>
-      a.new_per_day === undefined && a.new_min === undefined
+    wrap(async (a) => ({
+      ...(await (a.new_per_day === undefined && a.new_min === undefined
         ? store.getNewCardSettings()
-        : store.updateNewCardSettings(a),
-    ),
+        : store.updateNewCardSettings({ new_per_day: a.new_per_day, new_min: a.new_min }))),
+      ...(await saveTopics(store, a)),
+    })),
   );
 }
 
@@ -702,7 +735,9 @@ const wordFields = {
   trap,
   tags: tags().optional(),
   directions: z.array(wordDirection).optional().describe("Override the deck's default directions for this new note"),
-  extra: extra().describe("alt_kana / alt_kanji / alt_meanings arrays, pos, example"),
+  extra: extra().describe(
+    "alt_kana / alt_kanji / alt_meanings arrays, pos, example, kana_hint (shown with the kana when several words sound the same, e.g. '(food)')",
+  ),
 };
 const basicFields = {
   front: text(),
@@ -784,6 +819,22 @@ function registerTools(server: McpServer, store: Store): void {
           ),
         include_held_cards: z.boolean().optional().describe("List the held-back cards (default: counts only)"),
         due_limit: z.number().int().min(1).max(100).optional().describe("Max notes in the due list (default 20)"),
+        include: z
+          .array(z.enum(BRIEF_SECTIONS))
+          .optional()
+          .describe("Only these parts of the brief (default: all); the session, versions and counts always come"),
+        list_limit: z.number().int().min(1).max(100).optional().describe("At most this many entries per list"),
+        changes_days: z
+          .number()
+          .int()
+          .min(1)
+          .max(31)
+          .optional()
+          .describe("List what changed in this connector in the last N days (default: since the last lesson)"),
+        known_rules: z
+          .string()
+          .optional()
+          .describe("language_rules_hash of the language_rules you already have: left out when unchanged"),
         ask_mode: askMode,
         tz: tzSchema(),
         format: formatField,
@@ -794,7 +845,7 @@ function registerTools(server: McpServer, store: Store): void {
       server_version: SERVER_VERSION,
       tools_hash: TOOLS_HASH,
       all_languages_connector: ALL_LANGUAGES_NOTE,
-      ...(await store.sessionStart({ ...a, tz })),
+      ...pickBrief(leanBrief(await store.sessionStart({ ...a, tz }), tz), a),
     })),
   );
 
@@ -1078,7 +1129,9 @@ function registerTools(server: McpServer, store: Store): void {
         missing_links: z
           .boolean()
           .optional()
-          .describe("Only notes whose furigana links a word with no note; lists them per note (add with add_words)"),
+          .describe(
+            "Only notes whose furigana links a word with no note. Also returns the distinct words to add (add_words) and fixable_links: conjugated words whose note exists (update_notes fix_links)",
+          ),
         limit: z.number().int().min(1).max(100).optional().describe("Default 50, max 100; page with offset"),
         offset: z.number().int().min(0).optional(),
         verbose: verboseFlag,
@@ -1089,7 +1142,8 @@ function registerTools(server: McpServer, store: Store): void {
     },
     wrap(async ({ tz: _, verbose, ...a }, tz) => {
       const notes = await store.searchNotes(a);
-      return verbose ? notes : leanNotes(notes, tz);
+      const list = verbose ? notes : leanNotes(notes, tz);
+      return a.missing_links ? { ...(await store.missingLinks()), notes: list } : list;
     }),
   );
 
@@ -1116,14 +1170,27 @@ function registerTools(server: McpServer, store: Store): void {
       inputSchema: z.object({
         updates: z
           .array(z.object({ note_id: z.string(), ...noteEdit }))
-          .min(1)
-          .max(100),
+          .max(100)
+          .optional(),
+        fix_links: z
+          .boolean()
+          .optional()
+          .describe(
+            "Instead of updates: link conjugated words whose word note exists ({来|き}ました → 来る), in every note",
+          ),
+        dry_run: z.boolean().optional().describe("With fix_links: list the links, write nothing"),
         verbose: verboseFlag,
         tz: tzSchema(),
       }),
       annotations: rw,
     },
     wrap(async (a) => {
+      if (a.fix_links) {
+        if (a.updates?.length) throw new UserError("fix_links runs on its own: leave updates out");
+        return store.fixLinks({ dry_run: a.dry_run });
+      }
+      if (!a.updates?.length) throw new UserError("Give updates, or fix_links: true");
+      if (a.dry_run) throw new UserError("dry_run only works with fix_links");
       const res = await store.updateNotes(a.updates);
       return a.verbose ? res : leanUpdates(res, a.updates);
     }),
@@ -1357,11 +1424,12 @@ function registerTools(server: McpServer, store: Store): void {
       }),
       annotations: rw,
     },
-    wrap(async (a) =>
-      a.furigana_known_days === undefined && a.new_per_day === undefined && a.new_min === undefined
+    wrap(async ({ topic_descriptions, topic_done_pct, ...a }) => ({
+      ...(await (a.furigana_known_days === undefined && a.new_per_day === undefined && a.new_min === undefined
         ? store.getSettings()
-        : store.updateSettings(a),
-    ),
+        : store.updateSettings(a))),
+      ...(await saveTopics(store, { topic_descriptions, topic_done_pct })),
+    })),
   );
 }
 
@@ -1373,6 +1441,5 @@ export const TOOLS_HASH = await hashToolDefs(
     return listToolDefs(probe);
   })(),
 );
-/** `<date>+<tools_hash>`: changes whenever a tool name, description or input schema changes. */
-export const SERVER_VERSION = `${SERVER_DATE}+${TOOLS_HASH}`;
+export const SERVER_VERSION = serverVersion(TOOLS_HASH);
 export const INSTRUCTIONS_JA = INSTRUCTIONS;

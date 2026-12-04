@@ -51,6 +51,8 @@ Bigger:
   - the daily cap (5 words) as a deck setting, if it gets in the way;
   - words usually written in kana: the teacher switches their kanji directions off (set_directions);
     a per-note flag only if that is awkward.
+- Lighter results (Em, 4 Dec), not built: short ids instead of full UUIDs; search_notes / teaching_items
+  with ids and fronts only, or a count only.
 - Topics, follow-ups: teaching items carrying topic tags; the "new" status (met in fewer than 2
   lessons, used by `topics`) on search_notes too.
 - Smaller tool surface: drop or merge set_schedule, update_note → update_notes, stats, stale_words
@@ -60,7 +62,7 @@ Bigger:
 Ours (not on the teacher's list):
 
 - `format: "md"`: waiting for the teacher's verdict; maybe the default.
-- Lean output for session_start, get_due, teaching_items, lesson_history (done for search_notes,
+- Lean output for get_due, teaching_items, lesson_history (done for session_start, search_notes,
   rate, update_notes, get_pending_grading, session_end dry_run).
 - Write tools return counts, ids and problems: open for teaching_items upsert, nudge_cards, dry_run
   reviews / add entries.
@@ -70,8 +72,6 @@ Ours (not on the teacher's list):
 ### UI
 
 - Move sentence-card instructions to Japanese on their own line (content, teacher).
-- 🔊 text-to-speech (Japanese, built): maybe a "listen only" mode (the question is only heard), and
-  the other languages.
 - Maybe: answer time decides good or easy. Every submission records its times since 3 Dec
   (review_log.think_ms to the first key, answer_ms to Check). Once there are enough, work out what is
   "fast" for this learner: answer_ms scaled by the length of the answer (kana for Japanese), per

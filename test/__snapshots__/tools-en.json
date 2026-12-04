@@ -45,6 +45,39 @@
      "minimum": 1,
      "maximum": 100
     },
+    "include": {
+     "description": "Only these parts of the brief (default: all); the session, versions and counts always come",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "teaching",
+       "recent_lessons",
+       "struggled_since",
+       "hardest_notes",
+       "due",
+       "patterns",
+       "topics",
+       "stale_words"
+      ]
+     }
+    },
+    "list_limit": {
+     "description": "At most this many entries per list",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "changes_days": {
+     "description": "List what changed in this connector in the last N days (default: since the last lesson)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 31
+    },
+    "known_rules": {
+     "description": "language_rules_hash of the language_rules you already have: left out when unchanged",
+     "type": "string"
+    },
     "ask_mode": {
      "description": "grouped (default): all due faces for the shown face at once; single: one card per prompt",
      "type": "string",
@@ -3366,6 +3399,30 @@
      "type": "integer",
      "minimum": 0,
      "maximum": 200
+    },
+    "topic_descriptions": {
+     "description": "Short description per topic, e.g. {\"colors\": \"the basic colours\"}; null removes it",
+     "type": "object",
+     "propertyNames": {
+      "type": "string"
+     },
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "topic_done_pct": {
+     "description": "A topic is done when this share of its words is known by ear and in production (default 80)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
     }
    }
   },

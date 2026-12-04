@@ -10,7 +10,7 @@ import { z } from "zod";
 import { CONNECTORS } from "./connectors";
 import { LANGUAGE_CODES, LANGUAGE_META, type LangCode } from "./languages";
 import { unknownFieldsError } from "./strict-args";
-import { SERVER_DATE, hashToolDefs, listToolDefs, type ToolDef } from "./mcp";
+import { serverVersion, shortHash, hashToolDefs, listToolDefs, type ToolDef } from "./mcp";
 
 type Json = Record<string, unknown>;
 
@@ -216,7 +216,7 @@ function unifiedInstructions(langs: readonly LangCode[]) {
     "Start each lesson with session_start: its language_rules are the teaching and grading rules for that language; follow them. Its tool_notes_for lists tools with notes for that language: read those you use with tool_notes. " +
     `To have the learner go through given cards in the app (a test, homework), send a link: ${new URL(env.MCP_RESOURCE).origin}/app#/<language>/review?cards=<card_id or note_id>,… or ?deck=<name>. It asks them due or not; add &save=1 to save the ratings. ` +
     "End with one session_end. A field marked [ja] or [de, en] exists only in those languages. " +
-    "If server_version / tools_hash from session_start changes during the conversation, or a tool is missing, ask the user to reconnect the connector."
+    "If tools_hash from session_start changes during the conversation, or a tool is missing, ask the user to reconnect the connector."
   );
 }
 
@@ -232,7 +232,7 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
   }
   const { defs, hash, toolNotes } = mergedTools(use, servers);
   const toolsHash = await hash;
-  const version = `${SERVER_DATE}+${toolsHash}`;
+  const version = serverVersion(toolsHash);
   /** The language's /mcp/<code> instructions. */
   const rules = (l: LangCode) => (servers[l]!.server as unknown as { _instructions?: string })._instructions ?? "";
   const instructions = unifiedInstructions(use);
@@ -293,12 +293,14 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
           try {
             const body = JSON.parse(res.content[0].text) as Json;
             if ("tools_hash" in body) {
+              const rulesHash = await shortHash(rules(language as LangCode));
               const patched = {
                 ...body,
                 server_version: version,
                 tools_hash: toolsHash,
                 all_languages_connector: undefined, // this is the one
-                language_rules: rules(language as LangCode),
+                language_rules_hash: rulesHash,
+                language_rules: rest.known_rules === rulesHash ? undefined : rules(language as LangCode),
                 tool_notes_for: [...(toolNotes.get(language as LangCode)?.keys() ?? [])],
               };
               res.content[0].text = md ? toMarkdown(patched) : JSON.stringify(patched, null, 1);

@@ -193,17 +193,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .seg button.on[data-r="good"] { background: var(--ok-bg); color: var(--ok); }
 .seg button.on[data-r="easy"] { background: var(--new-bg); color: var(--accent); }
 /* Grade later: quiet text button on word faces, a full outlined button on free answers. Never solid: only Next is. */
-.later { display: block; margin: 2px 0 -8px auto; background: none; border-color: transparent; color: var(--muted); font-size: .85rem; padding: 4px 4px; }
-.later.on, .later.big { color: var(--accent); }
-.later.on { font-weight: 700; }
-.later.on::before { content: "✓ "; }
-.later.big { width: 100%; margin: 8px 0 0; min-height: 48px; font-size: 1rem; font-weight: 600; border-color: var(--accent); }
-.later.big.on { background: var(--new-bg); }
 /* "I was right" (left) and "Grade later" (right) under the rating buttons. */
-.row-btns { display: flex; align-items: center; gap: 8px; }
-.row-btns .later { margin: 2px 0 -8px auto; }
-.row-btns .later.right { margin-left: 0; margin-right: auto; }
-.row-btns .later.big { flex: 1; margin: 8px 0 0; }
 .trap, .teacher { border-radius: 10px; padding: 10px 14px; margin-top: 12px; overflow-wrap: anywhere; }
 .trap { background: var(--warn-bg); color: var(--warn); }
 .teacher { background: var(--new-bg); }
@@ -213,17 +203,25 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .fullnote dt { color: var(--muted); font-size: .85rem; }
 .fullnote dd { margin: 0; overflow-wrap: anywhere; }
 .fullnote dd:has(ruby) { line-height: 1.8; }
-.editlink { font-size: .85rem; text-align: right; margin-top: 12px; }
-.fullnote + .editlink { margin-top: 10px; }
 /* Next stays reachable however long the result is. */
 .nextbar {
   position: sticky; bottom: 0; z-index: 2; background: var(--card); border-top: 1px solid var(--line);
   margin: 14px calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 10px var(--pad) max(10px, env(safe-area-inset-bottom));
   border-radius: 0 0 var(--radius) var(--radius);
 }
-.nextbar { display: flex; gap: 8px; }
+.nextbar { display: flex; align-items: center; gap: 8px; }
 .nextbar .primary { flex: 1; min-height: 50px; }
-.nextbar .skip { flex: none; min-height: 50px; padding: 0 16px; color: var(--muted); }
+.later-note { margin: 8px 0 0; }
+.ans-menu { position: relative; flex: none; margin: 0; }
+.ans-menu summary { list-style: none; display: grid; place-items: center; width: 56px; min-height: 50px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--muted); font-size: 1.3rem; cursor: pointer; }
+.ans-menu summary::-webkit-details-marker { display: none; }
+.ans-menu-list { position: absolute; bottom: calc(100% + 8px); left: 0; width: min(320px, calc(100vw - 60px)); background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgb(0 0 0 / .2); overflow: hidden; z-index: 5; }
+.ans-menu-list > * { display: block; width: 100%; padding: 12px 16px; border: none; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.ans-menu-list > * + * { border-top: 1px solid var(--line); }
+.ans-menu-list > :hover { background: var(--soft); text-decoration: none; }
+.ans-menu-list small { display: block; color: var(--muted); }
+.listen { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 24px 0; }
+.listen .big { min-width: 120px; min-height: 64px; font-size: 1.2rem; }
 .ask-actions .skip { color: var(--muted); }
 @media (hover: none) { .key-hint { display: none; } }
 .pre { white-space: pre-wrap; }
@@ -548,6 +546,16 @@ a.set-row:hover { text-decoration: none; }
 @media (min-width: 640px) { .set-row.stack { flex-wrap: nowrap; } .set-row.stack .lbl { flex: 1; } .set-row.stack select { width: auto; max-width: 50%; } }
 
 /* Teacher feedback */
+.subtabs { display: flex; gap: 16px; margin: 0 0 12px; }
+.subtabs a { padding: 8px 0; min-height: var(--tap); display: inline-flex; align-items: center; color: var(--muted); }
+.subtabs a[aria-current] { color: var(--fg); font-weight: 600; border-bottom: 2px solid var(--accent); }
+.wordlist { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.wordlink { padding: 6px 0; color: inherit; }
+.exline { padding: 4px 0; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.feed-item > summary { cursor: pointer; }
+.feed-item > summary .badge { margin-left: 8px; }
+.prompt-hint { text-align: center; color: var(--muted); margin: -14px 0 18px; }
 .feed-item { border-top: 1px solid var(--line); padding: 14px 0; }
 .feed-item:first-child { border-top: none; padding-top: 0; }
 .feed-item:last-child { padding-bottom: 0; }
@@ -956,6 +964,8 @@ async function route() {
   if (tab === "settings") return viewSettings(tok);
   if (tab === "feedback") return viewFeedback(tok);
   if (tab === "teaching") return viewTeaching(tok);
+  if (tab === "topics") return viewTopics(tok);
+  if (tab === "lessons") return viewLessons(tok);
   if (tab !== "review") { history.replaceState(null, "", href("review")); syncNav(true, "review"); }
   return viewReview(tok, parts[2] === "start");
 }
@@ -1162,7 +1172,9 @@ function cardPicker() {
       h("optgroup", { label: "Sentences" }, opt("sentences"), BASIC_DIRS.map((d) => opt(d)))),
     h("label", null, h("input", { type: "checkbox", id: "notdue", checked: R.practice, onchange: (e) => {
       R.practice = e.target.checked; store.set("practice", R.practice ? "1" : "0"); reload(); } }),
-      ` include cards not due (ratings ${R.record ? "saved" : "not saved"})`));
+      ` include cards not due (ratings ${R.record ? "saved" : "not saved"})`),
+    window.speechSynthesis ? h("label", null, h("input", { type: "checkbox", id: "listen", checked: listenOn(), onchange: (e) => store.set("listen." + LANG, e.target.checked ? "1" : "") }),
+      ` listen instead of reading ${L().label}`) : null);
 }
 const practising = () => R.practice || !!only;
 const saving = () => (only ? only.save : !R.practice || R.record);
@@ -1332,6 +1344,8 @@ async function viewReview(tok, autostart) {
 /** Start a session of `n` cards, reusing the loaded cards while fresh (< 1 min old, nothing rated since). */
 async function startSession(n) {
   if (R.busy) return;
+  // iOS only speaks once a tap has started it: this one counts.
+  if (listenOn()) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   const f = R.fresh;
   const fresh = f && f.key === reviewKey() && Date.now() - f.at < 60e3 && f.rated === R.rated && R.queue.length;
   R.sess++; R.seen.clear(); R.skipped.clear();
@@ -1442,7 +1456,7 @@ function syncHeader() {
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; R.clock = null; hush(); }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; R.clock = null; R.split = false; R.heard = null; R.peeked = null; hush(); }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
@@ -1469,17 +1483,20 @@ function drawReview() {
   const shown = item.faces?.[p.show] ?? "";
   const len = [...plain(shown)].length;
   const size = len <= 4 ? "xl" : len <= 10 ? "l" : len <= 30 ? "m" : "s";
+  const heard = listening(item, p);
   const meta = h("div", { class: "rv-meta" },
     p.ask.length > 1 ? h("span", null, askLabel(p.ask.map((a) => a.face))) : null,
     item.is_new ? h("span", { class: "badge" }, "new") : null,
     h("span", { class: "push" }, curDeck() ? "" : item.deck || ""),
     speakButtons(item, p),
-    hasRuby(item) ? h("button", { type: "button", class: "furi-toggle hit" + (R.furi !== "auto" ? " on" : ""),
+    hasRuby(item) && !heard ? h("button", { type: "button", class: "furi-toggle hit" + (R.furi !== "auto" ? " on" : ""),
       title: `${FURI_TITLE[R.furi]} (click: ${FURI_TITLE[nextFuri(item, R.furi)].toLowerCase()})`,
       onclick: () => { R.furi = nextFuri(item, R.furi); drawReview(); } },
       R.furi === "all" ? "ふりがな: all" : R.furi === "none" ? "ふりがな: off" : "ふりがな") : null);
   const card = h("div", { class: "panel" }, meta,
-    h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furi)),
+    heard ? listenView(heard)
+      : h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furi)),
+    p.hint ? h("div", { class: "prompt-hint" }, p.hint) : null,
     R.phase === "ask" ? askForm(p) : resultView(item, p));
   main.replaceChildren(...topInfo(), card);
   if (R.phase === "ask") R.clock ||= { at: performance.now() };
@@ -1507,11 +1524,16 @@ document.addEventListener("visibilitychange", leftPage);
 window.addEventListener("hashchange", leftPage);
 
 /**
- * Read aloud (Japanese): the reading to speak and the field it comes from. Built from kana only, since
- * voices misread kanji; null when a kanji has no reading. Instructions in English are left out.
+ * Read aloud: the text to speak and the field it comes from. Japanese is built from kana only, since
+ * voices misread kanji (null when a kanji has no reading). Instructions in English are left out.
  */
 function spoken(item) {
-  if (LANG !== "ja" || !window.speechSynthesis) return null;
+  if (!window.speechSynthesis) return null;
+  if (LANG !== "ja") {
+    const field = item.type === "basic" ? "front" : L().faces[0];
+    const text = plain(item.faces?.[field] || "").replace(/\([^)]*\)/g, "").trim();
+    return text ? { field, text } : null;
+  }
   const ja = (f) => [...plain(item.faces?.[f])].filter(isJaText).length / (plain(item.faces?.[f]).length || 1);
   const field = item.type === "basic" ? (ja("back") >= ja("front") ? "back" : "front") : "kana";
   const spans = item.ruby?.[field];
@@ -1519,13 +1541,35 @@ function spoken(item) {
     .replace(/[A-Za-z][^\u3040-\u30ff\u3400-\u9fff「]*/g, "").replace(/[〜~～]/g, "").trim();
   return isJaText(text) && !KANJI_RE.test(text) ? { field, text } : null;
 }
+
+/** Listening mode: the question is heard instead of read (kana → meaning, German → meaning, sentences). */
+const listenOn = () => !!window.speechSynthesis && store.get("listen." + LANG) === "1";
+function listening(item, p) {
+  if (!listenOn() || R.phase !== "ask" || R.heard === "read") return null;
+  const s = spoken(item);
+  // Not for single letters (their sound is the answer) and gaps to fill in.
+  const letters = s ? [...s.text.replace(/\p{M}/gu, "")].length : 0;
+  return s && s.field === p.show && (LANG === "ja" || letters > 1) && !/[_＿]{2}|…/.test(s.text) ? s : null;
+}
+function listenView(s) {
+  const btn = (cls, label, act) => h("button", { type: "button", class: cls, onmousedown: (e) => e.preventDefault(), onclick: act }, label);
+  // Once the question is drawn: without a voice, it is drawn again as text.
+  if (!R.heard) { R.heard = "played"; queueMicrotask(() => speak(s.text, 1)); }
+  return h("div", { class: "listen" }, btn("big", "🔊 Listen", () => speak(s.text, 1)), btn("big", "🔊 slow", () => speak(s.text, 0.7)),
+    btn("", "Show the text", () => { R.heard = "read"; R.peeked = curItem()?.note_id; hush(); drawReview(); }));
+}
 function hush() { window.speechSynthesis?.cancel(); }
 function speak(text, rate) {
-  const voices = speechSynthesis.getVoices(), none = () => toast("No Japanese voice on this device: add one in its speech settings");
-  const voice = voices.find((v) => /^ja\b/i.test(v.lang));
+  const tag = L().htmlLang, code = tag.split("-")[0], voices = speechSynthesis.getVoices();
+  const none = () => {
+    toast(`No ${L().label} voice on this device: add one in its speech settings`);
+    if (R.phase === "ask" && R.heard === "played") { R.heard = "read"; drawReview(); }
+  };
+  const norm = (v) => v.lang.replace("_", "-").toLowerCase();
+  const voice = voices.find((v) => norm(v) === tag.toLowerCase()) || voices.find((v) => norm(v).split("-")[0] === code);
   if (voices.length && !voice) return none();
   const u = new SpeechSynthesisUtterance(text);
-  Object.assign(u, { lang: "ja-JP", rate, onerror: (e) => { if (/unavailable/.test(e.error)) none(); } });
+  Object.assign(u, { lang: voice?.lang || (code === "ja" ? "ja-JP" : tag), rate, onerror: (e) => { if (/unavailable/.test(e.error)) none(); } });
   if (voice) u.voice = voice;
   hush();
   speechSynthesis.speak(u);
@@ -1533,7 +1577,8 @@ function speak(text, rate) {
 /** 🔊 buttons: always with the answer; with the question only when it is the Japanese being read anyway. */
 function speakButtons(item, p) {
   const s = spoken(item);
-  if (!s || (R.phase === "ask" && s.field !== p.show)) return null;
+  // Other languages only with the answer: hearing the word would help to read it.
+  if (!s || (R.phase === "ask" && (s.field !== p.show || LANG !== "ja" || listening(item, p)))) return null;
   // mousedown: the answer box keeps the focus (and the phone its keyboard).
   const btn = (label, title, rate) => h("button", { type: "button", class: "furi-toggle hit", title, "aria-label": title,
     onmousedown: (e) => e.preventDefault(), onclick: () => speak(s.text, rate) }, label);
@@ -1618,7 +1663,8 @@ function autoRating(item, a, r) {
   const typed = (R.answers[a.card_id] || "").trim();
   // A sentence that doesn't match exactly, or a kana answer typed in kanji (reading
   // unknown), is left for the teacher by default; never "again" for the latter.
-  return r && r.correct ? "good"
+  // Listening, but the text was needed: hard.
+  return r && r.correct ? (R.peeked === item.note_id ? "hard" : "good")
     : (freeAnswer(item, a) || r?.unverifiable) && typed && saving() ? "later"
     : r && (r.close || r.unverifiable) ? "hard" : "again";
 }
@@ -1695,7 +1741,26 @@ function doFlip() { submitted(); R.results = null; R.ratings = {}; R.overrides =
 
 const RATINGS = ["again", "hard", "good", "easy"];
 const PART_NAME = { article: "article", word: "word", plural: "plural", past: "past", participle: "past participle" };
+/** The four rating buttons, for one answer or (asks: all of them) the whole word. */
+function ratingRow(asks) {
+  const rated = R.ratings[asks[0].card_id];
+  return h("div", { class: "seg", role: "group", "aria-label": "Rate " + asks.map((a) => faceLabel(a.face)).join(" and ") },
+    RATINGS.map((rt, i) => h("button", { type: "button", "data-r": rt, class: rated === rt ? "on" : null,
+      "aria-pressed": rated === rt ? "true" : "false", title: `${rt} (${i + 1})`,
+      onclick: () => rateAll(asks, rt) }, rt[0].toUpperCase() + rt.slice(1))));
+}
+function rateAll(asks, rt) {
+  for (const a of asks) { R.ratings[a.card_id] = rt; if (rt !== "good") delete R.overrides[a.card_id]; }
+  drawReview();
+}
+/** One rating for the whole word: every answer got the same verdict (and the learner didn't ask to split them). */
+const together = (p) => !R.split && p.ask.every((a) =>
+  R.auto[a.card_id] === R.auto[p.ask[0].card_id] && R.ratings[a.card_id] === R.ratings[p.ask[0].card_id]);
+
 function resultView(item, p) {
+  const menu = [], one = together(p);
+  const menuItem = (label, hint, a, act) => h("button", { type: "button", onclick: () => { act(); drawReview(); } },
+    label + (p.ask.length > 1 && a ? `: ${faceLabel(a.face)}` : ""), h("small", null, hint));
   const rows = p.ask.map((a) => {
     const r = R.results?.[a.card_id];
     const ans = answerText(a);
@@ -1709,36 +1774,30 @@ function resultView(item, p) {
     const expected = (r?.expected?.length ? r.expected : askAccept(a)) || [];
     const lang = langFor(a.face, expected.join(" "));
     const rated = R.ratings[a.card_id];
-    const seg = h("div", { class: "seg", role: "group", "aria-label": "Rate " + faceLabel(a.face) },
-      RATINGS.map((rt, i) => h("button", { type: "button", "data-r": rt, class: rated === rt ? "on" : null,
-        "aria-pressed": rated === rt ? "true" : "false",
-        title: p.ask.length === 1 ? `${rt} (${i + 1})` : rt,
-        onclick: () => { R.ratings[a.card_id] = rt; if (rt !== "good") delete R.overrides[a.card_id]; drawReview(); } }, rt[0].toUpperCase() + rt.slice(1))));
-    // "Grade later": keep the typed answer for the teacher; the card waits until graded.
-    const later = saving() && (freeAnswer(item, a) || p.ask.length === 1 || r?.unverifiable) ? h("button", { type: "button", class: "later" + (freeAnswer(item, a) ? " big" : "") + (rated === "later" ? " on" : ""),
-      "aria-pressed": rated === "later" ? "true" : "false", disabled: !ans,
-      title: ans ? "Send your answer to your teacher; this card waits until it is graded" + (p.ask.length === 1 ? " (5)" : "") : "Type an answer first",
-      onclick: () => { R.ratings[a.card_id] = "later"; delete R.overrides[a.card_id]; drawReview(); } }, "Grade later (teacher)") : null;
-    // "I was right": the check judged a typed answer wrong or close; rate it good as the learner's own call
-    // (sent with verified: false, typed answer kept).
-    const right = R.results && r && !r.correct && ans && rated !== "later" ? h("button", { type: "button", class: "later right" + (overridden ? " on" : ""),
-      "aria-pressed": overridden ? "true" : "false",
-      title: "The check got it wrong: rate this Good (recorded as your own call)",
-      onclick: () => { R.overrides[a.card_id] = true; R.ratings[a.card_id] = "good"; drawReview(); } }, "I was right") : null;
+    const right = R.results && r && !r.correct && ans && rated !== "later" && !overridden;
+    if (right) menu.push(menuItem("I was right", "The check got it wrong: counts as Good, marked as your own call", a,
+      () => { R.overrides[a.card_id] = true; R.ratings[a.card_id] = "good"; }));
+    // Keep the typed answer for the teacher; the card waits until graded.
+    if (saving() && ans && rated !== "later" && (freeAnswer(item, a) || p.ask.length === 1 || r?.unverifiable))
+      menu.push(menuItem("Let my teacher grade it", "The card waits until then", a,
+        () => { R.ratings[a.card_id] = "later"; delete R.overrides[a.card_id]; }));
     // Model answer: with furigana when the field has markup; other accepted answers below.
     const model = item.ruby && item.ruby[a.face] ? rich(item, a.face, item.faces[a.face], R.furi) : null;
-    // Sentences: the model answer's real variants (no kana-only / mixed spellings of the same text).
-    const others = !model ? [] : a.answer != null ? (a.variants || []).map(plain)
-      : expected.filter((x) => x !== plain(item.faces[a.face]) && !/^[ぁ-ゖー\s、。！？]+$/.test(x));
+    // Asked the word itself (German/English): the full form says it all ("der Kuchen, die Kuchen").
+    const text = (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || plain(item.faces?.[a.face] || "") || expected.join(", ");
+    // Sentences: the model answer's real variants (no kana-only / mixed spellings of the same text);
+    // words: accepted answers the text doesn't already show.
+    const others = a.answer != null ? (a.variants || []).map(plain)
+      : expected.filter((x) => !normLocal(text).includes(normLocal(x)) && !/^[ぁ-ゖー\s、。！？]+$/.test(x));
+    // A right answer isn't repeated, unless there is something to see in it.
+    const repeat = r?.correct && !r.warning && r.verified !== false && (!freeAnswer(item, a) || ans === text);
     return h("div", { class: "result " + cls, "data-face": a.face },
       h("div", { class: "head" }, h("span", { class: "mark" }, mark),
         h("span", { class: "small" }, h("span", { class: "face-name" }, faceLabel(a.face)),
           r?.close && !r?.correct ? h("span", { class: "muted" }, " · almost") : null)),
-      // A correct answer identical to the single expected one isn't repeated.
-      R.results && !(r?.correct && expected.length === 1 && expected[0] === ans) ? h("div", { class: "yours" + (ans ? "" : " blank") },
+      R.results && !repeat ? h("div", { class: "yours" + (ans ? "" : " blank") },
         h("span", { class: "lead" }, "you"), h("span", { lang: ans ? langFor(a.face, ans) : null }, ans || "(blank)")) : null,
-      // Asked the word itself (German/English): the full form says it all ("der Kuchen, die Kuchen").
-      h("div", { class: "expected", lang }, model || (a.face === L().faces[0] && LANG !== "ja" && item.after_answer?.full) || expected.map((x) => h("div", null, x))),
+      h("div", { class: "expected", lang }, model || text),
       others.length ? h("div", { class: "also", lang }, h("span", { lang: "en" }, "also:"), others.map((x) => h("div", null, x))) : null,
       // "いぬ/犬": the kanji part is judged on its own (and recorded on the meaning>kanji card, if any).
       r?.kanji ? h("div", { class: "also" }, h("span", { lang: "ja" }, "kanji " + r.kanji.answer),
@@ -1748,18 +1807,22 @@ function resultView(item, p) {
       r?.parts ? h("div", { class: "parts" }, Object.entries(r.parts).map(([k, ok]) =>
         h("span", { class: ok ? "ok" : "bad" }, (ok ? "✓ " : "✗ ") + (PART_NAME[k] || k)))) : null,
       r?.warning ? h("div", { class: "warn-note" }, "⚠ " + r.warning) : null,
-      seg, right || later ? h("div", { class: "row-btns" }, right, later) : null);
+      toTeacher ? h("p", { class: "muted small later-note" }, "Your teacher will grade this, or rate it yourself:") : null,
+      one ? null : ratingRow([a]));
   });
   const ready = p.ask.every((a) => R.ratings[a.card_id]);
   const aa = item.after_answer || {};
   const fb = (aa.feedback || []).filter((f) => p.ask.some((a) => a.direction === f.direction));
-  return h("div", null, rows,
+  if (one && p.ask.length > 1) menu.push(menuItem("Rate each answer separately", "Same verdict for all by default", null, () => { R.split = true; }));
+  menu.push(h("button", { type: "button", disabled: R.busy, onclick: doSkip }, "Skip this card", h("small", null, "No rating, it stays due")),
+    h("a", { href: href("cards/") + encodeURIComponent(item.note_id) }, "Edit note"));
+  return h("div", null, rows, one ? ratingRow(p.ask) : null,
     aa.trap ? h("div", { class: "trap", lang: isJaText(aa.trap) ? "ja" : null }, "⚠ ", rich(item, "trap", aa.trap, R.furi)) : null,
     fb.map((f) => h("div", { class: "teacher" }, h("div", { class: "who" }, "Teacher, last time" + (f.answer ? ` (you: ${f.answer})` : "")),
       h("div", { class: "pre", lang: isJaText(f.feedback) ? "ja" : null }, f.feedback))),
     fullNote(item, p),
     h("div", { class: "nextbar" },
-      h("button", { class: "skip", title: "Skip this card for now: no rating, it stays due", disabled: R.busy, onclick: doSkip }, "Skip"),
+      h("details", { class: "ans-menu" }, h("summary", { "aria-label": "More", title: "More" }, "⋯"), h("div", { class: "ans-menu-list" }, menu)),
       h("button", { class: "primary", id: "next", disabled: !ready || R.busy, onclick: doNext }, "Next", h("span", { class: "key-hint" }, " ⏎"))));
 }
 
@@ -1777,8 +1840,7 @@ function fullNote(item, p) {
   if (aa.ipa) dl.append(h("dt", null, "IPA"), h("dd", null, aa.ipa));
   if (item.notes) dl.append(h("dt", null, "notes"), h("dd", { class: "pre" }, rich(item, "notes", item.notes, R.furi)));
   if (aa.example) dl.append(h("dt", null, "example"), h("dd", { class: "pre", lang: L().htmlLang }, rich(item, "example", aa.example, R.furi)));
-  return [dl.children.length ? h("div", { class: "fullnote" }, dl) : null,
-    h("div", { class: "editlink" }, h("a", { class: "hit", href: href("cards/") + encodeURIComponent(item.note_id) }, "Edit note"))];
+  return dl.children.length ? h("div", { class: "fullnote" }, dl) : null;
 }
 
 /**
@@ -1868,17 +1930,19 @@ function doStop() {
   endSession();
 }
 $("#stopbtn").addEventListener("click", doStop);
+// A tap elsewhere closes the answer screen's "⋯" menu.
+document.addEventListener("click", (e) => { const m = $(".ans-menu[open]"); if (m && !m.contains(e.target)) m.open = false; });
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && curTab() === "review" && R.screen === "run" && !e.isComposing && !e.repeat) { e.preventDefault(); doStop(); return; }
   if (R.screen !== "run") return;
   if (curTab() !== "review" || R.phase !== "checked" || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   const p = curPrompt();
-  if (!p || (e.target.closest && e.target.closest("header"))) return;
+  if (!p || (e.target.closest && e.target.closest("header, .ans-menu"))) return;
   if (e.key === "Enter" && e.target.tagName !== "A") { e.preventDefault(); doNext(); }
-  else if (p.ask.length === 1 && /^[1-5]$/.test(e.key) && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
-    if (e.key === "5" && !(saving() && (R.answers[p.ask[0].card_id] || "").trim())) return;
-    R.ratings[p.ask[0].card_id] = e.key === "5" ? "later" : RATINGS[+e.key - 1]; drawReview();
+  else if (together(p) && /^[1-5]$/.test(e.key) && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    if (e.key === "5" && !(p.ask.length === 1 && saving() && (R.answers[p.ask[0].card_id] || "").trim())) return;
+    rateAll(p.ask, e.key === "5" ? "later" : RATINGS[+e.key - 1]);
   }
 });
 
@@ -1975,6 +2039,55 @@ async function viewSettings(tok) {
         h("small", { class: "mono" }, me?.version?.commit
           ? `${me.version.commit} · deployed ${me.version.deployed_at ? fmtDate(me.version.deployed_at) : "?"}`
           : "development build"))))].filter(Boolean));
+}
+
+// ---------- Topics and lessons ----------
+/** A word or sentence as a link to its card page. */
+const noteLink = (n) => h("a", { class: "wordlink", href: href("cards/") + encodeURIComponent(n.note_id) },
+  h("span", { lang: L().htmlLang }, plain(n.kanji || n.front || n[L().faces[0]] || n.lemma || n.word || n.kana || "")),
+  h("span", { class: "muted" }, " " + plain(n.meaning || n.back || "")));
+async function loadPage(tok, path, what) {
+  main.append(h("p", { class: "muted" }, "Loading…"));
+  let v = null;
+  try { v = await api(path); } catch {}
+  if (tok !== seq) return null;
+  if (!v) main.replaceChildren(h("p", { class: "muted" }, `Could not load the ${what}.`));
+  return v;
+}
+const pageLinks = (on) => h("nav", { class: "subtabs" }, [["cards", "All cards"], ["topics", "Topics"], ["lessons", "Lessons"]].map(([t, label]) =>
+  h("a", { href: t === "cards" ? cardsHref() : href(t), "aria-current": t === on ? "page" : null }, label)));
+
+async function viewTopics(tok) {
+  const topics = await loadPage(tok, "/api/topics", "topics");
+  if (!topics) return;
+  const weak = (w) => Math.min(w.ear_days ?? 0, w.production_days ?? 0);
+  main.replaceChildren(pageLinks("topics"), topics.length ? h("div", { class: "panel" }, topics.map((t) => h("details", { class: "feed-item" },
+    h("summary", null, h("strong", null, t.topic), t.done ? h("span", { class: "badge" }, "known") : null,
+      t.description ? h("div", null, t.description) : null,
+      h("div", { class: "muted small" }, [`${t.words} word${t.words === 1 ? "" : "s"}`, t.new ? `${t.new} new` : "",
+        t.known_by_ear_pct == null ? "" : `by ear ${t.known_by_ear_pct}%`,
+        t.known_in_production_pct == null ? "" : `saying it ${t.known_in_production_pct}%`].filter(Boolean).join(" · "))),
+    h("p", { class: "muted small" }, "Weakest first"),
+    h("div", { class: "wordlist" }, [...t.list].sort((a, b) => weak(a) - weak(b)).map(noteLink)))))
+    : h("p", { class: "muted" }, "No topics yet. Your teacher puts words in topics."));
+}
+
+async function viewLessons(tok) {
+  const v = await loadPage(tok, "/api/lessons", "lessons");
+  if (!v) return;
+  const mins = (l) => Math.round((Date.parse(l.ended_at) - Date.parse(l.started_at)) / 60000);
+  main.replaceChildren(pageLinks("lessons"), v.lessons.length ? h("div", { class: "panel" }, v.lessons.map((l) => h("details", { class: "feed-item" },
+    h("summary", null, h("strong", null, fmtDate(l.started_at)),
+      h("div", { class: "muted small" }, [l.ended_reason || l.ended_by === "auto" ? "" : `${mins(l)} min`, l.reviews ? `${l.reviews} reviews` : "", l.added.length ? `${l.added.length} added` : "",
+        l.exercises.length ? `${l.exercises.length} exercise${l.exercises.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · "))),
+    l.lesson_note ? h("p", { class: "pre" }, l.lesson_note) : null,
+    l.next_steps ? h("p", { class: "pre muted" }, "Next: ", l.next_steps) : null,
+    l.added.length ? [h("p", { class: "muted small" }, "Added"), h("div", { class: "wordlist" }, l.added.map(noteLink))] : null,
+    l.exercises.length ? [h("p", { class: "muted small" }, "Exercises"), l.exercises.map((x) => h("div", { class: "exline" },
+      h("span", { class: "badge" }, x.result.replaceAll("_", " ")), " ", h("span", { lang: L().htmlLang }, plain(x.prompt)),
+      x.prompt_en ? h("span", { class: "muted" }, " · " + x.prompt_en) : null,
+      x.answer ? h("div", { class: "muted small" }, "You: ", h("span", { lang: L().htmlLang }, plain(x.answer))) : null))] : null)))
+    : h("p", { class: "muted" }, "No lessons yet."));
 }
 
 // ---------- Teaching state (debug) ----------
@@ -2258,7 +2371,13 @@ async function viewCards(tok) {
     const typeSel = h("select", { "aria-label": "Type", onchange: (e) => { C.type = e.target.value; changed(); } },
       h("option", { value: "" }, "All types"), h("option", { value: "word" }, "Words"), h("option", { value: "basic" }, "Sentences"));
     typeSel.value = C.type;
+    const isTopic = (t) => t.tag.startsWith("topic:"), isLesson = (t) => /^lesson-\d+$/.test(t.tag);
+    const tagPill = (t) => pill((isTopic(t) ? "" : "#") + t.tag.replace(/^topic:/, ""), sel.has(t.tag), () => toggleTag(t.tag), t.notes);
+    const group = (title, list) => list.length ? h("details", { open: !!tagFilter || list.some((t) => sel.has(t.tag)) },
+      h("summary", null, `${title} (${list.length})`), h("div", { class: "pills taglist" }, list.map(tagPill))) : null;
     fill(sheet, 
+      group("Topics", shownTags.filter(isTopic)),
+      group("Lessons", shownTags.filter(isLesson)),
       h("h3", null, "Tags",
         h("span", { class: "pills push", role: "group", "aria-label": "Tag order" },
           pill("by count", tagSort !== "alpha", () => { tagSort = "count"; store.set("cardsTagSort", ""); drawSheet(); }),
@@ -2266,7 +2385,7 @@ async function viewCards(tok) {
       tagFind,
       h("div", { class: "pills taglist" },
         pill("Untagged", C.untagged, () => { C.untagged = !C.untagged; if (C.untagged) C.tags = []; changed(); }),
-        shownTags.map((t) => pill("#" + t.tag, sel.has(t.tag), () => toggleTag(t.tag), t.notes)),
+        shownTags.filter((t) => !isTopic(t) && !isLesson(t)).map(tagPill),
         !tags.length ? h("span", { class: "muted small" }, tagsCache ? "No tags yet." : "Loading tags…") : null),
       C.tags.length > 1 ? h("div", { class: "pills mode", role: "group", "aria-label": "Notes with" },
         h("span", { class: "muted small" }, "Notes with"),
@@ -2305,7 +2424,7 @@ async function viewCards(tok) {
   }
   function changed() { drawActive(); if (!sheet.hidden) drawSheet(); reload(); }
 
-  main.append(h("div", { class: "filters" }, search),
+  main.append(pageLinks("cards"), h("div", { class: "filters" }, search),
     h("div", { class: "cb-bar" }, sortSel, fbtn), sheet, active,
     h("div", { class: "cb-status muted small" }, status, legendBtn, viewBtn), legendEl, list, more);
   drawActive();

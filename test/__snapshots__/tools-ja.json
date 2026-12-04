@@ -45,6 +45,39 @@
      "minimum": 1,
      "maximum": 100
     },
+    "include": {
+     "description": "Only these parts of the brief (default: all); the session, versions and counts always come",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "teaching",
+       "recent_lessons",
+       "struggled_since",
+       "hardest_notes",
+       "due",
+       "patterns",
+       "topics",
+       "stale_words"
+      ]
+     }
+    },
+    "list_limit": {
+     "description": "At most this many entries per list",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "changes_days": {
+     "description": "List what changed in this connector in the last N days (default: since the last lesson)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 31
+    },
+    "known_rules": {
+     "description": "language_rules_hash of the language_rules you already have: left out when unchanged",
+     "type": "string"
+    },
     "ask_mode": {
      "description": "grouped (default): one prompt asks every due face for the shown face (show 犬 → 'いぬ, dog'). same_script: never mixes a Japanese answer (kana/kanji) with a meaning answer in one prompt; e.g. show 犬 → prompt 1 asks the kana, prompt 2 (same face shown) asks the meaning. Best for phone answers (no keyboard switching). single: one card per prompt.",
      "type": "string",
@@ -327,7 +360,7 @@
         }
        },
        "extra": {
-        "description": "alt_kana / alt_kanji / alt_meanings arrays, pos, example",
+        "description": "alt_kana / alt_kanji / alt_meanings arrays, pos, example, kana_hint (shown with the kana when several words sound the same, e.g. '(food)')",
         "anyOf": [
          {
           "type": "object",
@@ -1251,7 +1284,7 @@
         }
        },
        "extra": {
-        "description": "alt_kana / alt_kanji / alt_meanings arrays, pos, example",
+        "description": "alt_kana / alt_kanji / alt_meanings arrays, pos, example, kana_hint (shown with the kana when several words sound the same, e.g. '(food)')",
         "anyOf": [
          {
           "type": "object",
@@ -1718,7 +1751,7 @@
      "type": "boolean"
     },
     "missing_links": {
-     "description": "Only notes whose furigana links a word with no note; lists them per note (add with add_words)",
+     "description": "Only notes whose furigana links a word with no note. Also returns the distinct words to add (add_words) and fixable_links: conjugated words whose note exists (update_notes fix_links)",
      "type": "boolean"
     },
     "limit": {
@@ -1889,7 +1922,6 @@
    "type": "object",
    "properties": {
     "updates": {
-     "minItems": 1,
      "maxItems": 100,
      "type": "array",
      "items": {
@@ -2005,6 +2037,14 @@
       ]
      }
     },
+    "fix_links": {
+     "description": "Instead of updates: link conjugated words whose word note exists ({来|き}ました → 来る), in every note",
+     "type": "boolean"
+    },
+    "dry_run": {
+     "description": "With fix_links: list the links, write nothing",
+     "type": "boolean"
+    },
     "verbose": {
      "description": "Default false: the lean result described above. true: the full one (every field, ISO times, ruby / display forms)",
      "type": "boolean"
@@ -2013,10 +2053,7 @@
      "description": "IANA time zone for the *_local times in the output and for reviewed_at/since given without offset (default: the learner's zone)",
      "type": "string"
     }
-   },
-   "required": [
-    "updates"
-   ]
+   }
   },
   "annotations": {
    "readOnlyHint": false,
@@ -3071,6 +3108,30 @@
      "type": "integer",
      "minimum": 0,
      "maximum": 200
+    },
+    "topic_descriptions": {
+     "description": "Short description per topic, e.g. {\"colors\": \"the basic colours\"}; null removes it",
+     "type": "object",
+     "propertyNames": {
+      "type": "string"
+     },
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "topic_done_pct": {
+     "description": "A topic is done when this share of its words is known by ear and in production (default 80)",
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
     }
    }
   },

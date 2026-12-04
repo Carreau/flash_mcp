@@ -234,9 +234,9 @@ describe("oauth + mcp end to end", () => {
 
     // Teaching session over the wire: start, end with a content-addressed review, guarded delete.
     const start = await tool("session_start", { kind: "voice", ask_mode: "same_script", tz: "Asia/Tokyo" });
-    expect(start.data.server_version).toMatch(/^\d{4}-\d\d-\d\d\+[0-9a-f]{12}$/);
+    expect(start.data.server_version).toMatch(/^dev\+[0-9a-f]{12}$/);
     expect(init.result.serverInfo.version).toBe(start.data.server_version);
-    expect(start.data.since_local).toMatch(/\(Asia\/Tokyo\)$/);
+    expect(start.data.tz).toBe("Asia/Tokyo");
     const end = await tool("session_end", {
       session_id: start.data.session_id,
       reviews: [
@@ -353,7 +353,7 @@ describe("oauth + mcp end to end", () => {
     expect(added[0]).toMatchObject({ status: "created", lemma: "Kuchen", article: "der" });
     const start = await deTool("session_start", { kind: "text" });
     expect(start.server_version).toMatch(/\+[0-9a-f]{12}$/);
-    expect(start.due.items[0].faces).toEqual({ de: "der Kuchen", meaning: "cake" });
+    expect(start.due.items[0].prompts[0].show).toBe("der Kuchen");
     const end = await deTool("session_end", {
       session_id: start.session_id,
       verbose: true,
@@ -384,7 +384,7 @@ describe("oauth + mcp end to end", () => {
     expect(added[0]).toMatchObject({ status: "created", word: "go", pos: "verb" });
     const start = await enTool("session_start", { kind: "text" });
     expect(start.server_version).toMatch(/\+[0-9a-f]{12}$/);
-    expect(start.due.items[0].faces).toEqual({ en: "go", meaning: "aller" });
+    expect(start.due.items[0].prompts[0].show).toBe("go");
     const end = await enTool("session_end", {
       session_id: start.session_id,
       verbose: true,
@@ -420,7 +420,7 @@ describe("oauth + mcp end to end", () => {
     });
     expect(added[0]).toMatchObject({ status: "created", lemma: "pão", article: "o" });
     const start = await ptTool("session_start", { kind: "text" });
-    expect(start.due.items[0].faces).toEqual({ pt: "o pão", meaning: "pain" });
+    expect(start.due.items[0].prompts[0].show).toBe("o pão");
     const end = await ptTool("session_end", {
       session_id: start.session_id,
       verbose: true,
@@ -450,7 +450,7 @@ describe("oauth + mcp end to end", () => {
     const added = await arTool("add_words", { deck: "العربية", words: [{ lemma: "كِتَاب ج كُتُب", meaning: "book" }] });
     expect(added[0]).toMatchObject({ status: "created", lemma: "كِتَاب", pos: "noun" });
     const start = await arTool("session_start", { kind: "text" });
-    expect(start.due.items[0].faces).toEqual({ ar: "كِتَاب", meaning: "book" });
+    expect(start.due.items[0].prompts[0].show).toBe("كِتَاب");
     const end = await arTool("session_end", {
       session_id: start.session_id,
       verbose: true,

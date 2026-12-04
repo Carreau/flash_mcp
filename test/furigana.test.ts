@@ -71,9 +71,9 @@ describe("word links in furigana markup", () => {
       },
     ]);
     const note = await store.getNote(b!.note_id);
-    // 行く: unique fit → linked (and the full-width bar normalised); 来る (くる ≠ き) is irregular: untouched;
+    // 行く: unique fit → linked (and the full-width bar normalised); 来る is irregular (き): linked too;
     // 上: the が after the span fits 上がる, not 上げる → linked.
-    expect(note.back).toBe("{行|い|行く}きます、{来|き}ます、{上|あ|上がる}がります");
+    expect(note.back).toBe("{行|い|行く}きます、{来|き|来る}ます、{上|あ|上がる}がります");
     expect(note.notes).toBe("{来|き|来る}ます / {見|み|見える}ます");
     expect(problemsOf(b).map((p) => [p.field, p.text, p.status])).toEqual([
       ["notes", "{見|み|見える}", "unknown_link"],

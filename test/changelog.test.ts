@@ -17,8 +17,14 @@ describe("changelog", () => {
       { at: "2026-12-01T10:00Z", text: "old" },
     ];
     const now = at("2026-12-06T10:00Z");
-    expect(changesSince("ja", at("2026-12-02T10:00Z"), now, log)).toEqual(["new", "ja only"]);
-    expect(changesSince("de", at("2026-11-30T10:00Z"), now, log)).toEqual(["new", "old"]);
+    expect(changesSince("ja", at("2026-12-02T10:00Z"), now, log)).toEqual([
+      "2026-12-05 10:00 UTC: new",
+      "2026-12-05 10:00 UTC: ja only",
+    ]);
+    expect(changesSince("de", at("2026-11-30T10:00Z"), now, log)).toEqual([
+      "2026-12-05 10:00 UTC: new",
+      "2026-12-01 10:00 UTC: old",
+    ]);
     expect(changesSince("de", at("2026-12-05T11:00Z"), now, log)).toEqual([]);
     expect(changesSince("de", 0, now + 40 * DAY, log)).toEqual([]);
   });

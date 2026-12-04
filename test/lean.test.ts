@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../src/db/store";
 import { StoreDe } from "../src/db/store-de";
-import { leanDryRun, leanNotes, leanPending, leanRate, leanUpdates } from "../src/lean";
+import { leanBrief, leanDryRun, leanNotes, leanPending, leanRate, leanUpdates } from "../src/lean";
 import { makeUser, testClock } from "./helpers";
 
 // Lean tool results (teacher request 2 of 2026-12-02), made from the stores' full results.
@@ -87,5 +87,19 @@ describe("lean results", () => {
       expect.stringMatching(/^#0 later kanji>kana: would be skipped \(new card: /),
       expect.stringMatching(/^#1 suspend kana>meaning: suspended \(.+\)$/),
     ]);
+  });
+
+  it("session_start: one line per card, answers only in ask and after_answer", async () => {
+    const card = (await ja.searchNotes({ type: "word" }))[0]!.cards.find((c) => c.direction === "meaning>kana")!;
+    await ja.rate([{ card_id: card.card_id, rating: "again", answer: "ねこ" }], { tz: TZ });
+    time.now += 3_600_000;
+    const b = leanBrief(await ja.sessionStart({ tz: TZ }), TZ) as any;
+    expect(b.since).toMatch(/^2026-11-\d\d \d\d:\d\d$/);
+    expect(b.decks[0].struggled_since).toEqual([
+      `犬 (いぬ) = dog [meaning>kana: 1 again; answered "ねこ"] (card_id ${card.card_id})`,
+    ]);
+    const sentence = b.due.items.find((i: any) => i.prompts[0].show.startsWith("犬(いぬ)"));
+    expect(sentence.prompts[0].ask[0]).toMatchObject({ direction: "front>back", answer: "there is a dog" });
+    expect(JSON.stringify(b)).not.toMatch(/_local|"ruby"|"display"/);
   });
 });

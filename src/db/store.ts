@@ -18,6 +18,7 @@ import {
   badReadings,
   bareBases,
   continuesOkurigana,
+  inflectsRu,
   displayText,
   hasMarkup,
   isKana,
@@ -494,6 +495,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       words.filter((w) => {
         const rest = w.kanji.slice(base.length);
         if (!w.kanji.startsWith(base) || !rest || !isKana(rest) || !w.kana) return false;
+        if (inflectsRu({ kanji: w.kanji, kana: w.kana }, base, reading, after)) return true;
         if (!kanaKey(w.kana).startsWith(kanaKey(reading))) return false;
         return continuesOkurigana(rest, after);
       });
@@ -695,6 +697,59 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     const scan = await this.linkScan();
     const ids = [...scan].filter(([, links]) => mode === "any" || links.some(isMissing)).map(([id]) => id);
     return { scan, part: { sql: "n.id IN (SELECT value FROM json_each(?))", vals: [JSON.stringify(ids)] } as SqlPart };
+  }
+
+  /**
+   * Links to add to conjugated words whose word note exists ({来|き}ました → {来|き|来る}ました), as the
+   * auto-link would now: per note the changed fields, and per missing base the word it belongs to.
+   */
+  private async relinkPlan(scan?: Map<string, NoteLink[]>) {
+    const missing = [...(scan ?? (await this.linkScan()))].filter(([, links]) => links.some(isMissing));
+    const notes = await this.notesByIds(missing.map(([id]) => id));
+    const before = notes.map((n) => ({
+      note_id: n.id,
+      ...Object.fromEntries(MARKUP_FIELDS.filter((k) => n[k] != null).map((k) => [k, n[k]])),
+      ...(n.extra ? { extra: parseJson<Record<string, unknown>>(n.extra, {}) } : {}),
+    })) as (NoteUpdate & { note_id: string })[];
+    const { items } = await this.resolveFurigana(before);
+    return items.flatMap((after, i) => {
+      const old = noteSpans(before[i]! as never);
+      const links = noteSpans(after as never).flatMap((x, k) =>
+        x.word && !old[k]!.word ? [{ base: x.base, reading: x.reading, word: x.word, field: x.field }] : [],
+      );
+      if (!links.length) return [];
+      const changed = Object.entries(after).filter(
+        ([k, v]) =>
+          k === "note_id" || JSON.stringify(v) !== JSON.stringify((before[i] as unknown as Record<string, unknown>)[k]),
+      );
+      return [{ links, update: Object.fromEntries(changed) as NoteUpdate & { note_id: string } }];
+    });
+  }
+
+  /** update_notes fix_links: write relinkPlan's links (dry_run: only list them). */
+  async fixLinks(opts: { dry_run?: boolean } = {}) {
+    const plan = await this.relinkPlan();
+    if (!opts.dry_run)
+      for (let i = 0; i < plan.length; i += 100) await this.updateNotes(plan.slice(i, i + 100).map((p) => p.update));
+    return {
+      ...(opts.dry_run ? { dry_run: true } : {}),
+      notes: plan.length,
+      links: plan.map((p) => ({
+        note_id: p.update.note_id,
+        links: p.links.map((l) => `{${l.base}|${l.reading ?? ""}} → ${l.word} (${l.field})`),
+      })),
+    };
+  }
+
+  /** search_notes missing_links, all notes: words to add, and links fix_links can add. */
+  async missingLinks() {
+    const scan = await this.linkScan();
+    const fix = await this.relinkPlan(scan);
+    const fixable = new Set(fix.flatMap((p) => p.links.map((l) => `${p.update.note_id} ${l.base}`)));
+    const words = new Set<string>();
+    for (const [id, links] of scan)
+      for (const l of links) if (isMissing(l) && !fixable.has(`${id} ${l.base}`)) words.add(l.word ?? l.base);
+    return { words_without_note: words.size, words: [...words], fixable_links: fixable.size };
   }
 
   // ---------- decks ----------
@@ -1677,6 +1732,8 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
         rows.map((r) => ({ card_id: r.card_id, direction: r.direction })),
         mode,
       );
+      if (typeof extra?.kana_hint === "string" && extra.kana_hint.trim())
+        for (const p of prompts) if (p.show === "kana") p.hint = extra.kana_hint.trim();
       items.push({
         note_id: noteId,
         type: first.type,

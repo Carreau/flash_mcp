@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { SERVER_DATE, SERVER_VERSION, TOOLS_HASH, buildServer, hashToolDefs, listToolDefs } from "../src/mcp";
+import { serverVersion, SERVER_VERSION, TOOLS_HASH, buildServer, hashToolDefs, listToolDefs } from "../src/mcp";
 import { type Store } from "../src/db/store";
 
 describe("tools_hash", () => {
@@ -16,7 +16,7 @@ describe("tools_hash", () => {
     expect(await hashToolDefs([...defs].reverse())).toBe(h);
     const real = listToolDefs(buildServer(undefined as unknown as Store));
     expect(await hashToolDefs(real)).toBe(TOOLS_HASH);
-    expect(SERVER_VERSION).toBe(`${SERVER_DATE}+${TOOLS_HASH}`);
+    expect(SERVER_VERSION).toBe(serverVersion(TOOLS_HASH));
   });
 
   it("changes when a schema, description or tool name changes", async () => {
@@ -42,10 +42,10 @@ describe("per-language server versions", () => {
     const { TOOLS_HASH_AR, SERVER_VERSION_AR } = await import("../src/mcp-ar");
     for (const h of [TOOLS_HASH_DE, TOOLS_HASH_EN, TOOLS_HASH_PT, TOOLS_HASH_AR]) expect(h).toMatch(/^[0-9a-f]{12}$/);
     expect(new Set([TOOLS_HASH, TOOLS_HASH_DE, TOOLS_HASH_EN, TOOLS_HASH_PT, TOOLS_HASH_AR]).size).toBe(5);
-    expect(SERVER_VERSION_DE).toBe(`${SERVER_DATE}+${TOOLS_HASH_DE}`);
-    expect(SERVER_VERSION_EN).toBe(`${SERVER_DATE}+${TOOLS_HASH_EN}`);
-    expect(SERVER_VERSION_PT).toBe(`${SERVER_DATE}+${TOOLS_HASH_PT}`);
-    expect(SERVER_VERSION_AR).toBe(`${SERVER_DATE}+${TOOLS_HASH_AR}`);
+    expect(SERVER_VERSION_DE).toBe(serverVersion(TOOLS_HASH_DE));
+    expect(SERVER_VERSION_EN).toBe(serverVersion(TOOLS_HASH_EN));
+    expect(SERVER_VERSION_PT).toBe(serverVersion(TOOLS_HASH_PT));
+    expect(SERVER_VERSION_AR).toBe(serverVersion(TOOLS_HASH_AR));
   });
 });
 
