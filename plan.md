@@ -108,7 +108,7 @@ contradicting ones reported, never graded).
 ## Adding a word language
 
 1. `migrations/00NN_<xx>.sql`: copy the `en_*` / `ar_*` tables with the language's columns (and
-   `think_ms` / `answer_ms` on the review log, added in 0023).
+   `think_ms` / `answer_ms` on the review log, added in 0023, and `asked_via`, 0026).
 2. `src/lang/<xx>/` (parse, fold, answers), `src/db/schema.ts` (`XX_SCHEMA`, with `topicDirections`), `src/db/store-<xx>.ts`
    (exported `WordLang` config + `WordStore` subclass): see docs/store-core.md "Adding a language".
 3. `src/mcp-<xx>.ts`: copy `src/mcp-pt.ts` (article languages) or `src/mcp-ar.ts` / `src/mcp-en.ts`

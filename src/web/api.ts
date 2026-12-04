@@ -313,7 +313,9 @@ async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promi
     return json(await store.rate(entries(b.reviews, "reviews").map((r) => ({ ...r, source: "ui" as const }))));
   }
   if (m === "POST" && path === "/grade-later") {
-    const b = await body<{ answers: { card_id: string; answer?: string; review_id?: string }[] }>(request);
+    const b = await body<{ answers: { card_id: string; answer?: string; review_id?: string; asked_via?: string }[] }>(
+      request,
+    );
     // Time is the server's: the learner answers now. review_id: client UUID, retries are duplicates.
     return json(
       await store.gradeLater(
@@ -321,6 +323,7 @@ async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promi
           card_id: String(a.card_id),
           answer: a.answer == null ? null : String(a.answer),
           review_id: a.review_id,
+          asked_via: a.asked_via,
         })),
       ),
     );

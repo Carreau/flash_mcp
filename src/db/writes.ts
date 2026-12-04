@@ -77,6 +77,8 @@ export interface LogInsert {
   think_ms?: number | null;
   /** Milliseconds from the prompt to submitting the answer (review page only). */
   answer_ms?: number | null;
+  /** The question was heard, read or both (review page only). */
+  asked_via?: string | null;
 }
 
 /** Split rows into chunks of at most CHUNK rows and ~MAX_PARAM_BYTES of JSON. */
@@ -370,11 +372,11 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
       s.push(
         db
           .prepare(
-            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, think_ms, answer_ms${parts[0]}, created_at)
+            `INSERT INTO ${t.reviewLog} (id, user_id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, think_ms, answer_ms, asked_via${parts[0]}, created_at)
              SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.rating'),
                json_extract(value, '$.reviewed_at'), json_extract(value, '$.source'), json_extract(value, '$.answer'),
                json_extract(value, '$.session_id'), json_extract(value, '$.verified'), json_extract(value, '$.affects_schedule'),
-               json_extract(value, '$.feedback'), json_extract(value, '$.think_ms'), json_extract(value, '$.answer_ms')${parts[1]}, ?3
+               json_extract(value, '$.feedback'), json_extract(value, '$.think_ms'), json_extract(value, '$.answer_ms'), json_extract(value, '$.asked_via')${parts[1]}, ?3
              FROM json_each(?1) ORDER BY key`,
           )
           .bind(JSON.stringify(c), u, this.now),
@@ -399,6 +401,14 @@ export class Writes<NI extends BaseNoteInsert = NoteInsert, NU extends BaseNoteF
              WHERE ${t.pendingAnswers}.id = json_extract(j.value, '$[0]') AND +${t.pendingAnswers}.user_id = ?2 AND +${t.pendingAnswers}.graded_at IS NULL`,
           )
           .bind(JSON.stringify(c), u, this.now),
+        // The review that grades a waiting answer keeps how its question was asked.
+        db
+          .prepare(
+            `UPDATE ${t.reviewLog} SET asked_via = p.asked_via FROM json_each(?1) AS j CROSS JOIN ${t.pendingAnswers} AS p
+             WHERE ${t.reviewLog}.id = json_extract(j.value, '$[1]') AND +${t.reviewLog}.user_id = ?2
+               AND p.id = json_extract(j.value, '$[0]') AND p.asked_via IS NOT NULL`,
+          )
+          .bind(JSON.stringify(c), u),
       );
     }
     for (const c of chunks(this.seen)) {

@@ -133,6 +133,8 @@ interface PendingRow {
 }
 
 /** A measured time from the client, or null. */
+/** How the question was asked (review_log.asked_via); anything else is not recorded. */
+const validVia = (v: unknown) => (v === "heard" || v === "read" || v === "both" ? v : null);
 const validMs = (ms: unknown) => (typeof ms === "number" && Number.isInteger(ms) && ms >= 0 ? ms : null);
 
 /** What a rating batch reads up front (ratingReadQuery), shared by rate, planRatings and planSiblingPushes. */
@@ -290,6 +292,7 @@ export interface ReviewInput {
   /** Milliseconds from the prompt to the first key typed, and to submitting (web UI). */
   think_ms?: number | null;
   answer_ms?: number | null;
+  asked_via?: string | null;
   /**
    * Client-generated UUID (web UI retries): becomes the review_log id; a review whose id is
    * already logged for this user is skipped and reported as duplicate.
@@ -368,6 +371,7 @@ export interface RatingEntry<D extends string = string> {
   parts?: Record<string, boolean> | null;
   think_ms?: number | null;
   answer_ms?: number | null;
+  asked_via?: string | null;
   /** The review_log id to use (a client's review_id); default a new UUID. */
   logId?: string;
 }
@@ -1568,6 +1572,7 @@ export class StoreCore<
         parts: p.r.parts,
         think_ms: p.r.think_ms,
         answer_ms: p.r.answer_ms,
+        asked_via: p.r.asked_via,
         logId: p.reviewId,
       })),
       { tz, context: ctx },
@@ -1716,6 +1721,7 @@ export class StoreCore<
           feedback: clean(p.feedback),
           think_ms: validMs(p.think_ms),
           answer_ms: validMs(p.answer_ms),
+          asked_via: validVia(p.asked_via),
           ...(this.schema.reviewParts && p.parts && Object.keys(p.parts).length
             ? { parts: JSON.stringify(p.parts) }
             : {}),
@@ -2087,6 +2093,7 @@ export class StoreCore<
       answered_at?: string | number;
       /** Client-generated UUID (retries): the pending answer's id; an id already stored is a duplicate. */
       review_id?: string | null;
+      asked_via?: string | null;
     }[],
     opts: { tz?: string; source?: ReviewSource } = {},
   ) {
@@ -2104,6 +2111,7 @@ export class StoreCore<
         card_id: i.card_id,
         answer: clean(i.answer)?.slice(0, FIELD_MAX) ?? null,
         answered_at: this.parseReviewTime(i.answered_at, now, tz),
+        asked_via: validVia(i.asked_via),
       };
     });
     // A repeated id within the call: only its first answer is stored.
@@ -2136,9 +2144,9 @@ export class StoreCore<
         .bind(json, this.userId, JSON.stringify(ids), ids.length),
       this.db
         .prepare(
-          `INSERT INTO ${t.pendingAnswers} (id, user_id, card_id, answer, answered_at, source, created_at)
+          `INSERT INTO ${t.pendingAnswers} (id, user_id, card_id, answer, answered_at, asked_via, source, created_at)
            SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.card_id'), json_extract(value, '$.answer'),
-                  json_extract(value, '$.answered_at'), ?5, ?6
+                  json_extract(value, '$.answered_at'), json_extract(value, '$.asked_via'), ?5, ?6
            FROM (${fresh}) WHERE ${allCards}`,
         )
         .bind(json, this.userId, JSON.stringify(ids), ids.length, opts.source ?? "ui", now),
@@ -2444,7 +2452,7 @@ export class StoreCore<
     if (new Set(ids).size !== ids.length) throw new UserError("A review is listed twice");
     const { results: olds } = await this.db
       .prepare(
-        `SELECT id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, superseded_by
+        `SELECT id, card_id, rating, reviewed_at, source, answer, session_id, verified, affects_schedule, feedback, superseded_by, asked_via
          FROM ${t.reviewLog} WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))`,
       )
       .bind(this.userId, JSON.stringify(ids))
@@ -2460,6 +2468,7 @@ export class StoreCore<
         affects_schedule: number;
         feedback: string | null;
         superseded_by: string | null;
+        asked_via: string | null;
       }>();
     const byId = new Map(olds.map((o) => [o.id, o]));
     for (const it of items) {
@@ -2501,6 +2510,7 @@ export class StoreCore<
         verified: o.verified,
         affects_schedule: 1,
         feedback: clean(it.reason) ?? o.feedback,
+        asked_via: o.asked_via,
       });
       w.post.push(
         this.db

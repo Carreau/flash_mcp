@@ -1456,7 +1456,7 @@ function syncHeader() {
   $("#prog").style.width = run && R.target ? Math.min(100, (R.done / R.target) * 100) + "%" : "0";
 }
 
-function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; R.clock = null; R.split = false; R.heard = null; R.peeked = null; hush(); }
+function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {}; R.auto = {}; R.answers = {}; R.ime = {}; R.overrides = {}; R.busy = false; R.furi = "auto"; R.clock = null; R.split = false; R.heard = null; R.peeked = null; R.sound = false; R.text = false; hush(); }
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
@@ -1493,6 +1493,7 @@ function drawReview() {
       title: `${FURI_TITLE[R.furi]} (click: ${FURI_TITLE[nextFuri(item, R.furi)].toLowerCase()})`,
       onclick: () => { R.furi = nextFuri(item, R.furi); drawReview(); } },
       R.furi === "all" ? "ふりがな: all" : R.furi === "none" ? "ふりがな: off" : "ふりがな") : null);
+  if (R.phase === "ask" && !heard) R.text = true;
   const card = h("div", { class: "panel" }, meta,
     heard ? listenView(heard)
       : h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furi)),
@@ -1570,10 +1571,15 @@ function speak(text, rate) {
   if (voices.length && !voice) return none();
   const u = new SpeechSynthesisUtterance(text);
   Object.assign(u, { lang: voice?.lang || (code === "ja" ? "ja-JP" : tag), rate, onerror: (e) => { if (/unavailable/.test(e.error)) none(); } });
+  // Only what really played counts as heard (askedVia).
+  const gen = R.gen;
+  u.onstart = () => { if (R.gen === gen && R.phase === "ask") R.sound = true; };
   if (voice) u.voice = voice;
   hush();
   speechSynthesis.speak(u);
 }
+/** How the question reached the learner, saved with the answer: heard, read or both (null: not known). */
+const askedVia = () => (R.sound ? (R.text ? "both" : "heard") : R.text ? "read" : null);
 /** 🔊 buttons: always with the answer; with the question only when it is the Japanese being read anyway. */
 function speakButtons(item, p) {
   const s = spoken(item);
@@ -1868,10 +1874,10 @@ function submitCurrent() {
   const rated = p.ask.filter((a) => R.ratings[a.card_id] !== "later");
   if (saving()) {
     obPush({ lang: LANG, note_id: item.note_id,
-      later: later.map((a) => ({ card_id: a.card_id, answer: answerText(a), review_id: uuid() })),
+      later: later.map((a) => ({ card_id: a.card_id, answer: answerText(a), review_id: uuid(), asked_via: askedVia() })),
       reviews: rated.map((a) => {
         const ans = answerText(a);
-        const review = { card_id: a.card_id, rating: R.ratings[a.card_id], review_id: uuid() };
+        const review = { card_id: a.card_id, rating: R.ratings[a.card_id], review_id: uuid(), asked_via: askedVia() };
         if (R.clock?.total != null) review.answer_ms = R.clock.total;
         if (ans && R.phase === "checked" && R.results) {
           review.answer = ans;

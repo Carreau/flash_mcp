@@ -424,6 +424,31 @@ describe("web ui", () => {
     ]);
   });
 
+  it("keeps whether the question was heard or read, also when graded later or regraded", async () => {
+    const store = new Store(env.DB, "u-web");
+    await store.addWords("Via", [{ kanji: "駅", kana: "えき", meaning: "station" }]);
+    const [a, b, c] = (await store.searchNotes({ deck: "Via" }))[0]!.cards.map((x) => x.card_id);
+    const post = (path: string, data: unknown) => api(path, { method: "POST", body: JSON.stringify(data) });
+    const reviews = [
+      { card_id: a, rating: "good", asked_via: "heard", review_id: crypto.randomUUID() },
+      { card_id: b, rating: "good", asked_via: "nonsense" },
+    ];
+    expect((await post("/ja/rate", { reviews })).status).toBe(200);
+    await post("/ja/grade-later", { answers: [{ card_id: c, answer: "x", asked_via: "both" }] });
+    await store.rate([{ card_id: c!, rating: "hard" }]);
+    await store.regradeReviews([{ review_id: reviews[0]!.review_id!, rating: "hard" }]);
+    const { results } = await env.DB.prepare(
+      `SELECT card_id, asked_via FROM review_log WHERE card_id IN (?, ?, ?) AND affects_schedule = 1`,
+    )
+      .bind(a, b, c)
+      .all<{ card_id: string; asked_via: string | null }>();
+    expect(Object.fromEntries(results.map((r) => [r.card_id, r.asked_via]))).toEqual({
+      [a!]: "heard",
+      [b!]: null,
+      [c!]: "both",
+    });
+  });
+
   it("Portuguese: notes and due via the pt API", async () => {
     await new StorePt(env.DB, "u-web").addWords("Português", [{ lemma: "o gato, -s", meaning: "chat" }]);
     const langs = await (await api("/languages")).json<{ language: string; notes: number }[]>();
