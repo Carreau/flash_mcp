@@ -8,6 +8,7 @@ Each language uses its own tables in the same D1.
 src/db/schema.ts   LanguageSchema, LanguageTables, NoteAdapter, JA_SCHEMA
 src/db/writes.ts   Writes<NI, NU>: set-based batch writer for one LanguageSchema
 src/db/core.ts     StoreCore<D, NI, NU>: everything that doesn't depend on note faces
+src/db/core/       its layers: base, notes, reviews, due, lessons (each uses only the ones before it)
 src/db/store.ts    Store extends StoreCore: the Japanese store (unchanged public API)
 src/db/store-word.ts WordStore extends StoreCore: shared store for word languages + WordLang adapter
 src/db/store-de.ts StoreDe extends WordStore: the German adapter (de_* tables, DE_SCHEMA)

@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { authHandler } from "./auth/authorize";
 import { CONNECTORS, serveMcp, type Connector } from "./connectors";
 import { LANGUAGE_CODES, mcpPath } from "./languages";
+import { buildEverydayServer } from "./mcp-everyday";
 import { buildUnifiedServer } from "./mcp-unified";
 import { retiredEndpoint } from "./retired";
 
@@ -40,6 +41,15 @@ const unifiedHandler = {
   },
 };
 
+/** /mcp/everyday: a little of the language in any chat. */
+const everydayHandler = {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const { userId } = ctx.props as Props;
+    const server = await buildEverydayServer(env.DB, userId);
+    return createMcpHandler(() => server, { route: "/mcp/everyday" })(request, env, ctx);
+  },
+};
+
 const origin = new URL(resource).origin;
 
 export default new OAuthProvider<Env>({
@@ -47,6 +57,7 @@ export default new OAuthProvider<Env>({
   // matching route wins). Every route sits under the MCP_RESOURCE path (/mcp).
   apiHandlers: {
     "/mcp": unifiedHandler,
+    "/mcp/everyday": everydayHandler,
     ...Object.fromEntries(LANGUAGE_CODES.map((code) => [mcpPath(code), mcpHandler(mcpPath(code), CONNECTORS[code])])),
   },
   defaultHandler: {

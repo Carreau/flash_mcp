@@ -85,6 +85,17 @@ One connector, `…/mcp`, serves every language (each tool takes a `language`).
 
 Claude stays connected through refresh tokens. A login expires after 90 days without use.
 
+## Everyday practice
+
+A second, optional connector, `…/mcp/everyday`, makes Claude use a little of the language you study in any
+chat, with the words you are working on now. It never reviews cards. In Claude Code:
+
+```sh
+claude mcp add --transport http --scope user flash-everyday https://flash-mcp.<your-subdomain>.workers.dev/mcp/everyday
+```
+
+Then sign in with `/mcp`. To pause it, or change the language, the amount or the level, just ask Claude.
+
 ## Local development
 
 ```sh
