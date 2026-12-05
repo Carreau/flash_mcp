@@ -17,6 +17,10 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-05T13:05Z",
+    text: "session_start reading_first (when any): production cards still being learnt that failed 4+ times in 21 days, with a suggested action (reset or suspend) and its card_id. Suggest switching them to reading for now; apply what the learner agrees to with nudge_cards and a reason.",
+  },
+  {
     at: "2026-12-05T12:00Z",
     text: "session_end words entries take accept, extra and directions (for a note the entry creates) and result suspend with reason; the dry run lists every entry once, in order, as words with as: rated | nudged | seen | added; messages name words[i]. A used_well on a new card says to send seen. session_start list_limit no longer cuts the teaching block. settings unlocks_per_day: words whose next direction opens per day (default 5). Each language's grading rules are now in its language_rules (the shared get_due and rate texts had German ones).",
   },

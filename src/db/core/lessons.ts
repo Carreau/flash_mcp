@@ -37,6 +37,12 @@ import { type ItemStatus, type ItemKind } from "../../model/teaching";
 import { type SchedState, RATING_NAMES } from "../../model/scheduler";
 import { StoreDue } from "./due";
 
+/** session_start reading_first: "again" on a production card this many times in this many days. */
+const READING_FIRST_AGAIN = 4;
+const READING_FIRST_DAYS = 21;
+/** Reading this stable (days) holds: a reset production card would open again at once. */
+const STABLE_READING_DAYS = 7;
+
 /** Lessons: session_start, session_end, teaching items, topics and words not seen for long. */
 export class StoreLessons<
   D extends string = string,
@@ -172,6 +178,7 @@ export class StoreLessons<
     const topics = await this.topicSummary(opts.decks ?? undefined);
     const teaching = await this.teaching.brief();
     const unlocked = await this.unlockedToday(now);
+    const readingFirst = await this.readingFirst(now);
     // Sentence cards retired since (extra.retire_after_good): the teacher writes replacements.
     const { results: retired } = await this.db
       .prepare(
@@ -243,6 +250,17 @@ export class StoreLessons<
                   "Staged directions: these words are known well enough for their next direction; bring them into the lesson. " +
                   "To open another word's direction early, review it or nudge its card (sooner).",
                 words: unlocked,
+              },
+            }
+          : {}),
+        ...(readingFirst.length
+          ? {
+              reading_first: {
+                note:
+                  `Production cards still being learnt that failed ${READING_FIRST_AGAIN}+ times in ${READING_FIRST_DAYS} days: suggest to the learner switching them to reading for now, and apply what they agree to with nudge_cards (card_id, the suggested action, a reason). ` +
+                  "reset: reading isn't solid yet; staged directions bring production back once it holds. " +
+                  "suspend: reading already holds; production stays off until switched back on (unsuspend), or work on it in this lesson instead.",
+                words: readingFirst,
               },
             }
           : {}),
@@ -1025,6 +1043,43 @@ export class StoreLessons<
       this.clock(),
     );
     return { days, total, words };
+  }
+
+  /**
+   * session_start `reading_first`: production cards in learning or relearning that keep failing,
+   * hardest first, with what to suggest (reset when staged directions would hold production back
+   * until reading is stable again, else suspend).
+   */
+  protected async readingFirst(now: number) {
+    const t = this.t;
+    const { ear, production } = this.schema.topicDirections;
+    const settings = await this.userSettings();
+    const staged = this.isStaged(settings) && !!this.schema.stages?.[production];
+    const { results } = await this.db
+      .prepare(
+        `SELECT * FROM (SELECT n.id AS note_id, n.type, ${this.summarySql}, c.id AS card_id,
+           (SELECT COUNT(*) FROM ${t.reviewLog} r WHERE r.card_id = c.id AND r.user_id = ?1 AND r.rating = 1
+              AND r.reviewed_at >= ?2 AND r.affects_schedule = 1 AND r.superseded_by IS NULL) AS again,
+           (SELECT MAX(s.stability) FROM ${t.cards} s WHERE s.note_id = n.id AND s.direction = ?3 AND s.state = 2
+              AND s.suspended = 0) AS reading
+         FROM ${t.cards} c JOIN ${t.notes} n ON n.id = c.note_id
+         WHERE c.user_id = ?1 AND c.direction = ?4 AND c.suspended = 0 AND c.state IN (1, 3) AND c.stability < 2)
+         WHERE again >= ?5 ORDER BY again DESC, note_id LIMIT 10`,
+      )
+      .bind(this.userId, now - READING_FIRST_DAYS * DAY, ear, production, READING_FIRST_AGAIN)
+      .all<Record<string, unknown> & { note_id: string; card_id: string; again: number; reading: number | null }>();
+    return results.map((r) => {
+      const [faces] = this.splitSummary(r);
+      const holds = (r.reading ?? 0) >= STABLE_READING_DAYS;
+      return {
+        ...faces,
+        note_id: r.note_id,
+        card_id: r.card_id,
+        again: r.again,
+        reading_stability_days: r.reading == null ? null : Math.round(r.reading * 10) / 10,
+        suggest: staged && !holds ? "reset" : "suspend",
+      };
+    });
   }
 
   protected async staleRows(opts: { days: number; decks?: string[]; tag?: string; limit: number }, now: number) {

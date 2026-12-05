@@ -292,6 +292,7 @@ export function leanBrief(brief: object, tz: string): Rec {
   const stale = b.stale_words as Rec | undefined;
   const patterns = b.patterns as Rec | undefined;
   const unlocked = b.unlocked_today as Rec | undefined;
+  const readingFirst = b.reading_first as Rec | undefined;
   return {
     ...b,
     now: local(b.now, tz),
@@ -329,6 +330,17 @@ export function leanBrief(brief: object, tz: string): Rec {
             ...unlocked,
             words: recs(unlocked.words).map(
               (w) => `${faceLine(w)} [${(w.directions as string[]).join(", ")}] (note_id ${str(w.note_id)})`,
+            ),
+          },
+        }
+      : {}),
+    ...(readingFirst
+      ? {
+          reading_first: {
+            ...readingFirst,
+            words: recs(readingFirst.words).map(
+              (w) =>
+                `${faceLine(w)}: again ${str(w.again)}x, reading ${w.reading_stability_days == null ? "not started" : `${str(w.reading_stability_days)}d`} → ${str(w.suggest)} (card_id ${str(w.card_id)})`,
             ),
           },
         }
@@ -382,7 +394,7 @@ export function pickBrief(brief: Rec, o: { include?: readonly string[]; list_lim
   const { teaching, ...rest } = brief;
   const out = keep(rest);
   if (teaching !== undefined && !drop.has("teaching")) out.teaching = teaching;
-  for (const k of ["due", "stale_words", "unlocked_today"]) if (out[k]) out[k] = inner(out[k]);
+  for (const k of ["due", "stale_words", "unlocked_today", "reading_first"]) if (out[k]) out[k] = inner(out[k]);
   // Every deck stays (its counts).
   if (Array.isArray(brief.decks)) out.decks = recs(brief.decks).map(keep);
   return out;
