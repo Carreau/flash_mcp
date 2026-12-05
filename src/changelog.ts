@@ -17,6 +17,10 @@ const MAX_AGE = 31 * 86_400_000;
 
 const CHANGELOG: readonly Change[] = [
   {
+    at: "2026-12-05T12:00Z",
+    text: "session_end words entries take accept, extra and directions (for a note the entry creates) and result suspend with reason; the dry run lists every entry once, in order, as words with as: rated | nudged | seen | added; messages name words[i]. A used_well on a new card says to send seen. session_start list_limit no longer cuts the teaching block. settings unlocks_per_day: words whose next direction opens per day (default 5). Each language's grading rules are now in its language_rules (the shared get_due and rate texts had German ones).",
+  },
+  {
     at: "2026-12-04T20:15Z",
     text: "session_end is simpler (reconnect to see it): one list, words, with a result for each: again | hard | good | easy, used_well | used_badly, seen, or new. It replaces reviews, nudges, seen, add_words and add_basic, which still work until you reconnect. For item results, put item_ids on the exercise. Removed: update_note (use update_notes), set_schedule, stats and stale_words (session_start has them).",
   },

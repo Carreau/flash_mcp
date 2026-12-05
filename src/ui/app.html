@@ -2087,8 +2087,8 @@ async function viewSettings(tok) {
     inLang ? group(`Review · ${L().label}`,
       row("Deck", null, deckSel),
       row("Questions", LANG === "ja" ? "“One keyboard at a time” never mixes Japanese and English answers." : null, modeSel, true),
-      row("Harder directions later", LANG === "ja" ? "New words start with kana → meaning. Production and kanji open once that holds, 5 words a day."
-        : `New words start with ${L().label} → meaning. Production opens once that holds, 5 words a day.`,
+      row("Harder directions later", LANG === "ja" ? "New words start with kana → meaning. Production and kanji open once that holds, " + (server?.unlocks_per_day ?? 5) + " words a day."
+        : `New words start with ${L().label} → meaning. Production opens once that holds, ${server?.unlocks_per_day ?? 5} words a day.`,
         h("input", { type: "checkbox", checked: !!server?.staged_directions, disabled: !server, onchange: async (e) => {
           try { server = await api("/api/settings", "PUT", { staged_directions: e.target.checked }); toast("Saved", false); reload(); }
           catch { e.target.checked = !e.target.checked; }

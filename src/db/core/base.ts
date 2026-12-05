@@ -429,13 +429,14 @@ export class StoreBase<
     return {
       new_per_day: num(mine.new_per_day, DEFAULT_NEW_CARDS.new_per_day),
       new_min: num(mine.new_min, DEFAULT_NEW_CARDS.new_min),
+      unlocks_per_day: num(mine.unlocks_per_day, DEFAULT_NEW_CARDS.unlocks_per_day),
     };
   }
 
-  /** Change new_per_day / new_min for this language; 0 <= new_min <= new_per_day <= 200, whole numbers. */
+  /** Change new_per_day / new_min / unlocks_per_day for this language; 0 <= new_min <= new_per_day <= 200, whole numbers. */
   async updateNewCardSettings(patch: Partial<NewCardSettings>) {
     const next = { ...(await this.getNewCardSettings()) };
-    for (const k of ["new_per_day", "new_min"] as const) {
+    for (const k of ["new_per_day", "new_min", "unlocks_per_day"] as const) {
       if (patch[k] === undefined) continue;
       const v = Number(patch[k]);
       if (!Number.isInteger(v) || v < 0 || v > 200) throw new UserError(`${k} must be a whole number from 0 to 200`);

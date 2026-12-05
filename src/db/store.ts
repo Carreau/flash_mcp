@@ -403,8 +403,12 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
       if (!Number.isFinite(d) || d < 0 || d > 3650)
         throw new UserError("furigana_known_days must be between 0 and 3650");
     }
-    if (patch.new_per_day !== undefined || patch.new_min !== undefined)
-      await this.updateNewCardSettings({ new_per_day: patch.new_per_day, new_min: patch.new_min });
+    if (patch.new_per_day !== undefined || patch.new_min !== undefined || patch.unlocks_per_day !== undefined)
+      await this.updateNewCardSettings({
+        new_per_day: patch.new_per_day,
+        new_min: patch.new_min,
+        unlocks_per_day: patch.unlocks_per_day,
+      });
     if (patch.furigana_known_days !== undefined)
       await this.patchUserSettings({ furigana_known_days: Number(patch.furigana_known_days) });
     if (patch.staged_directions !== undefined) await this.setStaged(!!patch.staged_directions);

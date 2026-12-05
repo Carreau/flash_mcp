@@ -535,11 +535,12 @@ export const RECENT_LESSONS_NOTE =
   "topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. " +
   "unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. " +
   "struggled_since[].last_failed.review_id can go straight to regrade_reviews. " +
-  "teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status.";
+  "unlocked_today (staged directions): words whose next direction opened today, with what to ask: bring them into the lesson. " +
+  "teaching (when you keep items or a plan, see session_end items / plan, and exercises with item_ids): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status.";
 
 /** session_end `seen` description (every language). */
 export const SEEN_NOTE =
-  "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' for stale_words; no review, no nudge, schedule untouched. " +
+  "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' (session_start stale_words); no review, no nudge, schedule untouched. " +
   "Matched like content reviews; an unknown word is created (deck's default directions) when meaning is given; ambiguous/unmatched entries are listed in problems with field 'seen'. at: default now.";
 
 /** stale_words: the same tool in every language's server (the store core implements it). */
@@ -645,6 +646,13 @@ const NEW_SETTINGS_NOTE =
 const newCardSettingsFields = {
   new_per_day: z.number().int().min(0).max(200).optional(),
   new_min: z.number().int().min(0).max(200).optional(),
+  unlocks_per_day: z
+    .number()
+    .int()
+    .min(0)
+    .max(200)
+    .optional()
+    .describe("Staged directions: words whose next direction may open per local day (default 5)"),
   topic_descriptions: z
     .record(z.string(), short().nullable())
     .optional()
@@ -670,7 +678,11 @@ export function registerNewCardSettingsTool(
   server: McpServer,
   store: TopicSettingsStore & {
     getNewCardSettings: () => Promise<object>;
-    updateNewCardSettings: (patch: { new_per_day?: number; new_min?: number }) => Promise<object>;
+    updateNewCardSettings: (patch: {
+      new_per_day?: number;
+      new_min?: number;
+      unlocks_per_day?: number;
+    }) => Promise<object>;
   },
 ) {
   server.registerTool(
@@ -681,9 +693,13 @@ export function registerNewCardSettingsTool(
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     wrap(async (a) => ({
-      ...(await (a.new_per_day === undefined && a.new_min === undefined
+      ...(await (a.new_per_day === undefined && a.new_min === undefined && a.unlocks_per_day === undefined
         ? store.getNewCardSettings()
-        : store.updateNewCardSettings({ new_per_day: a.new_per_day, new_min: a.new_min }))),
+        : store.updateNewCardSettings({
+            new_per_day: a.new_per_day,
+            new_min: a.new_min,
+            unlocks_per_day: a.unlocks_per_day,
+          }))),
       ...(await saveTopics(store, a)),
     })),
   );
@@ -823,7 +839,13 @@ function registerTools(server: McpServer, store: Store): void {
           .array(z.enum(BRIEF_SECTIONS))
           .optional()
           .describe("Only these parts of the brief (default: all); the session, versions and counts always come"),
-        list_limit: z.number().int().min(1).max(100).optional().describe("At most this many entries per list"),
+        list_limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("At most this many entries per list; the teaching block (queue, red thread, plan) stays whole"),
         changes_days: z
           .number()
           .int()
@@ -1016,7 +1038,7 @@ function registerTools(server: McpServer, store: Store): void {
     {
       description:
         "Add Japanese vocabulary as word notes. kana is the reading (hiragana/katakana); kanji is optional (omit for kana-only words). " +
-        "New notes get the deck's default_directions (see create_deck/update_deck) unless `directions` is given. " +
+        "New notes get the deck's default_directions (see create_deck/update_deck) unless `directions` is given. With staged directions on (settings), a new word starts with kana>meaning only and its other directions open by themselves once that holds (session_start unlocked_today). " +
         "Existing words (same kanji+kana) are skipped, updated with on_conflict 'update', or merged with 'merge' (directions switched on; a kana-only word merges into the single note with that kana, e.g. in another deck). " +
         `trap: a short pitfall shown after the answer. ${furiganaNote}`,
       inputSchema: z.object({
@@ -1165,7 +1187,7 @@ function registerTools(server: McpServer, store: Store): void {
     "update_notes",
     {
       description:
-        "Edit several notes in one atomic call (same fields and tag semantics as update_note). Any error aborts all edits. " +
+        "Edit one or several notes in one atomic call. tags are merged into the note's tags (replace_tags: true replaces them, remove_tags removes some); trap is shown after the answer. Any error aborts all edits. " +
         "Returns per note note_id, the fields the update named (as stored now) and furigana_problems / waiting_for_face if any.",
       inputSchema: z.object({
         updates: z
@@ -1425,7 +1447,10 @@ function registerTools(server: McpServer, store: Store): void {
       annotations: rw,
     },
     wrap(async ({ topic_descriptions, topic_done_pct, ...a }) => ({
-      ...(await (a.furigana_known_days === undefined && a.new_per_day === undefined && a.new_min === undefined
+      ...(await (a.furigana_known_days === undefined &&
+      a.new_per_day === undefined &&
+      a.new_min === undefined &&
+      a.unlocks_per_day === undefined
         ? store.getSettings()
         : store.updateSettings(a))),
       ...(await saveTopics(store, { topic_descriptions, topic_done_pct })),

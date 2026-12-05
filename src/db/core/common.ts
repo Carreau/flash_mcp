@@ -51,8 +51,10 @@ export interface NewCardSettings {
   new_per_day: number;
   /** Floor: the budget under a review backlog, and the slots kept for new notes in every get_due batch. */
   new_min: number;
+  /** Staged directions: words whose next direction may open per local day. */
+  unlocks_per_day: number;
 }
-export const DEFAULT_NEW_CARDS: NewCardSettings = { new_per_day: 8, new_min: 3 };
+export const DEFAULT_NEW_CARDS: NewCardSettings = { new_per_day: 8, new_min: 3, unlocks_per_day: 5 };
 /** Typical daily load (scheduling reviews per studied day) with no history in the window. */
 export const DEFAULT_DAILY_LOAD = 20;
 /** The typical daily load is never taken below this (a few light days don't make a backlog). */
@@ -391,7 +393,7 @@ export const STALE_DAYS = 7;
 /** A topic is done when this share of its words is known by ear and in production. */
 export const TOPIC_DONE_PCT = 80;
 /** Staged directions: notes whose next direction is opened per day (outside the new-note budget). */
-export const UNLOCKS_PER_DAY = 5;
+export const UNLOCKS_PER_DAY = DEFAULT_NEW_CARDS.unlocks_per_day;
 /** Topic summary: a direction counts as known once its card's stability reaches this many days. */
 export const TOPIC_KNOWN_DAYS = 7;
 /** A word stays "new" until it was reviewed or seen in this many different lessons (teacher, 3 Dec). */

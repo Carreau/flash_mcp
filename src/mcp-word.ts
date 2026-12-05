@@ -226,7 +226,13 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
           .array(z.enum(BRIEF_SECTIONS))
           .optional()
           .describe("Only these parts of the brief (default: all); the session, versions and counts always come"),
-        list_limit: z.number().int().min(1).max(100).optional().describe("At most this many entries per list"),
+        list_limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("At most this many entries per list; the teaching block (queue, red thread, plan) stays whole"),
         changes_days: z
           .number()
           .int()
@@ -503,7 +509,7 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
     "update_notes",
     {
       description:
-        "Edit several notes in one atomic call (same fields as update_note). Returns per note note_id and the fields the update named (as stored now).",
+        "Edit one or several notes in one atomic call. Returns per note note_id and the fields the update named (as stored now).",
       inputSchema: z.object({
         updates: z
           .array(z.object({ note_id: z.string(), ...noteEdit }))
@@ -550,7 +556,6 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
     "get_due",
     {
       description:
-        `Grading: ${cfg.rules} ` +
         `Due cards grouped per note into prompts: show the \`show\` face ${cfg.dueShow} ask the \`ask\` faces, grade each card_id. ` +
         `${cfg.dueParts} ` +
         "Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. " +
@@ -584,7 +589,6 @@ function registerWordTools(server: McpServer, store: AnyWordStore, cfg: WordConn
     "rate",
     {
       description:
-        `Grading: ${cfg.rules} ` +
         `Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: ${cfg.rateParts}. ` +
         "Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). " +
         EASY_SIBLINGS_NOTE,
@@ -707,7 +711,10 @@ export async function makeWordConnector<S extends object>(cfg: WordConnectorConf
     toolsHash: ids.toolsHash,
     serverVersion: ids.serverVersion,
     build: (store: S): McpServer => {
-      const server = new McpServer({ name, version: ids.serverVersion }, { instructions: cfg.instructions });
+      const server = new McpServer(
+        { name, version: ids.serverVersion },
+        { instructions: `${cfg.instructions}\n\nGrading (get_due, rate, session_end):\n${cfg.rules}` },
+      );
       registerWordTools(server, store as unknown as AnyWordStore, cfg, ids);
       refuseUnknownFields(server);
       return server;

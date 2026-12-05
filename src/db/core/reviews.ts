@@ -899,7 +899,8 @@ export class StoreReviews<
       let weight: number | null = null;
       switch (it.action) {
         case "later": {
-          if (card.state === 0) return skipped("new card: nothing to push back (rate it, or use set_schedule)");
+          if (card.state === 0)
+            return skipped("new card: nothing to push back; send the word as seen instead (or rate it)");
           if (nudgedToday.has(card.id)) return skipped("already nudged later/sooner in the last 24 h");
           weight = Math.min(1, Math.max(0, it.weight ?? 0.5));
           event = { type: "later", at: now, weight };

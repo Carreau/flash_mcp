@@ -184,8 +184,12 @@ describe("daily new-note budget", () => {
       furigana_known_days: 7,
     });
     const de = new StoreDe(env.DB, userId, time.clock);
-    expect(await de.getNewCardSettings()).toEqual({ new_per_day: 8, new_min: 3 });
-    expect(await de.updateNewCardSettings({ new_per_day: 2, new_min: 2 })).toEqual({ new_per_day: 2, new_min: 2 });
+    expect(await de.getNewCardSettings()).toEqual({ new_per_day: 8, new_min: 3, unlocks_per_day: 5 });
+    expect(await de.updateNewCardSettings({ new_per_day: 2, new_min: 2, unlocks_per_day: 1 })).toEqual({
+      new_per_day: 2,
+      new_min: 2,
+      unlocks_per_day: 1,
+    });
     expect(await ja.getSettings()).toMatchObject({ new_per_day: 5, new_min: 0 });
     // new_min 0 still leaves one new note under a backlog; new_per_day 0 means none.
     await backlog(25);

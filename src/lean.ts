@@ -367,7 +367,7 @@ export const BRIEF_SECTIONS = [
   "stale_words",
 ] as const;
 
-/** session_start include / list_limit: the chosen parts, each list cut to the limit. */
+/** session_start include / list_limit: the chosen parts, each list cut to the limit (teaching stays whole). */
 export function pickBrief(brief: Rec, o: { include?: readonly string[]; list_limit?: number }): Rec {
   const drop = new Set<string>(o.include ? BRIEF_SECTIONS.filter((s) => !o.include!.includes(s)) : []);
   const cut = (v: unknown): unknown =>
@@ -379,8 +379,10 @@ export function pickBrief(brief: Rec, o: { include?: readonly string[]; list_lim
         .map(([k, v]) => [k, cut(v)]),
     );
   const inner = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? keep(v as Rec) : v);
-  const out = keep(brief);
-  for (const k of ["teaching", "due", "stale_words", "unlocked_today"]) if (out[k]) out[k] = inner(out[k]);
+  const { teaching, ...rest } = brief;
+  const out = keep(rest);
+  if (teaching !== undefined && !drop.has("teaching")) out.teaching = teaching;
+  for (const k of ["due", "stale_words", "unlocked_today"]) if (out[k]) out[k] = inner(out[k]);
   // Every deck stays (its counts).
   if (Array.isArray(brief.decks)) out.decks = recs(brief.decks).map(keep);
   return out;

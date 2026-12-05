@@ -30,8 +30,9 @@ export class StoreDue<
     if (!this.schema.stages) return [];
     const q = this.dueRowsQuery({}, now, true);
     const [settings, ...rs] = await this.db.batch([this.settingsStatement(), ...q.stmts]);
-    if (!this.isStaged(this.parseSettings(settings))) return [];
-    const open = q.finish(rs).results.filter((r) => r.gated);
+    const all = this.parseSettings(settings);
+    if (!this.isStaged(all)) return [];
+    const open = q.finish(rs, all).results.filter((r) => r.gated);
     const started = (rs[2]?.results ?? []) as { note_id: string; direction: string }[];
     const dirs = groupBy([...started, ...open], (r) => r.note_id);
     const { results } = await this.db
@@ -133,7 +134,9 @@ export class StoreDue<
           .bind(this.userId, Math.floor(now - gap)),
       );
     if (staged) stmts.push(this.unlocksStartedQuery(now));
-    const finish = (rs: readonly (D1Result | undefined)[]) => {
+    /** settings: the user's, for the daily cap on staged directions (default 5). */
+    const finish = (rs: readonly (D1Result | undefined)[], settings?: Record<string, unknown>) => {
+      const cap = settings ? this.newCardSettingsFrom(settings).unlocks_per_day : UNLOCKS_PER_DAY;
       const rows = (rs[0]?.results ?? []) as (DueRow<D> & F & { held_after?: number | null })[];
       const recent = groupBy(
         (rs[1]?.results ?? []) as { note_id: string; card_id: string; reviewed_at: number }[],
@@ -153,7 +156,7 @@ export class StoreDue<
       const opened = new Set(((staged ? rs[2]?.results : null) ?? []).map((x) => (x as { note_id: string }).note_id));
       const allowed = (x: { gated?: number; note_id: string }) => {
         if (!x.gated || opened.has(x.note_id)) return true;
-        return opened.size < UNLOCKS_PER_DAY && !!opened.add(x.note_id);
+        return opened.size < cap && !!opened.add(x.note_id);
       };
       return {
         gap,
@@ -200,7 +203,7 @@ export class StoreDue<
     let i = 0;
     const settings = this.parseSettings(rs[i++]);
     const budget = opts.new_today ?? nt!.finish(rs.slice(i, (i += nt!.stmts.length)), settings);
-    const due = dq.finish(rs.slice(i, (i += dq.stmts.length)));
+    const due = dq.finish(rs.slice(i, (i += dq.stmts.length)), settings);
     const known = decks ? ((rs[i++]?.results ?? []) as { name: string }[]) : [];
     const unknownDecks = decks ? decks.filter((d) => !known.some((k) => k.name === d)) : [];
     const count = (r: D1Result | undefined) => (r?.results[0] as { n?: number } | undefined)?.n ?? 0;
@@ -220,7 +223,7 @@ export class StoreDue<
       stmts: [this.settingsStatement(), ...nt.stmts, ...dq.stmts],
       finish: (rs: readonly (D1Result | undefined)[]) => {
         const budget = nt.finish(rs.slice(1, 1 + nt.stmts.length), this.parseSettings(rs[0]));
-        const due = dq.finish(rs.slice(1 + nt.stmts.length));
+        const due = dq.finish(rs.slice(1 + nt.stmts.length), this.parseSettings(rs[0]));
         const picked = this.pickDueNotes(due.results, { limit: 1 }, budget, now);
         return {
           due_reviews: due.results.filter((r) => r.state !== 0 && r.due <= now).length,

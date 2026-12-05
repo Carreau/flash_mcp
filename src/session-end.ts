@@ -6,7 +6,7 @@ import type { LangCode } from "./languages";
 import { ITEM_RESULTS } from "./model/teaching";
 import { unknownFieldsError } from "./strict-args";
 
-const RESULTS = ["again", "hard", "good", "easy", "used_well", "used_badly", "seen", "new"] as const;
+const RESULTS = ["again", "hard", "good", "easy", "used_well", "used_badly", "seen", "new", "suspend"] as const;
 const text = () => z.string().max(2000).optional();
 const short = () => z.string().max(200).optional();
 
@@ -24,6 +24,10 @@ const entry = z.object({
   back: text().describe("Adds the sentence if it is unknown"),
   pos: short().describe("Part of speech, when two words are written the same"),
   parts: z.record(z.string(), z.boolean()).optional().describe("Parts graded apart, e.g. {article: false}"),
+  accept: z.array(z.string().max(500)).max(20).optional().describe("New sentence: other accepted answers"),
+  extra: z.record(z.string(), z.unknown()).optional().describe("New note: extra fields, e.g. {kana_hint: true}"),
+  directions: z.array(z.string().max(40)).max(10).optional().describe("New note: its directions, else the deck's"),
+  reason: short().describe("suspend: why, e.g. retired"),
   early: z.boolean().optional().describe("Answered without being asked: kept, schedule unchanged"),
   verified: z.boolean().optional().describe("false: right, but the reading couldn't be checked"),
   trap: text().describe("New note: short pitfall, shown after the answer"),
@@ -76,7 +80,7 @@ const schema = z.object({
 export const sessionEndTool = {
   description:
     "Close the lesson and save everything in one call: each word or sentence with its result, and your notes for the next teacher. " +
-    "result: again | hard | good | easy for a card you asked; used_well | used_badly for a word used in conversation (its next review moves later / sooner); seen: it only came up; new: just add it. " +
+    "result: again | hard | good | easy for a card you asked; used_well | used_badly for a word used in conversation (its next review moves later / sooner); seen: it only came up; new: just add it; suspend: retire it (reason). accept, extra and directions shape a note the entry creates. " +
     "Entries that match no card, or several, are skipped and listed in problems (index = place in words): fix them with rate. Errors save nothing. Sending the same call twice is safe. " +
     "Returns progress: tell the learner.",
   inputSchema: z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>,
@@ -96,7 +100,7 @@ function wordFields(lang: LangCode, e: Entry): Json {
 }
 
 /** One entry as [list, input], or what is wrong with it. */
-function expand(lang: LangCode, e: Entry): [List, Json | string] | string {
+function expand(lang: LangCode, e: Entry): [List, Json | string][] | string {
   const named = [e.card_id, e.word, e.sentence ?? e.sentence_part].filter((x) => x != null).length;
   if (!named) return "give card_id, word or sentence";
   if (named > 1) return "give only one of card_id, word and sentence";
@@ -108,26 +112,46 @@ function expand(lang: LangCode, e: Entry): [List, Json | string] | string {
     : e.word
       ? wordFields(lang, e)
       : { front: e.sentence, front_contains: e.sentence_part };
-  if (result === "new") {
-    if (e.word) return meaning ? ["add_words", { ...name, meaning, deck, trap, notes, tags }] : "new needs meaning";
+  const { accept, extra, directions } = e;
+  if (accept && !e.sentence) return "accept is for sentences: give sentence";
+  // A new note with more than the review creates: added first (session_end adds before it rates).
+  const add = (): [List, Json] | string => {
+    if (e.word)
+      return meaning
+        ? ["add_words", { ...name, meaning, deck, trap, notes, tags, extra, directions }]
+        : "new needs meaning";
     return e.sentence && back
-      ? ["add_basic", { front: e.sentence, back, deck, trap, notes, tags }]
+      ? ["add_basic", { front: e.sentence, back, deck, trap, notes, tags, accept, extra, directions }]
       : "new needs word and meaning, or sentence and back";
+  };
+  const first = (): [List, Json][] | string => {
+    if (!(accept || extra || directions)) return [];
+    if (!(meaning || back)) return "accept, extra and directions are for a new note: give meaning (or back) too";
+    const a = add();
+    return typeof a === "string" ? a : [a];
+  };
+  if (result === "new") {
+    const a = add();
+    return typeof a === "string" ? a : [a];
   }
+  if (result === "suspend")
+    return e.sentence && !e.card_id
+      ? "suspend a sentence by card_id"
+      : [["nudges", { ...name, deck, direction, action: "suspend", reason: e.reason }]];
+  const pre = first();
+  if (typeof pre === "string") return pre;
   if (result === "seen") {
     if (!e.word) return "seen is for words: give word";
     // Kanji without its reading: matched on the kanji alone.
-    if (lang === "ja" && name.kanji && !name.kana && !meaning && !deck && !at) return ["seen", e.word];
-    return ["seen", { ...name, meaning, deck, at }];
+    if (lang === "ja" && name.kanji && !name.kana && !meaning && !deck && !at) return [...pre, ["seen", e.word]];
+    return [...pre, ["seen", { ...name, meaning, deck, at }]];
   }
   if (result === "used_well" || result === "used_badly")
-    return ["nudges", { ...name, deck, direction, action: result === "used_well" ? "later" : "sooner" }];
+    return [...pre, ["nudges", { ...name, deck, direction, action: result === "used_well" ? "later" : "sooner" }]];
   const { answer, feedback, parts, early, verified } = e;
   const created = { meaning: e.word ? meaning : undefined, back, trap, notes, tags };
-  return [
-    "reviews",
-    { ...name, ...created, deck, direction, rating: result, reviewed_at: at, answer, feedback, parts, early, verified },
-  ];
+  const review = { deck, direction, rating: result, reviewed_at: at, answer, feedback, parts, early, verified };
+  return [...pre, ["reviews", { ...name, ...created, ...review }]];
 }
 
 /**
@@ -147,17 +171,36 @@ export function expandSessionEnd(lang: LangCode, call: Json): { args: Json; orig
   words.forEach((e, i) => {
     const r = expand(lang, e);
     if (typeof r === "string") return void errors.push(`words[${i}]: ${r}`);
-    const [list, input] = r;
-    (lists[list] ??= []).push(
-      typeof input === "string" ? input : Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)),
-    );
-    origin[list].push(i);
+    for (const [list, input] of r) {
+      (lists[list] ??= []).push(
+        typeof input === "string"
+          ? input
+          : Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)),
+      );
+      origin[list].push(i);
+    }
   });
   if (errors.length) return { error: `Nothing was written:\n${errors.join("\n")}` };
   return { args: { ...rest, ...lists }, origin };
 }
 
-/** The result's indexes, as places in `words`. */
+const AS: Record<List, string> = {
+  reviews: "rated",
+  nudges: "nudged",
+  seen: "seen",
+  add_words: "added",
+  add_basic: "added",
+};
+
+/** An error naming the languages' lists (add_words[2]), as places in `words`. */
+export function wordErrorText(text: string, origin: Origin): string {
+  return text.replace(/\b(reviews|nudges|seen|add_words|add_basic)\[(\d+)\]/g, (m, list: List, n: string) => {
+    const i = origin[list][Number(n)];
+    return i === undefined ? m : `words[${i}]`;
+  });
+}
+
+/** The result's indexes, as places in `words`; a dry run lists every entry once, in order. */
 export function wordIndexes(result: Json, origin: Origin): Json {
   const at = (list: List, i: unknown) => origin[list][i as number] ?? i;
   const fix = (key: string, list: (x: Json) => List) => {
@@ -172,7 +215,7 @@ export function wordIndexes(result: Json, origin: Origin): Json {
     };
   };
   const field = (x: Json) => (LISTS.includes(x.field as List) ? (x.field as List) : "reviews");
-  return {
+  const out: Json = {
     ...result,
     ...fix("problems", field),
     ...fix("reviews", () => "reviews"),
@@ -184,4 +227,17 @@ export function wordIndexes(result: Json, origin: Origin): Json {
     ...fix("add_words", () => "add_words"),
     ...fix("add_basic", () => "add_basic"),
   };
+  if (!result.dry_run) return out;
+  const words: Json[] = [];
+  for (const list of LISTS) {
+    const v = out[list];
+    if (!Array.isArray(v)) continue;
+    for (const x of v as unknown[]) {
+      if (x && typeof x === "object") words.push({ ...(x as Json), as: AS[list] });
+      else words.push({ index: Number(/^#(\d+)/.exec(String(x))?.[1] ?? 0), as: AS[list], entry: x });
+    }
+    delete out[list];
+  }
+  words.sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+  return { ...out, words };
 }

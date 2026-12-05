@@ -1,7 +1,7 @@
 [
  {
   "name": "session_start",
-  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total): weave a few into this lesson. topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. struggled_since[].last_failed.review_id can go straight to regrade_reviews. teaching (when you keep items or a plan, see session_end items / item_results / plan): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, plus open_sessions (<12 h, never closed), server_version/tools_hash, new_today (today's new-note budget, see get_due) and the first due prompts (like get_due).",
+  "description": "recent_lessons: the last 3 lessons (newest first) with their lesson_note and next_steps (written by session_end) and their reviews (count, again, hard, recalled share): read them first, they replace earlier transcripts. patterns: recurring mistakes over 30 days (since_last = since the last lesson): by_direction (reviews, again, hard, fail_share; worst first), parts (answer parts graded separately, when the language has them) with the notes most often wrong, and nudge counts. Reinforce the worst ones in this lesson. empty_sessions_skipped: sessions with nothing saved (no review, seen mark or note) left out of recent_lessons. stale_words (when any): words not seen in a lesson for over 7 days, oldest first (first 5 and total): weave a few into this lesson. topics (when word notes carry a topic:<name> tag, e.g. topic:food; one per note, a new one replaces the old): per topic the words, how many are new (met in fewer than 2 lessons: reviewed or seen), known_by_ear_pct and known_in_production_pct (share of the words whose card in that direction is stable for 7+ days; new words count as not known) and the 3 weakest words. unparked_cards (when any): cards parked for a look-alike group (suspended with reason group:<name>) that came back because a note joined the group since: contrast them with it. struggled_since[].last_failed.review_id can go straight to regrade_reviews. unlocked_today (staged directions): words whose next direction opened today, with what to ask: bring them into the lesson. teaching (when you keep items or a plan, see session_end items / plan, and exercises with item_ids): the plan you wrote for this lesson, the queue of items not yet solid (highest priority first; equal priorities: first_slip, demoted, confirm_once, queue, new) with priority, next_action and the latest result, the red_thread items (tag red-thread) and items_by_status. Open a study session (once per lesson). Returns session_id, per deck: due counts per direction (due_reviews = available_now + held_back), cards rated again/hard since `since` (struggled_since), hardest notes, reviews by source, pending_grading, plus open_sessions (<12 h, never closed), server_version/tools_hash, new_today (today's new-note budget, see get_due) and the first due prompts (like get_due).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -63,7 +63,7 @@
      }
     },
     "list_limit": {
-     "description": "At most this many entries per list",
+     "description": "At most this many entries per list; the teaching block (queue, red thread, plan) stays whole",
      "type": "integer",
      "minimum": 1,
      "maximum": 100
@@ -1075,7 +1075,7 @@
      "type": "boolean"
     },
     "seen": {
-     "description": "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' for stale_words; no review, no nudge, schedule untouched. Matched like content reviews; an unknown word is created (deck's default directions) when meaning is given; ambiguous/unmatched entries are listed in problems with field 'seen'. at: default now. A plain string is a lemma.",
+     "description": "Words that came up in the lesson without being quizzed (used in conversation, explained, read): recorded as 'last seen in a lesson' (session_start stale_words); no review, no nudge, schedule untouched. Matched like content reviews; an unknown word is created (deck's default directions) when meaning is given; ambiguous/unmatched entries are listed in problems with field 'seen'. at: default now. A plain string is a lemma.",
      "maxItems": 300,
      "type": "array",
      "items": {
@@ -2247,7 +2247,7 @@
  },
  {
   "name": "update_notes",
-  "description": "Edit several notes in one atomic call (same fields as update_note). Returns per note note_id and the fields the update named (as stored now).",
+  "description": "Edit one or several notes in one atomic call. Returns per note note_id and the fields the update named (as stored now).",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2526,7 +2526,7 @@
  },
  {
   "name": "get_due",
-  "description": "Grading: The learner speaks English and is learning Modern Standard Arabic; meanings are in English. Harakat (vowel marks) are never required: an answer without them is right; wrong harakat on a right word are pointed out in the feedback, not graded (unless they make another word: عِلْم / عَلَم). Hamza seats (أ إ آ / ا), ة / ه, ى / ي, tatweel, Persian letter shapes (ی ک) and a leading ال are not graded either; mention them in the feedback. Plural (often broken: كِتَاب، كُتُب) and, for verbs, the present (كَتَبَ، يَكْتُبُ) are graded as parts when the note has them: right word with a wrong or missing plural / present is \"hard\", a wrong word is \"again\". An answer in Latin letters (transliteration, kitaab) shows the word but not the script: \"hard\" at best. English answers: leading \"to\" / \"the\" / \"a\" are ignored. Voice lessons: judge what was heard; pronunciation (ع / ء, emphatic letters, long vowels) goes in the feedback, never in the rating. Due cards grouped per note into prompts: show the `show` face (ar = 'كِتَاب', meaning, front, back); Arabic is written right to left, ask the `ask` faces, grade each card_id. meaning>ar asks of nouns with a plural / verbs with a present carry parts (word, plural / present) with accept lists. after_answer {full, translit?, root?, trap, notes, example?, feedback?}: only AFTER the answer. Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. New notes follow a daily budget (settings new_per_day, default 8): a note counts as introduced on the local day of its first scheduling review (any source: UI, lesson, chat; words added in a lesson and quizzed count, imports alone don't). When due reviews exceed 2x the typical daily load (reviews per studied day over 14 days), the budget drops to new_min (default 3). new_today {introduced, budget, remaining, reduced_by_backlog?}. Up to new_min new notes are kept in every batch (at most half of it) even with a review backlog, spread among the reviews: introduce them where they come. new_limit caps new notes per call further; include_new: false gives none. New cards of notes already started (a sibling direction was reviewed) don't use the budget. new_cards_available = new cards askable today.",
+  "description": "Due cards grouped per note into prompts: show the `show` face (ar = 'كِتَاب', meaning, front, back); Arabic is written right to left, ask the `ask` faces, grade each card_id. meaning>ar asks of nouns with a plural / verbs with a present carry parts (word, plural / present) with accept lists. after_answer {full, translit?, root?, trap, notes, example?, feedback?}: only AFTER the answer. Other directions of a note are held back for sibling_gap_hours after a review. include_not_due: practice ahead. due_review_cards + held_back.due_review_cards = all due reviews. New notes follow a daily budget (settings new_per_day, default 8): a note counts as introduced on the local day of its first scheduling review (any source: UI, lesson, chat; words added in a lesson and quizzed count, imports alone don't). When due reviews exceed 2x the typical daily load (reviews per studied day over 14 days), the budget drops to new_min (default 3). new_today {introduced, budget, remaining, reduced_by_backlog?}. Up to new_min new notes are kept in every batch (at most half of it) even with a review backlog, spread among the reviews: introduce them where they come. new_limit caps new notes per call further; include_new: false gives none. New cards of notes already started (a sibling direction was reviewed) don't use the budget. new_cards_available = new cards askable today.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -2608,7 +2608,7 @@
  },
  {
   "name": "rate",
-  "description": "Grading: The learner speaks English and is learning Modern Standard Arabic; meanings are in English. Harakat (vowel marks) are never required: an answer without them is right; wrong harakat on a right word are pointed out in the feedback, not graded (unless they make another word: عِلْم / عَلَم). Hamza seats (أ إ آ / ا), ة / ه, ى / ي, tatweel, Persian letter shapes (ی ک) and a leading ال are not graded either; mention them in the feedback. Plural (often broken: كِتَاب، كُتُب) and, for verbs, the present (كَتَبَ، يَكْتُبُ) are graded as parts when the note has them: right word with a wrong or missing plural / present is \"hard\", a wrong word is \"again\". An answer in Latin letters (transliteration, kitaab) shows the word but not the script: \"hard\" at best. English answers: leading \"to\" / \"the\" / \"a\" are ignored. Voice lessons: judge what was heard; pronunciation (ع / ء, emphatic letters, long vowels) goes in the feedback, never in the rating. Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: word / plural / present results. Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
+  "description": "Record review results by card_id (content-addressed ratings: session_end). reviewed_at may be in the past (history replayed). parts: word / plural / present results. Returns per review card_id, rating and next_due (local time); verbose: true adds direction, state, ISO times and interval_days (next due − reviewed_at). Easy moves the note's other directions forward (a known word shouldn't come back in every direction): new siblings get half of what an Easy would give them, started siblings weaker than that a 'later' nudge (weight 0.5); logged as nudges 'sibling rated easy'. Not for early or verified: false reviews, suspended siblings or siblings already reviewed that day. Reported as siblings_pushed.",
   "inputSchema": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -3477,6 +3477,12 @@
      "maximum": 200
     },
     "new_min": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 200
+    },
+    "unlocks_per_day": {
+     "description": "Staged directions: words whose next direction may open per local day (default 5)",
      "type": "integer",
      "minimum": 0,
      "maximum": 200

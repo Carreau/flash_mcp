@@ -10,7 +10,7 @@ import { z } from "zod";
 import { CONNECTORS } from "./connectors";
 import { LANGUAGE_CODES, LANGUAGE_META, type LangCode } from "./languages";
 import { unknownFieldsError } from "./strict-args";
-import { expandSessionEnd, sessionEndTool, wordIndexes } from "./session-end";
+import { expandSessionEnd, sessionEndTool, wordErrorText, wordIndexes } from "./session-end";
 import { serverVersion, shortHash, hashToolDefs, listToolDefs, type ToolDef } from "./mcp";
 
 type Json = Record<string, unknown>;
@@ -296,15 +296,18 @@ export async function buildUnifiedServer(db: D1Database, userId: string, langs?:
         if (end && "error" in end) return errorResult(end.error);
         if (end) rest = end.args;
         const unknown = tool.inputSchema && unknownFieldsError(tool.inputSchema, rest);
-        if (unknown) return errorResult(unknown);
+        const named = (text: string) => (end?.origin ? wordErrorText(text, end.origin) : text);
+        if (unknown) return errorResult(named(unknown));
         const parsed = tool.inputSchema ? tool.inputSchema.safeParse(rest) : { success: true as const, data: rest };
         if (!parsed.success)
-          return errorResult(`Invalid arguments for ${String(language)}: ${z.prettifyError(parsed.error)}`);
+          return errorResult(named(`Invalid arguments for ${String(language)}: ${z.prettifyError(parsed.error)}`));
         // session_start is patched below as JSON, then rendered as markdown if asked.
         const md = def.name === "session_start" && (parsed.data as Json).format === "md";
         const args = md ? { ...(parsed.data as Json), format: "json" } : parsed.data;
         const res = (await tool.handler(args, ctx)) as { content?: { type: string; text?: string }[] };
-        if (end?.origin && res.content?.[0]?.text && !(res as Json).isError)
+        if (end?.origin && res.content?.[0]?.text && (res as Json).isError)
+          res.content[0].text = named(res.content[0].text);
+        else if (end?.origin && res.content?.[0]?.text)
           res.content[0].text = JSON.stringify(
             wordIndexes(JSON.parse(res.content[0].text) as Json, end.origin),
             null,

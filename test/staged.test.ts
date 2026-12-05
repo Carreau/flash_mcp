@@ -133,6 +133,15 @@ describe("staged directions", () => {
     time.now += DAY;
     expect([...(await words())].some((w) => !first.has(w))).toBe(true);
   });
+
+  it("opens as many words a day as unlocks_per_day", async () => {
+    await ja.updateSettings({ unlocks_per_day: 2 });
+    await add(8);
+    await settle(21);
+    expect((await ja.getDue({ limit: 50 })).items).toHaveLength(2);
+    const s = (await ja.sessionStart({ include_due: false })) as unknown as { unlocked_today: { words: unknown[] } };
+    expect(s.unlocked_today.words).toHaveLength(2);
+  });
 });
 
 describe("staged directions in the word languages", () => {
