@@ -29,7 +29,7 @@ import {
   lessonText,
 } from "./common";
 import { changesSince } from "../../changelog";
-import { parseTime, formatLocal } from "../../model/time";
+import { parseTime, formatLocal, isValidTz } from "../../model/time";
 import { GROUP_PREFIX, TOPIC_PREFIX } from "../schema";
 import { Teaching, type TeachingInput, type TeachItemInput, type TeachPlanInput } from "../teaching";
 import { matchCreated } from "./session-result";
@@ -978,6 +978,86 @@ export class StoreLessons<
           : {}),
       };
     });
+  }
+
+  /**
+   * The app's Progress page: word notes by stability per topic direction (understood / can say),
+   * known = stable TOPIC_KNOWN_DAYS or more as on the Topics page; words started per local day
+   * (first review of any of the word's cards), cumulated; started and reviews in the last 7 days;
+   * topics known. Current state only: past stabilities aren't stored.
+   */
+  async progressView(tzIn?: string) {
+    const t = this.t;
+    const tz = tzIn && isValidTz(tzIn) ? tzIn : this.tz();
+    const now = this.clock();
+    const { ear, production } = this.schema.topicDirections;
+    const [{ results }, week, topics] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT n.id,
+             MAX(c.direction = ?2 AND c.suspended = 0) AS has_ear,
+             MAX(CASE WHEN c.direction = ?2 AND c.suspended = 0 AND c.state > 0 THEN c.stability END) AS ear,
+             MAX(c.direction = ?3 AND c.suspended = 0) AS has_prod,
+             MAX(CASE WHEN c.direction = ?3 AND c.suspended = 0 AND c.state > 0 THEN c.stability END) AS prod,
+             (SELECT MIN(r.reviewed_at) FROM ${t.reviewLog} r JOIN ${t.cards} rc ON rc.id = r.card_id
+                WHERE rc.note_id = n.id AND r.user_id = ?1) AS first
+           FROM ${t.notes} n JOIN ${t.cards} c ON c.note_id = n.id
+           WHERE n.user_id = ?1 AND n.type = 'word' GROUP BY n.id`,
+        )
+        .bind(this.userId, ear, production)
+        .all<{
+          id: string;
+          has_ear: number;
+          ear: number | null;
+          has_prod: number;
+          prod: number | null;
+          first: number | null;
+        }>(),
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM ${t.reviewLog} WHERE user_id = ? AND reviewed_at >= ? AND superseded_by IS NULL`,
+        )
+        .bind(this.userId, now - 7 * DAY)
+        .first<{ n: number }>(),
+      this.topicSummary(),
+    ]);
+    // Stability buckets (days): new, under 1, 1-7, 7-30, 30-90, 90+.
+    const EDGES = [1, TOPIC_KNOWN_DAYS, 30, 90];
+    const direction = (has: "has_ear" | "has_prod", days: "ear" | "prod", name: string) => {
+      const counts = [0, 0, 0, 0, 0, 0];
+      let words = 0;
+      for (const r of results) {
+        if (!r[has]) continue;
+        words++;
+        const d = r[days];
+        counts[d == null ? 0 : 1 + EDGES.filter((e) => d >= e).length]!++;
+      }
+      return { direction: name, words, known: counts[3]! + counts[4]! + counts[5]!, buckets: counts };
+    };
+    const firsts = results
+      .map((r) => r.first)
+      .filter((x): x is number => x != null)
+      .sort((a, b) => a - b);
+    const timeline: { date: string; started: number }[] = [];
+    firsts.forEach((ms, i) => {
+      const date = formatLocal(ms, tz).slice(0, 10);
+      if (timeline.at(-1)?.date === date) timeline.at(-1)!.started = i + 1;
+      else timeline.push({ date, started: i + 1 });
+    });
+    const milestones = [10, 25, 50, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000]
+      .filter((m) => firsts.length >= m)
+      .map((m) => ({ words: m, date: formatLocal(firsts[m - 1]!, tz).slice(0, 10) }));
+    return {
+      words: results.length,
+      started: firsts.length,
+      known_days: TOPIC_KNOWN_DAYS,
+      bucket_edges_days: EDGES,
+      directions: [direction("has_ear", "ear", ear), direction("has_prod", "prod", production)],
+      timeline,
+      milestones,
+      this_week: { started: firsts.filter((ms) => ms >= now - 7 * DAY).length, reviews: week?.n ?? 0 },
+      topics: { known: topics.filter((x) => x.done).length, total: topics.length },
+    };
   }
 
   /**

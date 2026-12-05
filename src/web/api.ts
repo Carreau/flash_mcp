@@ -353,6 +353,7 @@ async function shared(api: Api, store: Store | WordStore, lang: LangCode): Promi
   if (m === "GET" && path === "/teaching") return json(await store.teachingView());
   if (m === "GET" && path === "/lessons") return json(await store.lessonsView());
   if (m === "GET" && path === "/topics") return json(await store.topicSummary(undefined, true));
+  if (m === "GET" && path === "/progress") return json(await store.progressView(str(q.get("tz")) ?? undefined));
   if (m === "GET" && path === "/browse") return json(await store.browseNotes(browseOptions(q)));
   if (m === "GET" && path === "/notes") {
     const type = str(q.get("type"));

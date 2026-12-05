@@ -580,6 +580,7 @@ a.set-row:hover { text-decoration: none; }
 .subtabs a { padding: 8px 0; min-height: var(--tap); display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; margin-bottom: -1px; }
 .subtabs a:hover { text-decoration: none; color: var(--fg); }
 .subtabs a[aria-current] { color: var(--fg); font-weight: 600; border-bottom: 2px solid var(--accent); }
+@media (max-width: 480px) { .subtabs { gap: 13px; font-size: .94rem; } }
 /* Topics: one bar per direction, known | being learnt | new, with a tick at the "known" threshold. */
 .tbars { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; margin-top: 6px; max-width: 520px; }
 .tbars .tlabel { font-size: .8rem; color: var(--muted); }
@@ -596,6 +597,42 @@ a.set-row:hover { text-decoration: none; }
 .twords { display: grid; grid-template-columns: minmax(0, 1fr) 70px 70px; gap: 6px 10px; align-items: center; margin-top: 14px; }
 .twords .thead { font-size: .75rem; color: var(--muted); }
 @media (max-width: 480px) { .twords { grid-template-columns: minmax(0, 1fr) 52px 52px; } }
+/* Progress: headline numbers, words by stability per direction, words started over time. */
+.pstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pstat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.pstat b { display: block; font-size: 1.9rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pstat span { font-size: .8rem; color: var(--muted); }
+.pweek { margin: 10px 2px 18px; color: var(--muted); font-size: .9rem; }
+.pweek strong { color: var(--fg); }
+.pdirs { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 10px; align-items: center; }
+.pdirs .tbar { height: 14px; }
+.pseg-0 { background: var(--new-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.pseg-1 { background: color-mix(in srgb, var(--warn) 55%, var(--card)); }
+.pseg-2 { background: var(--warn); }
+.pseg-3 { background: color-mix(in srgb, var(--ok) 50%, var(--card)); }
+.pseg-4 { background: color-mix(in srgb, var(--ok) 75%, var(--card)); }
+.pseg-5 { background: var(--ok); }
+.plegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 4px; font-size: .78rem; color: var(--muted); }
+.plegend i { display: inline-block; width: 12px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.pchart { position: relative; margin-top: 8px; }
+.pview > .panel { margin-top: 12px; }
+.pview > .panel > h3 { margin: 0 0 12px; }
+.pchart svg { display: block; overflow: visible; touch-action: pan-y; }
+.pchart .grid { stroke: var(--line); stroke-width: 1; }
+.pchart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pchart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.pchart .area { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: none; }
+.pchart .ms { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.pchart .mslabel { fill: var(--fg); font-size: 11px; }
+.pchart .cross { stroke: var(--muted); stroke-width: 1; }
+.pchart .tip { position: absolute; top: 0; transform: translateX(-50%); background: var(--fg); color: var(--bg); font-size: .78rem; padding: 3px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .pchart .line.draw { stroke-dasharray: var(--len); stroke-dashoffset: var(--len); animation: pdraw 1.1s ease-out forwards; }
+  .pchart .area.draw, .pchart .ms.draw, .pchart .mslabel.draw { opacity: 0; animation: pfade .4s ease-out .9s forwards; }
+}
+@keyframes pdraw { to { stroke-dashoffset: 0; } }
+@keyframes pfade { to { opacity: 1; } }
+@media (max-width: 480px) { .pstat b { font-size: 1.5rem; } .pstat { padding: 10px; } }
 .wordlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 18px; }
 .wordlink { padding: 6px 0; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exline { padding: 6px 0; }
@@ -1021,6 +1058,7 @@ async function route() {
   if (tab === "feedback") return viewFeedback(tok);
   if (tab === "teaching") return viewTeaching(tok);
   if (tab === "topics") return viewTopics(tok);
+  if (tab === "progress") return viewProgress(tok);
   if (tab === "lessons") return viewLessons(tok);
   if (tab !== "review") { history.replaceState(null, "", href("review")); syncNav(true, "review"); }
   return viewReview(tok, parts[2] === "start");
@@ -1038,7 +1076,7 @@ function syncNav(inLang, tab) {
   $("nav.tabs").style.visibility = inLang ? "" : "hidden";
   document.querySelectorAll("[data-path]").forEach((a) => {
     a.href = inLang ? href(a.dataset.path) : "#/" + a.dataset.path;
-    a.classList.toggle("on", a.dataset.tab === (["topics", "lessons", "feedback"].includes(tab) ? "cards" : tab));
+    a.classList.toggle("on", a.dataset.tab === (["topics", "progress", "lessons", "feedback"].includes(tab) ? "cards" : tab));
   });
 }
 
@@ -2245,7 +2283,7 @@ async function loadPage(tok, path, what) {
   if (!v) main.replaceChildren(h("p", { class: "muted" }, `Could not load the ${what}.`));
   return v;
 }
-const pageLinks = (on) => h("nav", { class: "subtabs" }, [["cards", "All cards"], ["topics", "Topics"], ["lessons", "Lessons"], ["feedback", "Feedback"]].map(([t, label]) =>
+const pageLinks = (on) => h("nav", { class: "subtabs" }, [["cards", "All cards"], ["topics", "Topics"], ["progress", "Progress"], ["lessons", "Lessons"], ["feedback", "Feedback"]].map(([t, label]) =>
   h("a", { href: t === "cards" ? cardsHref() : href(t), "aria-current": t === on ? "page" : null }, label,
     t === "feedback" && R.unseen && on !== t ? h("span", { class: "fcount" }, R.unseen) : null)));
 
@@ -2293,6 +2331,91 @@ async function viewTopics(tok) {
       [...t.list].sort((a, b) => weak(a) - weak(b)).flatMap((w) =>
         [noteLink(w), topicCard(w, "has_ear", "ear_days", ear), topicCard(w, "has_production", "production_days", production)])))))
     : h("p", { class: "muted" }, "No topics yet. Your teacher puts words in topics."));
+}
+
+/** Progress buckets: stability in days, as the server counts them (bucket_edges_days). */
+const PROGRESS_BUCKETS = ["new", "under 1 day", "1–7 days", "7–30 days", "30–90 days", "90+ days"];
+
+/** Words started over time as a step line with milestones; hover or drag for the count on a day. */
+function startedChart(timeline, milestones, width) {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text != null) e.textContent = text; return e; };
+  const H = 180, L = 36, R = 12, T = 18, B = 22, w = width - L - R, hh = H - T - B;
+  const day = (d) => Date.parse(d + "T12:00:00");
+  const today = new Date().toISOString().slice(0, 10);
+  const pts = [...timeline];
+  if (pts.at(-1).date !== today) pts.push({ date: today, started: pts.at(-1).started });
+  const x0 = day(pts[0].date), x1 = Math.max(day(pts.at(-1).date), x0 + 86400e3);
+  const max = pts.at(-1).started, yMax = Math.max(10, Math.ceil(max / 10) * 10);
+  const X = (d) => L + ((day(d) - x0) / (x1 - x0)) * w, Y = (n) => T + hh - (n / yMax) * hh;
+  let d = `M${X(pts[0].date)},${Y(0)}`;
+  for (const p of pts) d += `H${X(p.date)}V${Y(p.started)}`;
+  const svg = el("svg", { viewBox: `0 0 ${width} ${H}`, width: "100%", role: "img", "aria-label": `Words started: ${max} since ${pts[0].date}` });
+  for (const n of [0, yMax / 2, yMax]) {
+    svg.append(el("line", { class: "grid", x1: L, x2: L + w, y1: Y(n), y2: Y(n) }), el("text", { class: "axis", x: L - 6, y: Y(n) + 4, "text-anchor": "end" }, n));
+  }
+  const fmt = (s) => new Date(day(s)).toLocaleDateString([], { day: "numeric", month: "short" });
+  svg.append(el("text", { class: "axis", x: L, y: H - 4 }, fmt(pts[0].date)), el("text", { class: "axis", x: L + w, y: H - 4, "text-anchor": "end" }, "today"));
+  svg.append(el("path", { class: "area draw", d: d + `V${Y(0)}Z` }));
+  const line = el("path", { class: "line draw", d });
+  svg.append(line);
+  // The last three milestones, labelled; earlier ones are dots only.
+  milestones.forEach((m, i) => {
+    const cx = X(m.date), cy = Y(m.words), label = i >= milestones.length - 3;
+    svg.append(el("circle", { class: "ms draw", cx, cy, r: label ? 5 : 3.5 }, null));
+    if (label) svg.append(el("text", { class: "mslabel draw", x: Math.min(cx, L + w - 4), y: cy - 9, "text-anchor": cx > L + w - 60 ? "end" : "middle" }, `${m.words}`));
+  });
+  const cross = el("line", { class: "cross", y1: T, y2: T + hh, visibility: "hidden" });
+  svg.append(cross);
+  const tip = h("div", { class: "tip", hidden: true });
+  const show = (ev) => {
+    const r = svg.getBoundingClientRect(), k = width / r.width, px = Math.max(L, Math.min(L + w, (ev.clientX - r.left) * k));
+    const at = x0 + ((px - L) / w) * (x1 - x0);
+    const p = pts.filter((q) => day(q.date) <= at).at(-1) || pts[0];
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+    tip.hidden = false; tip.style.left = Math.max(60, Math.min(r.width - 60, px / k)) + "px";
+    tip.textContent = `${fmt(new Date(at).toISOString().slice(0, 10))}: ${p.started} words`;
+  };
+  svg.addEventListener("pointermove", show);
+  svg.addEventListener("pointerdown", show);
+  svg.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); });
+  const wrap = h("div", { class: "pchart" }, svg, tip);
+  requestAnimationFrame(() => line.style.setProperty("--len", Math.ceil(line.getTotalLength())));
+  return wrap;
+}
+
+async function viewProgress(tok) {
+  const v = await loadPage(tok, "/api/progress?tz=" + encodeURIComponent(localTz()), "progress");
+  if (!v) return;
+  const [ear, prod] = v.directions;
+  const stat = (n, label, sub) => h("div", { class: "pstat", title: sub }, h("b", null, n), h("span", null, label));
+  const bar = (dir, label) => {
+    if (!dir.words) return [];
+    const tip = `${label}: ` + dir.buckets.map((n, i) => `${n} ${PROGRESS_BUCKETS[i]}`).join(" · ");
+    return [h("span", { class: "tlabel" }, label),
+      h("span", { class: "tbar", role: "img", "aria-label": tip, title: tip },
+        dir.buckets.map((n, i) => (n ? h("i", { class: "pseg-" + i, style: `flex:${n}` }) : null))),
+      h("span", { class: "tcount" }, `${dir.known} / ${dir.words}`)];
+  };
+  const known = `stable ${v.known_days}+ days`;
+  main.replaceChildren(pageLinks("progress"), v.words ? h("div", { class: "pview" },
+    h("div", { class: "pstats" },
+      stat(ear.known, "understood", `Words whose ${DIR_NAME[ear.direction] || ear.direction} card is ${known}`),
+      stat(prod.known, "you can say", `Words whose ${DIR_NAME[prod.direction] || prod.direction} card is ${known}`),
+      stat(v.started, "started", `Words reviewed at least once, of ${v.words}`)),
+    h("p", { class: "pweek" }, "This week: ", h("strong", null, `+${v.this_week.started}`), " words started · ",
+      h("strong", null, String(v.this_week.reviews)), " reviews",
+      v.topics.total ? [" · ", h("a", { href: href("topics") }, `${v.topics.known} of ${v.topics.total} topics known`)] : null),
+    h("div", { class: "panel" },
+      h("h3", null, "Words by stability"),
+      h("div", { class: "pdirs tbars" }, bar(ear, "understood"), bar(prod, "can say")),
+      h("div", { class: "plegend" }, PROGRESS_BUCKETS.map((b, i) => h("span", null, h("i", { class: "pseg-" + i }), b))),
+      h("p", { class: "muted small" }, `A word counts once its card is ${known}, as on the Topics page.`)),
+    v.timeline.length ? h("div", { class: "panel" },
+      h("h3", null, "Words started"),
+      startedChart(v.timeline, v.milestones, Math.min(main.clientWidth - 70, 720)),
+      v.milestones.length ? h("p", { class: "muted small" }, "Milestones: " + v.milestones.slice(-3).map((m) => `${m.words} words on ${new Date(m.date + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short" })}`).join(" · ")) : null) : null)
+    : h("p", { class: "muted" }, "No words yet."));
 }
 
 /** Exercise results in the rating colours. */
