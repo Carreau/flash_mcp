@@ -1422,7 +1422,7 @@ async function startSession(n) {
   if (listenOn()) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   const f = R.fresh;
   const fresh = f && f.key === reviewKey() && Date.now() - f.at < 60e3 && f.rated === R.rated && R.queue.length;
-  R.sess++; R.seen.clear(); R.skipped.clear(); R.fastLast = "";
+  R.sess++; R.seen.clear(); R.skipped.clear(); R.fastLast = ""; R.fastForms = null; R.fastCarry = false;
   if (!fresh) {
     R.busy = true;
     try { await loadDue(n); } catch { R.busy = false; return; }
@@ -1720,13 +1720,24 @@ function askForm(p) {
     const id = "ans-" + a.card_id;
     const inp = h("input", { id, type: "text", lang: inLang, dir: dirFor(inLang), autocapitalize: "off", autocomplete: "off",
       autocorrect: "off", spellcheck: "false", enterkeyhint: last ? "done" : "next", value: R.answers[a.card_id] || "",
-      oninput: (e) => { firstKey(a); R.answers[a.card_id] = e.target.value; if (fastOn()) fastPass(e); },
+      oninput: (e) => {
+        if (fastOn() && fastLeak(e.target)) return;
+        firstKey(a); R.answers[a.card_id] = e.target.value; if (fastOn()) fastPass(e);
+      },
       onkeydown: (e) => {
         if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return; // ignore IME confirm
         e.preventDefault(); e.stopPropagation();
         if (last) doCheck(); else $("#ans-" + p.ask[i + 1].card_id)?.focus();
       } });
     if (a.face === "kana") watchIme(inp, (m) => (R.ime[a.card_id] = m));
+    // Kanji picked from the keyboard: checked once the word is committed (its reading captured first).
+    if (a.face === "kana") inp.addEventListener("compositionend", () => {
+      if (!fastOn()) return;
+      setTimeout(() => {
+        if (fastLeak(inp)) { R.fastCarry = false; return; }
+        fastPass(null);
+      }, 0);
+    });
     // Browsers can't switch the keyboard for us, so say which one this box expects.
     const kbLang = (inLang || "en").split("-")[0];
     const kb = h("span", { class: "kb", title: ja ? "Japanese keyboard (romaji is accepted too)" : `${LANG_NAME[kbLang] || kbLang} keyboard` },
@@ -1823,18 +1834,60 @@ async function doCheck() {
 }
 
 /** Fast mode: the answer matches, so it is rated (good) and the next card drawn at once. */
-function fastPass(e) {
+async function fastPass(e) {
   const p = curPrompt(), item = curItem();
   if (R.busy || R.phase !== "ask" || R.screen !== "run" || !p || !fastFits(item)) return;
-  const local = localResults(p);
-  if (!local) return;
+  const a = p.ask[0], typed = (R.answers[a.card_id] || "").trim(), gen = R.gen;
+  let results = localResults(p);
+  if (!results) {
+    // The word's kanji typed for its reading: the server checks it (reading captured or not) and
+    // grades the kanji too, as Check does. Only once committed, and only the note's own kanji.
+    const kanji = item.faces?.kanji;
+    if (a.face !== "kana" || e?.isComposing || !kanji || normLocal(typed) !== normLocal(plain(kanji))) return;
+    R.busy = true;
+    try {
+      const res = await api("/api/check", "POST", { answers: [{ card_id: a.card_id, answer: typed, ime: imeOf(a) }] }, { quiet: true });
+      const r = (res || []).find((x) => x.card_id === a.card_id);
+      if (gen !== R.gen || !r?.correct) return;
+      results = { [a.card_id]: r };
+    } catch { return; } finally { if (gen === R.gen) R.busy = false; }
+  }
   // An IME still composing: end it here, so nothing lands in the next card's box.
   if (e?.isComposing) e.target.blur();
   submitted();
-  applyResults(item, p, local);
+  applyResults(item, p, results);
   R.phase = "checked";
-  R.fastLast = (R.answers[p.ask[0].card_id] || "").trim();
+  R.fastLast = typed;
+  R.fastAt = performance.now();
+  // What the keyboard may still send of this word: as typed, its kanji, any accepted answer.
+  R.fastForms = [typed, plain(item.faces?.kanji || ""), ...askAccept(a)].filter(Boolean).map((x) => normLocal(x, true));
+  // Switched mid-composition: the keyboard finishes that word in the new box whenever it commits.
+  R.fastCarry = !!e?.isComposing;
   doNext();
+  // The keyboard may still commit the old word into the new box: look again shortly after.
+  for (const ms of [50, 120, 250]) setTimeout(() => { const inp = $(".panel input"); if (inp) fastLeak(inp); }, ms);
+}
+
+/**
+ * Fast mode: the previous answer showing up in the new card's box right after the switch is the
+ * keyboard finishing the old word (Japanese input), not the learner typing: cleared. Nobody reads
+ * a card and types its answer within a quarter second.
+ */
+function fastLeak(inp) {
+  if (!R.fastForms?.length || !inp.value) return false;
+  const fresh = performance.now() - (R.fastAt || 0) <= 300;
+  if (!fresh && !R.fastCarry) return false;
+  const v = normLocal(inp.value, true);
+  // A carried composition may still be kana on its way to the kanji: a start of a form counts.
+  if (!R.fastForms.some((f) => f === v || (R.fastCarry && f.startsWith(v)))) {
+    if (!fresh) R.fastCarry = false; // the learner is typing the new answer
+    return false;
+  }
+  inp.blur(); // ends a composition still running in this box
+  inp.value = "";
+  for (const k of Object.keys(R.answers)) R.answers[k] = "";
+  inp.focus();
+  return true;
 }
 
 function doFlip() { submitted(); R.results = null; R.ratings = {}; R.overrides = {}; R.phase = "checked"; drawReview(); }
