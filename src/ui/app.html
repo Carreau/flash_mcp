@@ -346,6 +346,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .rowhead .line { flex: 1; min-width: 0; }
 .ndue { flex: none; font-size: .8rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ndue.over, .when.over { color: var(--bad); font-weight: 600; }
+.ndue.held, .when.held { color: var(--muted); }
 .ndue.due, .when.due { color: var(--fg); font-weight: 600; }
 .ndue.isnew { color: var(--accent); }
 .rowhead .line > span:not(.k):not(.mean) { font-size: 1rem; }
@@ -743,9 +744,10 @@ function askLabel(faces) {
 
 const wordDirs = () => L().wordDirs;
 const BASIC_DIRS = ["front>back", "back>front"];
+// M for meaning, as in the word languages (DE→M): a learner may not read 意 yet.
 const DIR_SHORT = {
-  "kanji>kana": "漢→か", "kanji>meaning": "漢→意", "kana>meaning": "か→意", "meaning>kana": "意→か",
-  "kana>kanji": "か→漢", "meaning>kanji": "意→漢", "front>back": "表→裏", "back>front": "裏→表",
+  "kanji>kana": "漢→か", "kanji>meaning": "漢→M", "kana>meaning": "か→M", "meaning>kana": "M→か",
+  "kana>kanji": "か→漢", "meaning>kanji": "M→漢", "front>back": "表→裏", "back>front": "裏→表",
 };
 const DIR_NAME = {
   "kanji>kana": "kanji → kana (reading)", "kanji>meaning": "kanji → meaning (recognition)",
@@ -2402,10 +2404,27 @@ const stateName = (c) => (!c.suspended ? c.state : c.direction === "meaning>kanj
 const stateClass = (c) => (c.suspended ? "st-suspended" : "st-" + (c.state === "relearning" ? "learning" : c.state));
 const spaced = (s) => s.replace(/(\d)([a-z])/, "$1 $2");
 
-/** When a card is due, relative: {text, cls}. */
-function dueInfo(c) {
+/** Reviews hold a word's other directions back this long (get_due's sibling gap, default 6 h). */
+const SIBLING_GAP_MS = 6 * 3600e3;
+/**
+ * A due card that won't be asked yet because another direction of the word was reviewed after it,
+ * less than the sibling gap ago: when it comes back (ms), else null.
+ */
+function heldUntil(c, cards) {
+  if (!cards || c.suspended || c.state === "new" || !(Date.parse(c.due) <= Date.now())) return null;
+  const own = Date.parse(c.last_review || "") || 0;
+  const latest = Math.max(0, ...cards.filter((s) => s !== c && s.direction !== c.direction && !s.suspended && s.last_review)
+    .map((s) => Date.parse(s.last_review)).filter((t) => t > own));
+  return latest && latest + SIBLING_GAP_MS > Date.now() ? latest + SIBLING_GAP_MS : null;
+}
+
+/** When a card is due, relative: {text, cls}. cards: the note's cards, to tell a held-back one. */
+function dueInfo(c, cards) {
   if (c.suspended) return { text: "suspended", cls: "" };
   if (c.state === "new") return { text: "new", cls: "isnew" };
+  const held = heldUntil(c, cards);
+  if (held) return { text: "back at " + new Date(held).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), cls: "held",
+    title: "Due, but another direction of this word was reviewed: it comes back 6 hours after that review" };
   const ms = Date.parse(c.due) - Date.now();
   if (isNaN(ms)) return { text: "", cls: "" };
   if (ms <= -86400000) return { text: "overdue " + spaced(relTime(c.due).replace(/ ago$/, "")), cls: "over" };
@@ -2435,11 +2454,11 @@ function meter(c, big) {
 }
 
 /** One row of a note: direction, meter, stability, due. */
-function cardLine(c) {
-  const du = dueInfo(c);
+function cardLine(c, cards) {
+  const du = dueInfo(c, cards);
   return [dirLabel(c.direction), meter(c),
     h("span", { class: "stab" + (c.state === "new" ? " isnew" : ""), "aria-hidden": "true" }, c.state === "new" ? "new" : fmtDays(c.stability_days)),
-    h("span", { class: "when " + du.cls, "aria-hidden": "true" }, c.state === "new" ? "" : du.text)];
+    h("span", { class: "when " + du.cls, title: du.title || null, "aria-hidden": "true" }, c.state === "new" ? "" : du.text)];
 }
 
 /** Cards worth listing, in the language's direction order (suspended cards of switched-off directions left out). */
@@ -2459,7 +2478,7 @@ function weakestCard(cards) {
 /** The note's earliest due among active started cards (header badge). */
 function noteDue(cards) {
   const st = startedActive(cards);
-  if (st.length) return dueInfo(st.reduce((a, b) => (Date.parse(b.due) < Date.parse(a.due) ? b : a)));
+  if (st.length) return dueInfo(st.reduce((a, b) => (Date.parse(b.due) < Date.parse(a.due) ? b : a)), cards);
   if (cards.some((c) => !c.suspended)) return { text: "new", cls: "isnew" };
   return { text: cards.length ? "suspended" : "", cls: "" };
 }
@@ -2479,8 +2498,8 @@ function noteRow(n, compact) {
   const nd = noteDue(cards);
   const shown = compact ? [weakestCard(cards)].filter(Boolean) : cards;
   return h("a", { class: "row", href: href("cards/") + encodeURIComponent(n.note_id) },
-    h("div", { class: "rowhead" }, line, h("span", { class: "ndue " + nd.cls }, nd.text)),
-    shown.length ? h("div", { class: "dlines" }, shown.map(cardLine)) : null,
+    h("div", { class: "rowhead" }, line, h("span", { class: "ndue " + nd.cls, title: nd.title || null }, nd.text)),
+    shown.length ? h("div", { class: "dlines" }, shown.map((c) => cardLine(c, cards))) : null,
     (n.tags || []).length ? h("div", { class: "chips" }, n.tags.map((t) => h("span", { class: "tag" }, "#" + t))) : null);
 }
 
@@ -2721,8 +2740,8 @@ function drawDetail(note) {
 
   // One panel per direction: meter, schedule numbers and the last ratings as a strip.
   const HIST_MAX = 30;
-  const sched = h("div", { class: "dcards" }, listedCards(note).map((c) => {
-    const du = dueInfo(c);
+  const sched = h("div", { class: "dcards" }, listedCards(note).map((c, _, all) => {
+    const du = dueInfo(c, all);
     const rs = (note.history || []).filter((r) => r.direction === c.direction && !r.superseded_by)
       .sort((a, b) => String(a.reviewed_at).localeCompare(String(b.reviewed_at))).slice(-HIST_MAX);
     const kv = (k, v, title) => [h("dt", null, k), h("dd", { title }, v)];
@@ -2733,7 +2752,7 @@ function drawDetail(note) {
       started ? h("div", { class: "dc-meter" }, meter(c, true),
         h("span", { class: "dc-stab" }, fmtDays(c.stability_days), c.recall_now != null ? h("small", null, " · recall " + fmtPct(c.recall_now)) : null)) : null,
       h("dl", { class: "dc-kv" },
-        started ? kv("Due", h("span", { class: "when " + du.cls }, du.text), fmtDate(c.due)) : kv("Due", c.suspended ? "suspended" : "new card, not studied yet"),
+        started ? kv("Due", h("span", { class: "when " + du.cls, title: du.title || null }, du.text), fmtDate(c.due)) : kv("Due", c.suspended ? "suspended" : "new card, not studied yet"),
         started ? kv("Last review", c.last_review ? spaced(relTime(c.last_review)) : "–", c.last_review ? fmtDate(c.last_review) : null) : null,
         started && c.difficulty != null ? kv("Difficulty", fmtNum(c.difficulty) + " / 10") : null,
         kv("Reps · lapses", `${c.reps ?? 0} · ${c.lapses ?? 0}`)),
