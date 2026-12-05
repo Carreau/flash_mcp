@@ -1289,7 +1289,7 @@ async function fetchDue(n, refill = false) {
   const params0 = practising()
     ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz(), directions: pickedDirs(),
         ...(only ? { cards: only.cards, no_budget: "true" } : {}) }
-    : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz(), directions: pickedDirs() };
+    : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz(), directions: pickedDirs(), sibling_gap_hours: SIBLING_GAP_HOURS };
   // Fast mode leaves out long answers below: ask for more.
   const params = fastOn() ? { ...params0, ...fast, limit: 100, new_limit: 0 } : params0;
   // /due carries pending and unseen on newer servers; until one says so, ask the old endpoints too.
@@ -2404,8 +2404,8 @@ const stateName = (c) => (!c.suspended ? c.state : c.direction === "meaning>kanj
 const stateClass = (c) => (c.suspended ? "st-suspended" : "st-" + (c.state === "relearning" ? "learning" : c.state));
 const spaced = (s) => s.replace(/(\d)([a-z])/, "$1 $2");
 
-/** Reviews hold a word's other directions back this long (get_due's sibling gap, default 6 h). */
-const SIBLING_GAP_MS = 6 * 3600e3;
+/** The app holds a word's other directions back this long after a review (sent as get_due's sibling_gap_hours). */
+const SIBLING_GAP_HOURS = 3, SIBLING_GAP_MS = SIBLING_GAP_HOURS * 3600e3;
 /**
  * A due card that won't be asked yet because another direction of the word was reviewed after it,
  * less than the sibling gap ago: when it comes back (ms), else null.
@@ -2424,7 +2424,7 @@ function dueInfo(c, cards) {
   if (c.state === "new") return { text: "new", cls: "isnew" };
   const held = heldUntil(c, cards);
   if (held) return { text: "back at " + new Date(held).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), cls: "held",
-    title: "Due, but another direction of this word was reviewed: it comes back 6 hours after that review" };
+    title: `Due, but another direction of this word was reviewed: it comes back ${SIBLING_GAP_HOURS} hours after that review` };
   const ms = Date.parse(c.due) - Date.now();
   if (isNaN(ms)) return { text: "", cls: "" };
   if (ms <= -86400000) return { text: "overdue " + spaced(relTime(c.due).replace(/ ago$/, "")), cls: "over" };

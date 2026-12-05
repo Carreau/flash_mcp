@@ -256,6 +256,9 @@ interface Api {
   m: string;
 }
 
+/** The app holds a word's other directions back this long after a review (teachers' get_due: 6 h). */
+const APP_SIBLING_GAP_HOURS = 3;
+
 /**
  * Notes, due reviews and available new cards per language (the home page), in one batch. The
  * counts are get_due's due_review_cards / new_cards_available (dueSummaryQuery), so they match
@@ -263,7 +266,7 @@ interface Api {
  */
 async function languageCounts(env: Env, userId: string) {
   const stores = LANGUAGE_CODES.map((l) => (l === "ja" ? new Store(env.DB, userId) : makeWordStore(l, env.DB, userId)));
-  const summaries = stores.map((s) => s.dueSummaryQuery());
+  const summaries = stores.map((s) => s.dueSummaryQuery(undefined, { sibling_gap_hours: APP_SIBLING_GAP_HOURS }));
   const rs = await env.DB.batch([
     ...LANGUAGE_CODES.map((l) =>
       env.DB.prepare(`SELECT COUNT(*) AS n FROM ${TABLES(l).notes} WHERE user_id = ?`).bind(userId),
@@ -437,6 +440,7 @@ async function handleWord(api: Api, lang: WordLangCode, store: WordStore): Promi
         ask_mode: mode,
         include_not_due: bool(q.get("include_not_due")),
         min_stability: num(q.get("min_stability")),
+        sibling_gap_hours: num(q.get("sibling_gap_hours")) ?? APP_SIBLING_GAP_HOURS,
         directions: str(q.get("directions"))?.split(",") as never,
         tz: str(q.get("tz")),
         // Review links: given cards, or a whole deck.
@@ -490,6 +494,7 @@ async function handleJa(api: Api): Promise<Response> {
         // Practice ahead of schedule (cards not due yet).
         include_not_due: bool(q.get("include_not_due")),
         min_stability: num(q.get("min_stability")),
+        sibling_gap_hours: num(q.get("sibling_gap_hours")) ?? APP_SIBLING_GAP_HOURS,
         directions: str(q.get("directions"))?.split(","),
         tz: str(q.get("tz")),
         // Review links: given cards, or a whole deck.

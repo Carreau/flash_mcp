@@ -220,9 +220,9 @@ export class StoreDue<
    * reports as due_review_cards / new_cards_available), as statements for a caller's batch (the
    * home page batches every language) and the post-processor of their results.
    */
-  dueSummaryQuery(now = this.clock()) {
+  dueSummaryQuery(now = this.clock(), opts: { sibling_gap_hours?: number } = {}) {
     const nt = this.newTodayQuery(now, this.tz());
-    const dq = this.dueRowsQuery({}, now, true);
+    const dq = this.dueRowsQuery(opts, now, true);
     return {
       stmts: [this.settingsStatement(), ...nt.stmts, ...dq.stmts],
       finish: (rs: readonly (D1Result | undefined)[]) => {
