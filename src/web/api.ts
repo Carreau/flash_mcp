@@ -436,6 +436,7 @@ async function handleWord(api: Api, lang: WordLangCode, store: WordStore): Promi
         include_new: bool(q.get("include_new")),
         ask_mode: mode,
         include_not_due: bool(q.get("include_not_due")),
+        min_stability: num(q.get("min_stability")),
         directions: str(q.get("directions"))?.split(",") as never,
         tz: str(q.get("tz")),
         // Review links: given cards, or a whole deck.
@@ -488,6 +489,7 @@ async function handleJa(api: Api): Promise<Response> {
           : undefined,
         // Practice ahead of schedule (cards not due yet).
         include_not_due: bool(q.get("include_not_due")),
+        min_stability: num(q.get("min_stability")),
         directions: str(q.get("directions"))?.split(","),
         tz: str(q.get("tz")),
         // Review links: given cards, or a whole deck.

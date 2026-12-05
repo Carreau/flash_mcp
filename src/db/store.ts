@@ -1673,6 +1673,7 @@ export class Store extends StoreCore<Direction, NoteInsert, NoteFieldUpdate> {
     ask_mode?: AskMode;
     /** Practice ahead: also return cards not due yet (after the due ones), ignoring the sibling gap. */
     include_not_due?: boolean;
+    min_stability?: number;
     /** Review links (web UI): only these cards / notes, and new notes past the daily budget. */
     cards?: string[];
     no_budget?: boolean;

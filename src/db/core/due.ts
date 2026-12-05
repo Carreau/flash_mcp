@@ -100,6 +100,10 @@ export class StoreDue<
       vals.push(JSON.stringify(opts.directions));
     }
     if (opts.include_new === false) where.push("c.state != 0");
+    if (opts.min_stability != null && Number.isFinite(opts.min_stability)) {
+      where.push("c.state = 2 AND c.stability >= ?");
+      vals.push(opts.min_stability);
+    }
     // Practice ahead shows everything, locked directions included.
     const staged = !!this.schema.stages && !ahead;
     if (staged) where.push(`NOT ${this.staged.locked}`);

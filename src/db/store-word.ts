@@ -1349,6 +1349,7 @@ export class WordStore<
     all_prompts?: boolean;
     ask_mode?: AskMode;
     include_not_due?: boolean;
+    min_stability?: number;
     /** Review links (web UI): only these cards / notes, and new notes past the daily budget. */
     cards?: string[];
     no_budget?: boolean;

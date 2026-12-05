@@ -250,6 +250,7 @@ rt { font-size: max(.5em, .66rem); font-weight: 400; color: var(--muted); }
 .cardpick label + label { border-top: 1px solid var(--line); }
 .cardpick select { flex: 1; min-height: 40px; padding: 6px 10px; margin: 6px 0; }
 .cardpick input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0; }
+.fast-last { color: var(--ok); font-size: .9rem; margin: 0 0 6px; min-height: 1.3em; }
 .cardpick small { color: var(--muted); font-size: .85rem; }
 .cardpick + * { margin-top: 14px; }
 .home .start, .done .start { width: 100%; min-height: 54px; font-size: 1.1rem; }
@@ -1192,12 +1193,34 @@ const R = { queue: [], loaded: false, key: null, done: 0, counts: null,
   // The server's /due carries pending + unseen (remembered, so the first load needn't ask twice).
   dueCounts: store.get("dueCounts") === "1" };
 const askMode = () => store.get("askMode", "grouped");
-const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record, pickedDirs(), JSON.stringify(only)].join("|");
+const reviewKey = () => [LANG, curDeck(), askMode(), R.practice, R.record, pickedDirs(), fastOn(), JSON.stringify(only)].join("|");
+
+/**
+ * Fast mode (optional, per language): short answers of well-known cards in one direction; the next
+ * card comes as soon as the typed answer is one of the accepted ones. A wrong answer goes through
+ * Check as usual.
+ */
+const FAST_MIN_DAYS = 21, FAST_MAX_LEN = 12;
+const fastOn = () => !only && store.get("fast." + LANG) === "1";
+/** The direction fast mode asks: the one picked, else typing the word from its meaning. */
+function fastDir() {
+  const k = cardPick();
+  if (k && k !== "words" && k !== "sentences") return k;
+  return LANG === "ja" ? "meaning>kana" : L().wordDirs.find((d) => d.startsWith("meaning>")) || L().wordDirs[0];
+}
+/** One short answer, checked exactly in the browser. */
+function fastFits(it) {
+  const p = it.prompts?.[0], a = p?.ask?.[0];
+  if (it.prompts.length !== 1 || p.ask.length !== 1 || a.parts?.length || freeAnswer(it, a)) return false;
+  const first = askAccept(a)[0];
+  return !!first && [...first].length <= FAST_MAX_LEN;
+}
 
 /** Cards picked on the review home: "" (all), "words", "sentences" or one direction. Kept until the page reloads. */
 const cardPick = () => (!only && R.pick?.lang === LANG ? R.pick.key : "");
 /** The picked directions, comma-separated ("" = all). */
 function pickedDirs() {
+  if (fastOn()) return fastDir();
   const k = cardPick();
   return (k === "words" ? L().wordDirs : k === "sentences" ? BASIC_DIRS : k ? [k] : []).join(",");
 }
@@ -1216,6 +1239,9 @@ function cardPicker() {
     h("label", null, h("input", { type: "checkbox", id: "notdue", checked: R.practice, onchange: (e) => {
       R.practice = e.target.checked; store.set("practice", R.practice ? "1" : "0"); reload(); } }),
       h("span", null, "Include cards not due ", h("small", null, `(ratings ${R.record ? "saved" : "not saved"})`))),
+    only ? null : h("label", null, h("input", { type: "checkbox", id: "fast", checked: fastOn(), onchange: (e) => {
+      store.set("fast." + LANG, e.target.checked ? "1" : ""); reload(); } }),
+      h("span", null, "Fast mode ", h("small", null, `(well-known short answers, ${pickText(fastDir())}; the next card comes as soon as yours matches)`))),
     window.speechSynthesis ? h("label", null, h("input", { type: "checkbox", id: "listen", checked: listenOn(), onchange: (e) => store.set("listen." + LANG, e.target.checked ? "1" : "") }),
       h("span", null, `Listen instead of reading ${L().label}`)) : null);
 }
@@ -1257,10 +1283,13 @@ async function fetchDue(n, refill = false) {
   const skipSeen = refill || !saving();
   // Left-out notes may still come back from the server: ask for enough to replace them.
   const ask = Math.min(lim + R.skipped.size + obNotes().size + (refill ? R.queue.length : 0) + (skipSeen ? R.seen.size : 0), 100);
-  const params = practising()
+  const fast = fastOn() ? { min_stability: FAST_MIN_DAYS, ask_mode: "single" } : {};
+  const params0 = practising()
     ? { deck: curDeck(), limit: ask, new_limit: ask, include_not_due: "true", ask_mode: askMode(), tz: localTz(), directions: pickedDirs(),
         ...(only ? { cards: only.cards, no_budget: "true" } : {}) }
     : { deck: curDeck(), limit: ask, ask_mode: askMode(), tz: localTz(), directions: pickedDirs() };
+  // Fast mode leaves out long answers below: ask for more.
+  const params = fastOn() ? { ...params0, ...fast, limit: 100, new_limit: 0 } : params0;
   // /due carries pending and unseen on newer servers; until one says so, ask the old endpoints too.
   const extra = !refill && !R.dueCounts;
   const [d, pend, fb] = await Promise.all([
@@ -1270,7 +1299,8 @@ async function fetchDue(n, refill = false) {
   ]);
   const out = new Set([...R.skipped, ...obNotes(), ...(skipSeen ? R.seen : [])]);
   const queued = new Set(refill ? R.queue.flatMap(cardIds) : []);
-  const items = ((d && d.items) || []).filter((it) => !out.has(it.note_id) && !cardIds(it).some((id) => queued.has(id)));
+  const items = ((d && d.items) || []).filter((it) => !out.has(it.note_id) && !cardIds(it).some((id) => queued.has(id))
+    && (!fastOn() || fastFits(it)));
   if (!refill) {
     R.dueCounts = typeof d?.pending === "number";
     store.set("dueCounts", R.dueCounts ? "1" : "");
@@ -1392,7 +1422,7 @@ async function startSession(n) {
   if (listenOn()) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   const f = R.fresh;
   const fresh = f && f.key === reviewKey() && Date.now() - f.at < 60e3 && f.rated === R.rated && R.queue.length;
-  R.sess++; R.seen.clear(); R.skipped.clear();
+  R.sess++; R.seen.clear(); R.skipped.clear(); R.fastLast = "";
   if (!fresh) {
     R.busy = true;
     try { await loadDue(n); } catch { R.busy = false; return; }
@@ -1545,6 +1575,7 @@ function drawReview() {
     heard ? listenView(heard)
       : h("div", { class: "prompt " + size, lang: langFor(p.show, plain(shown)) }, rich(item, p.show, shown, R.furi)),
     p.hint ? h("div", { class: "prompt-hint" }, p.hint) : null,
+    fastOn() && R.phase === "ask" ? h("div", { class: "fast-last", "aria-live": "polite" }, R.fastLast ? "✓ " + R.fastLast : "") : null,
     R.phase === "ask" ? askForm(p) : resultView(item, p));
   main.replaceChildren(...topInfo(), card);
   if (R.phase === "ask") R.clock ||= { at: performance.now() };
@@ -1689,7 +1720,7 @@ function askForm(p) {
     const id = "ans-" + a.card_id;
     const inp = h("input", { id, type: "text", lang: inLang, dir: dirFor(inLang), autocapitalize: "off", autocomplete: "off",
       autocorrect: "off", spellcheck: "false", enterkeyhint: last ? "done" : "next", value: R.answers[a.card_id] || "",
-      oninput: (e) => { firstKey(a); R.answers[a.card_id] = e.target.value; },
+      oninput: (e) => { firstKey(a); R.answers[a.card_id] = e.target.value; if (fastOn()) fastPass(e); },
       onkeydown: (e) => {
         if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return; // ignore IME confirm
         e.preventDefault(); e.stopPropagation();
@@ -1758,6 +1789,7 @@ function localResults(p) {
 }
 
 async function doCheck() {
+  R.fastLast = "";
   if (R.busy) return;
   const p = curPrompt();
   if (!p) return;
@@ -1788,6 +1820,21 @@ async function doCheck() {
     R.phase = "checked";
   } catch {} finally { if (gen === R.gen) R.busy = false; }
   if (gen === R.gen) drawReview();
+}
+
+/** Fast mode: the answer matches, so it is rated (good) and the next card drawn at once. */
+function fastPass(e) {
+  const p = curPrompt(), item = curItem();
+  if (R.busy || R.phase !== "ask" || R.screen !== "run" || !p || !fastFits(item)) return;
+  const local = localResults(p);
+  if (!local) return;
+  // An IME still composing: end it here, so nothing lands in the next card's box.
+  if (e?.isComposing) e.target.blur();
+  submitted();
+  applyResults(item, p, local);
+  R.phase = "checked";
+  R.fastLast = (R.answers[p.ask[0].card_id] || "").trim();
+  doNext();
 }
 
 function doFlip() { submitted(); R.results = null; R.ratings = {}; R.overrides = {}; R.phase = "checked"; drawReview(); }

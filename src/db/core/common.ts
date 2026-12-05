@@ -425,6 +425,8 @@ export interface DueQuery<D extends string = string> {
   sibling_gap_hours?: number;
   /** Practice ahead: also return cards not due yet (after the due ones), ignoring the sibling gap. */
   include_not_due?: boolean;
+  /** Only cards in review whose stability is at least this many days (the app's fast mode). */
+  min_stability?: number;
   /** Only these cards (card ids, or note ids for all their cards), even suspended or waiting for grading. */
   cards?: string[];
 }
