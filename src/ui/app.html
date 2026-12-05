@@ -580,6 +580,22 @@ a.set-row:hover { text-decoration: none; }
 .subtabs a { padding: 8px 0; min-height: var(--tap); display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; margin-bottom: -1px; }
 .subtabs a:hover { text-decoration: none; color: var(--fg); }
 .subtabs a[aria-current] { color: var(--fg); font-weight: 600; border-bottom: 2px solid var(--accent); }
+/* Topics: one bar per direction, known | being learnt | new, with a tick at the "known" threshold. */
+.tbars { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; margin-top: 6px; max-width: 520px; }
+.tbars .tlabel { font-size: .8rem; color: var(--muted); }
+.tbars .tcount { font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.tbar { position: relative; display: flex; gap: 2px; height: 10px; }
+.tbar > i { display: block; height: 100%; min-width: 4px; border-radius: 3px; }
+.tbar > i:first-child { border-top-left-radius: 99px; border-bottom-left-radius: 99px; }
+.tbar > i:last-of-type { border-top-right-radius: 99px; border-bottom-right-radius: 99px; }
+.tbar > .tk-known { background: var(--ok); }
+.tbar > .tk-learning { background: var(--warn); opacity: .8; }
+.tbar > .tk-new { background: var(--new-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.tbar > b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); opacity: .55; border-radius: 1px; }
+.tbar.tdone > b { opacity: 0; }
+.twords { display: grid; grid-template-columns: minmax(0, 1fr) 70px 70px; gap: 6px 10px; align-items: center; margin-top: 14px; }
+.twords .thead { font-size: .75rem; color: var(--muted); }
+@media (max-width: 480px) { .twords { grid-template-columns: minmax(0, 1fr) 52px 52px; } }
 .wordlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 18px; }
 .wordlink { padding: 6px 0; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exline { padding: 6px 0; }
@@ -2233,18 +2249,49 @@ const pageLinks = (on) => h("nav", { class: "subtabs" }, [["cards", "All cards"]
   h("a", { href: t === "cards" ? cardsHref() : href(t), "aria-current": t === on ? "page" : null }, label,
     t === "feedback" && R.unseen && on !== t ? h("span", { class: "fcount" }, R.unseen) : null)));
 
+/** A word counts as known in a direction once its card is stable this long (the server's TOPIC_KNOWN_DAYS). */
+const TOPIC_KNOWN_DAYS = 7;
+
+/**
+ * One topic direction as a bar: known (stable 7+ days) | being learnt | new, in that order so it fills
+ * from the left, with a tick at the share that makes the topic known. Null when no word has that direction.
+ */
+function topicBar(t, has, days, label) {
+  const ws = t.list.filter((w) => w[has]);
+  if (!ws.length) return null;
+  const known = ws.filter((w) => (w[days] ?? 0) >= TOPIC_KNOWN_DAYS).length;
+  const learning = ws.filter((w) => w[days] != null && w[days] < TOPIC_KNOWN_DAYS).length;
+  const fresh = ws.length - known - learning;
+  const tip = `${label}: ${known} known (stable ${TOPIC_KNOWN_DAYS}+ days) · ${learning} being learnt · ${fresh} new` +
+    (t.done_pct ? ` · the topic counts as known at ${t.done_pct}%` : "");
+  const seg = (n, cls) => (n ? h("i", { class: cls, style: `flex:${n}` }) : null);
+  return [h("span", { class: "tlabel" }, label),
+    h("span", { class: "tbar" + (t.done ? " tdone" : ""), role: "img", "aria-label": tip, title: tip },
+      seg(known, "tk-known"), seg(learning, "tk-learning"), seg(fresh, "tk-new"),
+      t.done_pct ? h("b", { style: `left:${t.done_pct}%` }) : null),
+    h("span", { class: "tcount", "aria-hidden": "true" }, `${known} / ${ws.length}`)];
+}
+
+/** A topic word's card in one direction, for meter(): null when the word has no card there. */
+const topicCard = (w, has, days, direction) => (w[has]
+  ? meter({ direction, state: w[days] == null ? "new" : w[days] >= TOPIC_KNOWN_DAYS ? "review" : "learning", stability_days: w[days] ?? 0, recall_now: null })
+  : h("span"));
+
 async function viewTopics(tok) {
   const topics = await loadPage(tok, "/api/topics", "topics");
   if (!topics) return;
   const weak = (w) => Math.min(w.ear_days ?? 0, w.production_days ?? 0);
+  // The server's topicDirections: kana>meaning / meaning>kana, or <face>>meaning and back.
+  const face = LANG === "ja" ? "kana" : Object.keys(TARGET_FACE).find((f) => TARGET_FACE[f] === LANG) || "";
+  const ear = `${face}>meaning`, production = `meaning>${face}`;
   main.replaceChildren(pageLinks("topics"), topics.length ? h("div", { class: "panel" }, topics.map((t) => h("details", { class: "feed-item" },
-    h("summary", null, h("strong", null, t.topic), t.done ? h("span", { class: "badge" }, "known") : null,
+    h("summary", null, h("strong", null, t.topic), t.done ? h("span", { class: "badge", "data-r": "good" }, "known ✓") : null,
       t.description ? h("div", null, t.description) : null,
-      h("div", { class: "muted small" }, [`${t.words} word${t.words === 1 ? "" : "s"}`, t.new ? `${t.new} new` : "",
-        t.known_by_ear_pct == null ? "" : `by ear ${t.known_by_ear_pct}%`,
-        t.known_in_production_pct == null ? "" : `saying it ${t.known_in_production_pct}%`].filter(Boolean).join(" · "))),
-    h("p", { class: "muted small" }, "Words, weakest first"),
-    h("div", { class: "wordlist" }, [...t.list].sort((a, b) => weak(a) - weak(b)).map(noteLink)))))
+      h("div", { class: "muted small" }, [`${t.words} word${t.words === 1 ? "" : "s"}`, t.new ? `${t.new} new` : ""].filter(Boolean).join(" · ")),
+      h("div", { class: "tbars" }, topicBar(t, "has_ear", "ear_days", "by ear"), topicBar(t, "has_production", "production_days", "saying it"))),
+    h("div", { class: "twords" }, h("span", { class: "thead" }, "Words, weakest first"), h("span", { class: "thead" }, "by ear"), h("span", { class: "thead" }, "saying it"),
+      [...t.list].sort((a, b) => weak(a) - weak(b)).flatMap((w) =>
+        [noteLink(w), topicCard(w, "has_ear", "ear_days", ear), topicCard(w, "has_production", "production_days", production)])))))
     : h("p", { class: "muted" }, "No topics yet. Your teacher puts words in topics."));
 }
 

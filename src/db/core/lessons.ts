@@ -969,7 +969,13 @@ export class StoreLessons<
         known_by_ear_pct: ear,
         known_in_production_pct: production,
         weakest: done ? [] : weakest,
-        ...(allWords ? { list: rows.map(word) } : {}),
+        // The app's Topics page: every word, with which directions it has, and the known threshold.
+        ...(allWords
+          ? {
+              done_pct,
+              list: rows.map((r) => ({ ...word(r), has_ear: r.ear_has != null, has_production: r.prod_has != null })),
+            }
+          : {}),
       };
     });
   }
