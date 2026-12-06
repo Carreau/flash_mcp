@@ -1753,7 +1753,8 @@ function watchIme(inp, save) {
 /** The captured typing of an answer, if it is one word the keyboard turned into kanji. */
 function imeOf(a) {
   const typed = (R.answers[a.card_id] || "").trim(), m = R.ime[a.card_id];
-  return a.face === "kana" && m && m.text === typed && KANJI_RE.test(typed) && m.shown ? { shown: m.shown, keys: m.keys } : undefined;
+  const bare = (x) => String(x).replace(/\s+/g, "");
+  return a.face === "kana" && m && bare(m.text) === bare(typed) && KANJI_RE.test(typed) && m.shown ? { shown: m.shown, keys: m.keys } : undefined;
 }
 
 /** The answer as kept and shown: with its reading when that was captured ("いぬ/犬"). */
@@ -1832,10 +1833,13 @@ function applyResults(item, p, results) {
 }
 
 const KANJI_RE = /[\u3400-\u9fff\uf900-\ufaff々]/;
-/** Conservative normalisation: anything equal after it is equal for the server's (looser) checks too. */
+/**
+ * Conservative normalisation: anything equal after it is equal for the server's (looser) checks too.
+ * Kana answers lose every space, as on the server: the Japanese keyboard's space (U+3000) slips in easily.
+ */
 function normLocal(s, kana) {
   const t = String(s).normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ").replace(/[\s.!?,]+$/, "");
-  return kana ? t.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)) : t;
+  return kana ? t.replace(/\s+/g, "").replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)) : t;
 }
 
 /**
@@ -1899,7 +1903,7 @@ async function fastPass(e) {
     // The word's kanji typed for its reading: the server checks it (reading captured or not) and
     // grades the kanji too, as Check does. Only once committed, and only the note's own kanji.
     const kanji = item.faces?.kanji;
-    if (a.face !== "kana" || e?.isComposing || !kanji || normLocal(typed) !== normLocal(plain(kanji))) return;
+    if (a.face !== "kana" || e?.isComposing || !kanji || normLocal(typed, true) !== normLocal(plain(kanji), true)) return;
     R.busy = true;
     try {
       const res = await api("/api/check", "POST", { answers: [{ card_id: a.card_id, answer: typed, ime: imeOf(a) }] }, { quiet: true });

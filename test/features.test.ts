@@ -313,3 +313,12 @@ describe("bug fixes", () => {
     ).toMatchObject({ found: false });
   });
 });
+
+describe("Japanese keyboard spaces", () => {
+  it("ignores full-width and plain spaces in kana answers", () => {
+    for (const typed of ["しゃ　しん", "しゃしん　", " しゃ しん ", "シャ　シン"]) {
+      expect(checkAnswer("kana", typed, ["しゃしん", "写真"]).correct, typed).toBe(true);
+    }
+    expect(checkAnswer("meaning", "post　office", ["post office"]).correct).toBe(true);
+  });
+});
