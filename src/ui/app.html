@@ -1593,6 +1593,24 @@ function resetItem() { R.gen++; R.phase = "ask"; R.results = null; R.ratings = {
 const curItem = () => R.queue[0];
 const curPrompt = () => curItem()?.prompts?.[0];
 
+/** The keyboard an answer box expects ("ja", "ar", "de", … or "en"), as askForm labels it. */
+const askKb = (a) => (JA_FACES.has(a.face) || askAccept(a).some(isJaText) ? "ja" : (langFor(a.face, "") || "en").split("-")[0]);
+// How far ahead to look, and how often to pull a card forward, so the keyboard switches less without
+// fixing the order: due cards still come in roughly the server's order.
+const KB_LOOKAHEAD = 4, KB_KEEP = 0.75;
+
+/**
+ * After `done` left the queue: if the next card wants another keyboard than the one just used, usually
+ * bring forward one of the next few that starts on the same keyboard.
+ */
+function keepKeyboard(done) {
+  const last = done?.prompts?.[0]?.ask?.at(-1);
+  const first = (it) => it?.prompts?.[0]?.ask?.[0];
+  if (!last || !first(R.queue[0]) || askKb(first(R.queue[0])) === askKb(last) || Math.random() > KB_KEEP) return;
+  const i = R.queue.slice(1, KB_LOOKAHEAD).findIndex((it) => first(it) && askKb(first(it)) === askKb(last));
+  if (i >= 0) R.queue.unshift(...R.queue.splice(i + 1, 1));
+}
+
 function topInfo() {
   const bar = h("div", { class: "rv-bar" },
     R.pending && R.screen !== "run" ? h("a", { class: "hit", href: href("feedback"), title: "Answers waiting for your teacher" }, `${R.pending} to grade`) : null,
@@ -2134,7 +2152,7 @@ function submitCurrent() {
   }
   if (later.length) toast("Saved for your teacher", false);
   for (const a of p.ask) R.sum[R.ratings[a.card_id]]++;
-  if (R.queue[0] === item) R.queue.shift();
+  if (R.queue[0] === item) { R.queue.shift(); keepKeyboard(item); }
   R.seen.add(item.note_id);
   R.done++;
   return true;
@@ -2146,6 +2164,7 @@ async function doSkip() {
   if (R.busy || !item) return;
   R.skipped.add(item.note_id);
   R.queue.shift();
+  keepKeyboard(item);
   R.sum.skipped = (R.sum.skipped || 0) + 1;
   maybeRefill();
   await waitForCards();
