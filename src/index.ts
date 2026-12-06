@@ -52,7 +52,7 @@ const everydayHandler = {
 
 const origin = new URL(resource).origin;
 
-export default new OAuthProvider<Env>({
+const provider = new OAuthProvider<Env>({
   // /mcp: every language in one connector; /mcp/<code>: one connector per language, switched off (the longest
   // matching route wins). Every route sits under the MCP_RESOURCE path (/mcp).
   apiHandlers: {
@@ -73,3 +73,20 @@ export default new OAuthProvider<Env>({
   // Stay signed in while the connector is in use; expire after 90 idle days.
   refreshTokenIdleTTL: 90 * 86_400,
 });
+
+/**
+ * Some clients (Mistral) call the connector as /mcp/ (trailing slash), which the provider routes nowhere (404
+ * after sign-in). Serve any MCP path with trailing slashes as the path without them.
+ */
+function withoutTrailingSlash(request: Request): Request {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/mcp/") || !url.pathname.endsWith("/")) return request;
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  return new Request(url, request);
+}
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    return provider.fetch(withoutTrailingSlash(request), env, ctx);
+  },
+} satisfies ExportedHandler<Env>;
